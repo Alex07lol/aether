@@ -43,6 +43,8 @@ public final class ModuleConfigIndexTest {
                 "the schema takes the module's own name");
             TestSupport.assertTrue(schema.find("enabled") != null,
                 "every schema carries the module's real enabled state");
+            TestSupport.assertEquals(schema.size() - 1, index.optionCount(module.metadata().id()),
+                "a card counts the module's options without its enable switch");
 
             for (Setting<?> setting : module.settings()) {
                 settings++;
@@ -70,6 +72,8 @@ public final class ModuleConfigIndexTest {
         TestSupport.assertTrue(settings > 100, "expected the full built-in setting set, saw " + settings);
         TestSupport.assertTrue(index.propertyCount() >= settings,
             "the index holds at least one property per setting");
+        TestSupport.assertEquals(0, index.optionCount("no.such.module"),
+            "an unknown module has no options to count");
     }
 
     private static void writesReachTheSetting(ModuleConfigIndex index) {

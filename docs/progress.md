@@ -480,3 +480,38 @@ Verification: `scripts/verify.sh` green (`coreSelfTests` **44/44**, refmap/mixin
 `runClient -PaetherDebugShots=1920x1080` in the real client redrew the module browser and the Armor
 Status options page with unchanged geometry. Not exercised: synthetic clicks on the new hit zones; the
 client was not driven with input, only the screenshot walker ran.
+
+## Module browser review: duplicates, named geometry, cached measurement
+
+Reading `ModsCategory` again after the layout pass turned up four kinds of leftovers, all removed:
+
+* **Duplicated logic.** `visibleOptions()` re-implemented `ConfigSchema.visible()` (dependency gating),
+  so the options page now asks the schema for `ordered()` directly. The two `Map<String, UiTextBox>`
+  maps (`textBoxes`, `numberFields`) were the same control in two places, producing three identical
+  loops (keyboard capture, key routing, click-outside); they are one `textFields` map with one loop
+  each. `openModule` and `closeDetail` each carried a copy of the "forget the previous module's
+  controls" block, now `resetOptionState()`. The card's option count was `schema.size() - 1` in the
+  view; the model now answers it with `ModuleConfigIndex.optionCount(id)`, which knows the switch is
+  the `enabled` property.
+* **Magic numbers.** Chip padding/gap/row tops, the two-column breakpoint, field height, text/number
+  widths, slider track and gap, the fade band, the notice duration and the four header action slots
+  all got names. The actions became an `Action` enum (`RESET`, `PASTE`, `COPY`, `STAR`) carrying its
+  icon, so the draw path, the hit zones and the click handler can no longer disagree about slot 0..3.
+  `UiCombo` and `UiKeybindBox` publish `WIDTH`/`HEIGHT`, and `controlRect` reads those instead of
+  repeating 75x16.
+* **Per-frame work.** Chip widths and every card/option/detail trim were measured on every frame
+  (`AetherFont.width`/`trim` walk the string). Both are pure for the bundled atlases, so `textWidth`
+  and `trimmed` memoise them; chip centring and the sort switch draw from the cached width instead of
+  measuring again inside `drawCentered`.
+* **Simpler shapes.** `Filter.accepts(module, starred)` replaces three separate conditions in
+  `refresh()`; `Sort` carries its comparator, so there is one `Collections.sort` call instead of a
+  nested if/else with two anonymous comparators. `cardRect(index)` replaces `cardX`/`cardY`/`cardW`
+  call chains and is the box both drawing and clicking use (the switch and star zones now take that
+  box). `Rect.contains` delegates to `inside`, so there is one hit-test. The colour popover passes its
+  box as a `Rect` and derives the SV square and hue strip from it once, instead of repeating
+  100/106/12 across draw and click. `numeric()` lost the cases that only fell through to `default`.
+
+Verification: `scripts/verify.sh` green (`coreSelfTests` **44/44**, refmap/mixin/manifest/reobf OK) and
+a real client run (`runClient -PaetherDebugShots=1920x1080`, JDK 8) redrew the browser and the Armor
+Status options page with the same geometry and text as before. No click was synthesised; the new hit
+zones were not exercised by input.

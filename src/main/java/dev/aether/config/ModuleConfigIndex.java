@@ -32,6 +32,9 @@ import java.util.Map;
  */
 public final class ModuleConfigIndex {
 
+    /** The property every module schema carries for its on/off switch. */
+    private static final String ENABLED_ID = "enabled";
+
     /** One ranked search result. */
     public static final class Hit {
         private final String schemaId;
@@ -129,13 +132,13 @@ public final class ModuleConfigIndex {
 
         boolean settingNamedEnabled = false;
         for (Setting<?> setting : module.settings()) {
-            if ("enabled".equals(setting.id())) {
+            if (ENABLED_ID.equals(setting.id())) {
                 settingNamedEnabled = true;
                 break;
             }
         }
         if (!settingNamedEnabled) {
-            Property enabled = Property.bool("enabled", "Enabled", isEnabled(module))
+            Property enabled = Property.bool(ENABLED_ID, "Enabled", isEnabled(module))
                 .description("Switch this module on or off.")
                 .section("State")
                 .order(-100);
@@ -155,6 +158,21 @@ public final class ModuleConfigIndex {
         ConfigSchema schema = builder.build();
         schemas.put(moduleId, schema);
         mirrors.put(moduleId, moduleMirrors);
+    }
+
+    /** @return how many options a module exposes besides its enable switch. */
+    public int optionCount(String moduleId) {
+        ConfigSchema schema = schemas.get(moduleId);
+        if (schema == null) {
+            return 0;
+        }
+        int count = 0;
+        for (Property property : schema.all()) {
+            if (!ENABLED_ID.equals(property.id())) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**

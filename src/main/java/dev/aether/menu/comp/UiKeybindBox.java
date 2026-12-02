@@ -14,6 +14,10 @@ import dev.aether.ui.UiTheme;
  */
 public final class UiKeybindBox {
 
+    /** The pill's fixed size, so layout code anchors to the widget rather than a literal. */
+    public static final float WIDTH = 75.0F;
+    public static final float HEIGHT = 16.0F;
+
     private final KeyReader reader;
     private final Runnable onStartCapture;
 
@@ -28,12 +32,12 @@ public final class UiKeybindBox {
 
     public void draw(float x, float y, boolean capturing, double mx, double my) {
         boolean hot = hits(x, y, mx, my);
-        UiCanvas.gradientRoundRect(x, y, 75.0F, 16.0F, 4.0F,
+        UiCanvas.gradientRoundRect(x, y, WIDTH, HEIGHT, 4.0F,
             capturing ? UiTheme.accent() : UiTheme.withAlpha(UiTheme.accent(), hot ? 255 : 230),
             capturing ? UiTheme.accentDeep() : UiTheme.withAlpha(UiTheme.accentDeep(), hot ? 255 : 230));
         String label = capturing ? "Binding..." : Keyboard.getKeyName(reader.keyCode());
         AetherFont.drawCentered(8.0F, AetherFont.trim(8.0F, label, 65), x,
-            y + (16.0F - AetherFont.height(8.0F)) / 2.0F, 75.0F, UiTheme.readableOn(UiTheme.accent()));
+            y + (HEIGHT - AetherFont.height(8.0F)) / 2.0F, WIDTH, UiTheme.readableOn(UiTheme.accent()));
     }
 
     public boolean click(float x, float y, double mx, double my, int button) {
@@ -47,6 +51,6 @@ public final class UiKeybindBox {
     }
 
     public boolean hits(float x, float y, double mx, double my) {
-        return mx >= x && mx < x + 75.0F && my >= y && my < y + 16.0F;
+        return mx >= x && mx < x + WIDTH && my >= y && my < y + HEIGHT;
     }
 }

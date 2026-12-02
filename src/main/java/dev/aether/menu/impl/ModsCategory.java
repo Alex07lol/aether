@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -12,7 +11,6 @@ import java.util.Map;
 import dev.aether.config.ConfigSchema;
 import dev.aether.config.ModuleConfigIndex;
 import dev.aether.config.property.Property;
-import dev.aether.config.property.PropertyCodec;
 import dev.aether.config.property.PropertyType;
 import dev.aether.forge189.font.AetherFontManager;
 import dev.aether.gui.AetherFont;
@@ -51,13 +49,54 @@ public final class ModsCategory extends MenuCategory {
 
     private static final AetherFontManager.Face FACE = AetherFontManager.Face.MEDIUM;
 
+    /** Chip rows: height, horizontal padding, spacing, and the two row tops. */
     private static final float CHIP_H = 18.0F;
+    private static final float CHIP_PAD = 20.0F;
+    private static final float CHIP_GAP = 5.0F;
+    private static final float CHIP_TOP = 9.0F;
+    private static final float STATE_TOP = CHIP_TOP + 24.0F;
+    /** The sort switch is wider than a chip so it reads as an action, not another filter. */
+    private static final float SORT_PAD = 12.0F;
+
     private static final float CARD_H = 78.0F;
     private static final float CARD_GAP = 8.0F;
+    /** Below this content width the grid drops to a single column. */
+    private static final float TWO_COLUMN_MIN_W = 300.0F;
     /** Distance from the content top to the first card row (both chip rows). */
     private static final float LIST_TOP = 64.0F;
+    /** Height of the fade band that masks the list's top and bottom edges. */
+    private static final float LIST_FADE = 6.0F;
+
+    /** Detail rows: one option, one section header. */
     private static final float OPTION_H = 34.0F;
     private static final float SECTION_H = 21.0F;
+    /** How long a confirmation line stays in the options header. */
+    private static final long NOTICE_MS = 2200L;
+
+    /** Field height, and the widths of the text and number editors. */
+    private static final float FIELD_H = 16.0F;
+    private static final float TEXT_W = 110.0F;
+    private static final float NUMBER_W = 80.0F;
+    /** Range slider track, and the gap the reset marker sits in. */
+    private static final float SLIDER_W = 122.0F;
+    private static final float SLIDER_GAP = 18.0F;
+
+    private static final Comparator<ClientModule> BY_NAME = new Comparator<ClientModule>() {
+        public int compare(ClientModule left, ClientModule right) {
+            return left.metadata().name().compareToIgnoreCase(right.metadata().name());
+        }
+    };
+
+    private static final Comparator<ClientModule> BY_ENABLED_THEN_NAME = new Comparator<ClientModule>() {
+        public int compare(ClientModule left, ClientModule right) {
+            boolean leftOn = left.state() == ModuleState.ENABLED;
+            boolean rightOn = right.state() == ModuleState.ENABLED;
+            if (leftOn != rightOn) {
+                return leftOn ? -1 : 1;
+            }
+            return BY_NAME.compare(left, right);
+        }
+    };
 
     /** Which modules the browser shows. */
     private enum Filter {
@@ -71,17 +110,47 @@ public final class ModsCategory extends MenuCategory {
         Filter(String label) {
             this.label = label;
         }
+
+        boolean accepts(ClientModule module, boolean starred) {
+            boolean enabled = module.state() == ModuleState.ENABLED;
+            switch (this) {
+                case ENABLED:
+                    return enabled;
+                case DISABLED:
+                    return !enabled;
+                case FAVORITES:
+                    return starred;
+                default:
+                    return true;
+            }
+        }
+    }
+
+    /** The options page's header actions, laid out right to left in this order. */
+    private enum Action {
+        RESET(UiIcon.REFRESH),
+        PASTE(UiIcon.ADD),
+        COPY(UiIcon.FOLDER),
+        STAR(UiIcon.STAR);
+
+        private final char icon;
+
+        Action(char icon) {
+            this.icon = icon;
+        }
     }
 
     /** How the grid is ordered; the query's relevance order wins while a search is active. */
     private enum Sort {
-        NAME("A to Z"),
-        ENABLED_FIRST("Enabled first");
+        NAME("A to Z", BY_NAME),
+        ENABLED_FIRST("Enabled first", BY_ENABLED_THEN_NAME);
 
         private final String label;
+        private final Comparator<ClientModule> order;
 
-        Sort(String label) {
+        Sort(String label, Comparator<ClientModule> order) {
             this.label = label;
+            this.order = order;
         }
     }
 
@@ -118,9 +187,13 @@ public final class ModsCategory extends MenuCategory {
     private final UiToggle toggleControl = new UiToggle();
     private final Map<String, UiSlider> sliders = new HashMap<String, UiSlider>();
     private final Map<String, UiCombo> combos = new HashMap<String, UiCombo>();
-    private final Map<String, UiTextBox> textBoxes = new HashMap<String, UiTextBox>();
+    /** Every text-editing control on the options page, keyed by {@code module|property}. */
+    private final Map<String, UiTextBox> textFields = new HashMap<String, UiTextBox>();
     private final Map<String, UiKeybindBox> keybinds = new HashMap<String, UiKeybindBox>();
-    private final Map<String, UiTextBox> numberFields = new HashMap<String, UiTextBox>();
+
+    /** Text measurement is pure for the bundled atlases, so widths and trims are measured once. */
+    private final Map<String, Float> widths = new HashMap<String, Float>();
+    private final Map<String, String> trims = new HashMap<String, String>();
     private final Picker picker = new Picker();
 
     private float draggingX;
@@ -183,46 +256,43 @@ public final class ModsCategory extends MenuCategory {
         return openModuleId == null ? null : client.config().findSchema(openModuleId);
     }
 
+    /** Width of {@code text} at {@code size}, measured once per label. */
+    private float textWidth(float size, String text) {
+        String key = size + "|" + text;
+        Float cached = widths.get(key);
+        if (cached == null) {
+            cached = Float.valueOf(AetherFont.width(size, FACE, text));
+            widths.put(key, cached);
+        }
+        return cached.floatValue();
+    }
+
+    /** {@code text} trimmed with an ellipsis to {@code maxWidth}, measured once per width. */
+    private String trimmed(float size, String text, float maxWidth) {
+        String key = size + "|" + Math.round(maxWidth) + "|" + text;
+        String cached = trims.get(key);
+        if (cached == null) {
+            cached = AetherFont.trim(size, FACE, text, maxWidth);
+            trims.put(key, cached);
+        }
+        return cached;
+    }
+
     /** Recomputes the visible modules from the query, the category chip and the state filter. */
     private void refresh() {
         search.source(client.modules().userVisible());
         search.query(searchBox.text());
         search.category(category);
         List<ClientModule> results = new ArrayList<ClientModule>();
-        boolean favouritesOnly = filter == Filter.FAVORITES;
         for (ClientModule module : search.results()) {
-            boolean enabled = module.state() == ModuleState.ENABLED;
-            if (filter == Filter.ENABLED && !enabled) {
-                continue;
+            boolean starred = client.preferences().isFavorite(module.metadata().id());
+            if (filter.accepts(module, starred)) {
+                results.add(module);
             }
-            if (filter == Filter.DISABLED && enabled) {
-                continue;
-            }
-            if (favouritesOnly && !client.preferences().isFavorite(module.metadata().id())) {
-                continue;
-            }
-            results.add(module);
         }
         // A query keeps the ranking's order (relevance first); otherwise the sort applies.
         if (searchBox.text().trim().isEmpty()) {
-            if (sort == Sort.NAME) {
-                Collections.sort(results, new Comparator<ClientModule>() {
-                    public int compare(ClientModule left, ClientModule right) {
-                        return left.metadata().name().compareToIgnoreCase(right.metadata().name());
-                    }
-                });
-            } else {
-                Collections.sort(results, new Comparator<ClientModule>() {
-                    public int compare(ClientModule left, ClientModule right) {
-                        boolean leftOn = left.state() == ModuleState.ENABLED;
-                        boolean rightOn = right.state() == ModuleState.ENABLED;
-                        if (leftOn != rightOn) {
-                            return leftOn ? -1 : 1;
-                        }
-                        return left.metadata().name().compareToIgnoreCase(right.metadata().name());
-                    }
-                });
-            }
+            Collections.sort(results, sort.order);
         }
         visible.clear();
         visible.addAll(results);
@@ -232,7 +302,7 @@ public final class ModsCategory extends MenuCategory {
     /* ── geometry ───────────────────────────────────────────────────────── */
 
     private int columns() {
-        return innerW() >= 300.0F ? 2 : 1;
+        return innerW() >= TWO_COLUMN_MIN_W ? 2 : 1;
     }
 
     private float cardW() {
@@ -240,19 +310,18 @@ public final class ModsCategory extends MenuCategory {
         return (innerW() - CARD_GAP * (columns - 1)) / columns;
     }
 
-    private float cardX(int index) {
+    /** The card at {@code index} in reading order; drawing and clicking both use this box. */
+    private Rect cardRect(int index) {
         int columns = columns();
-        return innerX() + (index % columns) * (cardW() + CARD_GAP);
-    }
-
-    private float cardY(int index) {
-        return contentY() + LIST_TOP - scroll + (index / columns()) * (CARD_H + CARD_GAP);
+        float w = cardW();
+        return new Rect(innerX() + (index % columns) * (w + CARD_GAP),
+            contentY() + LIST_TOP - scroll + (index / columns) * (CARD_H + CARD_GAP), w, CARD_H);
     }
 
     private void updateListHeight() {
         int columns = Math.max(1, columns());
         int rows = (visible.size() + columns - 1) / columns;
-        setContentHeight(LIST_TOP + rows * (CARD_H + CARD_GAP) + 6.0F);
+        setContentHeight(LIST_TOP + rows * (CARD_H + CARD_GAP) + LIST_FADE);
     }
 
     /* ── drawing: the browser ───────────────────────────────────────────── */
@@ -272,16 +341,14 @@ public final class ModsCategory extends MenuCategory {
         drawCategoryChips(mx, my);
         drawStateChips(mx, my);
 
-        UiCanvas.scissor(contentX(), contentY() + LIST_TOP - 6.0F, contentW(), contentH() - LIST_TOP + 6.0F);
+        UiCanvas.scissor(contentX(), contentY() + LIST_TOP - LIST_FADE, contentW(), contentH() - LIST_TOP + LIST_FADE);
         try {
-            int columns = Math.max(1, columns());
             for (int i = 0; i < visible.size(); i++) {
-                float x = cardX(i);
-                float y = cardY(i);
-                if (y > contentY() + contentH() || y + CARD_H < contentY() + LIST_TOP - 6.0F) {
+                Rect card = cardRect(i);
+                if (card.y > contentY() + contentH() || card.y + card.h < contentY() + LIST_TOP - LIST_FADE) {
                     continue;
                 }
-                drawCard(visible.get(i), x, y, cardW(), mx, my);
+                drawCard(visible.get(i), card, mx, my);
             }
         } finally {
             UiCanvas.clearScissor();
@@ -289,20 +356,21 @@ public final class ModsCategory extends MenuCategory {
         if (visible.isEmpty()) {
             drawEmptyState();
         }
-        drawEdgeFades(LIST_TOP - 6.0F);
+        drawEdgeFades(LIST_TOP - LIST_FADE);
     }
 
     private List<Chip> categoryChips() {
         List<Chip> chips = new ArrayList<Chip>();
-        float y = contentY() + 9.0F - scroll;
+        float y = contentY() + CHIP_TOP - scroll;
         float x = innerX();
         float allW = chipWidth("All");
         chips.add(new Chip("All", new Rect(x, y, allW, CHIP_H), null, null));
-        x += allW + 5.0F;
+        x += allW + CHIP_GAP;
         for (ModuleCategory item : client.modules().userVisibleCategories()) {
-            float w = chipWidth(categoryLabel(item));
-            chips.add(new Chip(categoryLabel(item), new Rect(x, y, w, CHIP_H), item, null));
-            x += w + 5.0F;
+            String label = categoryLabel(item);
+            float w = chipWidth(label);
+            chips.add(new Chip(label, new Rect(x, y, w, CHIP_H), item, null));
+            x += w + CHIP_GAP;
         }
         return chips;
     }
@@ -316,13 +384,13 @@ public final class ModsCategory extends MenuCategory {
 
     private List<Chip> stateChips() {
         List<Chip> chips = new ArrayList<Chip>();
-        float y = contentY() + 33.0F - scroll;
+        float y = contentY() + STATE_TOP - scroll;
         float x = innerX();
         for (Filter value : Filter.values()) {
             String label = stateLabel(value);
             float w = chipWidth(label);
             chips.add(new Chip(label, new Rect(x, y, w, CHIP_H), null, value));
-            x += w + 5.0F;
+            x += w + CHIP_GAP;
         }
         return chips;
     }
@@ -334,8 +402,8 @@ public final class ModsCategory extends MenuCategory {
 
     /** The sort switch at the right end of the state row. */
     private Rect sortRect() {
-        float w = chipWidth(sort.label) + 12.0F;
-        return new Rect(innerX() + innerW() - w, contentY() + 33.0F - scroll, w, CHIP_H);
+        float w = chipWidth(sort.label) + SORT_PAD;
+        return new Rect(innerX() + innerW() - w, contentY() + STATE_TOP - scroll, w, CHIP_H);
     }
 
     private void drawStateChips(double mx, double my) {
@@ -346,13 +414,14 @@ public final class ModsCategory extends MenuCategory {
         boolean hot = sortSwitch.contains(mx, my);
         UiCanvas.roundRect(sortSwitch.x, sortSwitch.y, sortSwitch.w, sortSwitch.h, 6.0F,
             UiTheme.withAlpha(UiTheme.card(), hot ? 255 : 210));
-        AetherFont.drawCentered(8.0F, FACE, sort.label, sortSwitch.x,
-            sortSwitch.y + (CHIP_H - AetherFont.height(8.0F)) / 2.0F, sortSwitch.w,
+        String label = sort.label;
+        AetherFont.draw(8.0F, FACE, label, sortSwitch.x + (sortSwitch.w - textWidth(8.0F, label)) / 2.0F,
+            sortSwitch.y + (CHIP_H - AetherFont.height(8.0F)) / 2.0F,
             hot ? UiTheme.textSoft() : UiTheme.textFaint());
     }
 
     private float chipWidth(String label) {
-        return AetherFont.width(8.5F, FACE, label) + 20.0F;
+        return textWidth(8.5F, label) + CHIP_PAD;
     }
 
     private void drawChip(Rect rect, String label, boolean active, double mx, double my) {
@@ -364,28 +433,28 @@ public final class ModsCategory extends MenuCategory {
             UiCanvas.roundRect(rect.x, rect.y, rect.w, rect.h, 6.0F,
                 UiTheme.withAlpha(UiTheme.card(), hot ? 255 : 215));
         }
-        AetherFont.drawCentered(8.5F, FACE, label, rect.x,
-            rect.y + (rect.h - AetherFont.height(8.5F)) / 2.0F, rect.w,
+        AetherFont.draw(8.5F, FACE, label, rect.x + (rect.w - textWidth(8.5F, label)) / 2.0F,
+            rect.y + (rect.h - AetherFont.height(8.5F)) / 2.0F,
             active ? UiTheme.readableOn(UiTheme.accent()) : hot ? UiTheme.text() : UiTheme.textSoft());
     }
 
-    private void drawCard(ClientModule module, float x, float y, float w, double mx, double my) {
+    private void drawCard(ClientModule module, Rect card, double mx, double my) {
         boolean enabled = module.state() == ModuleState.ENABLED;
         Float animValue = enableAnim.get(module.metadata().id());
         float on = animValue == null ? (enabled ? 1.0F : 0.0F) : animValue.floatValue();
-        boolean hot = inside(mx, my, x, y, w, CARD_H);
+        boolean hot = card.contains(mx, my);
 
-        UiCanvas.roundRect(x, y, w, CARD_H, 9.0F,
+        UiCanvas.roundRect(card.x, card.y, card.w, card.h, 9.0F,
             hot ? UiTheme.cardHover() : UiTheme.withAlpha(UiTheme.card(), 235));
         if (on > 0.02F) {
-            UiCanvas.roundRect(x, y + 9.0F, 2.5F, CARD_H - 18.0F, 1.25F,
+            UiCanvas.roundRect(card.x, card.y + 9.0F, 2.5F, card.h - 18.0F, 1.25F,
                 UiTheme.withAlpha(UiTheme.accent(), Math.round(235 * on)));
         }
 
         // Icon tile: accent gradient when the module is on, flat otherwise.
         float tile = 30.0F;
-        float tileX = x + 12.0F;
-        float tileY = y + 12.0F;
+        float tileX = card.x + 12.0F;
+        float tileY = card.y + 12.0F;
         if (on > 0.02F) {
             UiCanvas.gradientRoundRect(tileX, tileY, tile, tile, 8.0F,
                 UiTheme.withAlpha(UiTheme.accent(), Math.round(235 * on)),
@@ -399,37 +468,35 @@ public final class ModsCategory extends MenuCategory {
             on > 0.5F ? UiTheme.readableOn(UiTheme.accent()) : UiTheme.textSoft());
 
         float textX = tileX + tile + 10.0F;
-        float textW = x + w - textX - 14.0F;
-        AetherFont.draw(11.0F, FACE, AetherFont.trim(11.0F, FACE, module.metadata().name(), textW),
-            textX, y + 11.0F, enabled ? UiTheme.text() : UiTheme.textSoft());
+        float textW = card.x + card.w - textX - 14.0F;
+        AetherFont.draw(11.0F, FACE, trimmed(11.0F, module.metadata().name(), textW),
+            textX, card.y + 11.0F, enabled ? UiTheme.text() : UiTheme.textSoft());
         String description = module.metadata().description();
         if (!description.isEmpty()) {
-            AetherFont.draw(7.5F, AetherFont.trim(7.5F, description, textW),
-                textX, y + 25.0F, UiTheme.textFaint());
+            AetherFont.draw(7.5F, trimmed(7.5F, description, textW),
+                textX, card.y + 25.0F, UiTheme.textFaint());
         }
 
         // Footer: category then option count on the left, star on the right, so nothing collides
         // with the switch above.
         String category = categoryLabel(module.metadata().category()).toUpperCase(Locale.ENGLISH);
-        AetherFont.draw(6.5F, category, textX, y + CARD_H - 18.0F,
+        AetherFont.draw(6.5F, category, textX, card.y + card.h - 18.0F,
             UiTheme.withAlpha(UiTheme.textFaint(), 220));
-        ConfigSchema schema = client.config().findSchema(module.metadata().id());
-        int options = schema == null ? 0 : Math.max(0, schema.size() - 1);
+        int options = client.config().optionCount(module.metadata().id());
         if (options > 0) {
             String count = "· " + options + (options == 1 ? " option" : " options");
-            AetherFont.draw(6.5F, count,
-                textX + AetherFont.width(6.5F, category) + 6.0F, y + CARD_H - 18.0F,
-                UiTheme.withAlpha(UiTheme.textFaint(), 190));
+            AetherFont.draw(6.5F, count, textX + textWidth(6.5F, category) + 6.0F,
+                card.y + card.h - 18.0F, UiTheme.withAlpha(UiTheme.textFaint(), 190));
         }
 
         // Switch and star, drawn from the same zones the click path tests.
-        Rect switchZone = switchRect(x, y, w);
+        Rect switchZone = switchRect(card);
         toggleControl.update(enabled);
-        toggleControl.draw(switchZone.x + 2.0F, y + 11.0F, 0.78F, enabled, switchZone.contains(mx, my));
+        toggleControl.draw(switchZone.x + 2.0F, card.y + 11.0F, 0.78F, enabled, switchZone.contains(mx, my));
 
         boolean starred = client.preferences().isFavorite(module.metadata().id());
-        Rect starZone = starRect(x, y, w);
-        AetherFont.drawIcon(UiIcon.STAR, 10.0F, starZone.x + 8.0F, y + CARD_H - 19.0F,
+        Rect starZone = starRect(card);
+        AetherFont.drawIcon(UiIcon.STAR, 10.0F, starZone.x + 8.0F, card.y + card.h - 19.0F,
             starred ? UiTheme.accent() : starZone.contains(mx, my) ? UiTheme.textSoft()
                 : UiTheme.withAlpha(UiTheme.textFaint(), 170));
     }
@@ -460,7 +527,7 @@ public final class ModsCategory extends MenuCategory {
         ClientModule module = openModule();
         ConfigSchema schema = openSchema();
         if (module == null || schema == null) {
-            openModuleId = null;
+            closeDetail();
             return;
         }
         float px = innerX();
@@ -474,25 +541,24 @@ public final class ModsCategory extends MenuCategory {
         Rect back = new Rect(px + 8.0F, py + 8.0F, 18.0F, 18.0F);
         AetherFont.drawIcon(UiIcon.CHEVRON_LEFT, 12.0F, px + 10.0F, py + 10.0F,
             back.contains(mx, my) ? UiTheme.text() : UiTheme.textSoft());
-        AetherFont.draw(11.0F, FACE, AetherFont.trim(11.0F, FACE, module.metadata().name(), pw - 150.0F),
+        AetherFont.draw(11.0F, FACE, trimmed(11.0F, module.metadata().name(), pw - 150.0F),
             px + 28.0F, py + 7.0F, UiTheme.text());
         String description = module.metadata().description();
         if (!description.isEmpty()) {
-            AetherFont.draw(7.0F, AetherFont.trim(7.0F, description, pw - 150.0F),
+            AetherFont.draw(7.0F, trimmed(7.0F, description, pw - 150.0F),
                 px + 28.0F, py + 21.0F, UiTheme.textFaint());
         }
 
         // Actions, right to left: reset all, paste, copy, star.
         boolean canPaste = clipboard != null && !clipboard.isEmpty();
-        drawIconButton(UiIcon.REFRESH, actionRect(px, py, pw, 0), mx, my, false);
-        drawIconButton(UiIcon.ADD, actionRect(px, py, pw, 1), mx, my, canPaste);
-        drawIconButton(UiIcon.FOLDER, actionRect(px, py, pw, 2), mx, my, false);
-        drawIconButton(UiIcon.STAR, actionRect(px, py, pw, 3), mx, my,
-            client.preferences().isFavorite(module.metadata().id()));
+        drawAction(Action.RESET, px, py, pw, false, mx, my);
+        drawAction(Action.PASTE, px, py, pw, canPaste, mx, my);
+        drawAction(Action.COPY, px, py, pw, false, mx, my);
+        drawAction(Action.STAR, px, py, pw, client.preferences().isFavorite(module.metadata().id()), mx, my);
 
         if (notice != null) {
-            AetherFont.drawRight(7.0F, FACE, notice, actionRect(px, py, pw, 3).x - 8.0F, py + 13.0F,
-                UiTheme.textFaint());
+            AetherFont.drawRight(7.0F, FACE, notice, actionRect(px, py, pw, Action.STAR).x - 8.0F,
+                py + 13.0F, UiTheme.textFaint());
         }
 
         // Options: laid out once, then drawn from those boxes.
@@ -526,8 +592,10 @@ public final class ModsCategory extends MenuCategory {
         }
     }
 
-    private void drawIconButton(char icon, Rect rect, double mx, double my, boolean active) {
-        AetherFont.drawIcon(icon, 11.0F, rect.x, rect.y + 4.0F,
+    private void drawAction(Action action, float px, float py, float pw, boolean active,
+                            double mx, double my) {
+        Rect rect = actionRect(px, py, pw, action);
+        AetherFont.drawIcon(action.icon, 11.0F, rect.x, rect.y + 4.0F,
             active ? UiTheme.accent() : rect.contains(mx, my) ? UiTheme.text() : UiTheme.textSoft());
     }
 
@@ -540,10 +608,10 @@ public final class ModsCategory extends MenuCategory {
         if (row.marker != null) {
             UiCanvas.circle(px + 8.0F, row.row.y + 11.0F, 2.0F, UiTheme.accent());
         }
-        AetherFont.draw(9.0F, FACE, AetherFont.trim(9.0F, FACE, property.label(), pw - 200.0F),
+        AetherFont.draw(9.0F, FACE, trimmed(9.0F, property.label(), pw - 200.0F),
             px + 15.0F, row.row.y + 5.0F, UiTheme.text());
         if (!property.description().isEmpty()) {
-            AetherFont.draw(6.8F, AetherFont.trim(6.8F, property.description(), pw - 200.0F),
+            AetherFont.draw(6.8F, trimmed(6.8F, property.description(), pw - 200.0F),
                 px + 15.0F, row.row.y + 18.0F, UiTheme.textFaint());
         }
         if (row.marker != null) {
@@ -615,22 +683,6 @@ public final class ModsCategory extends MenuCategory {
         }
     }
 
-    /** Left edge of the editor a property uses when it is anchored at {@code right}. */
-    
-
-    private List<Property> visibleOptions(ConfigSchema schema) {
-        List<Property> rows = new ArrayList<Property>();
-        for (Property property : schema.ordered()) {
-            Property parent = property.hasDependency()
-                ? schema.find(property.dependsOnId()) : null;
-            if (property.isHidden(parent)) {
-                continue;
-            }
-            rows.add(property);
-        }
-        return rows;
-    }
-
     /* ── the colour picker ──────────────────────────────────────────────── */
 
     /** The colour popover box, anchored under its swatch. */
@@ -640,34 +692,34 @@ public final class ModsCategory extends MenuCategory {
 
     private void drawPicker(Rect swatch, Property property, double mx, double my) {
         Rect box = pickerBox(swatch);
-        float boxX = box.x;
-        float boxY = box.y;
+        Rect strip = Picker.hueStrip(box);
         int color = intValue(property.value(), 0xFFFFFFFF);
         float hue = hueOf(color);
         int hueColor = java.awt.Color.HSBtoRGB(hue, 1.0F, 1.0F) | 0xFF000000;
 
-        UiCanvas.roundRect(boxX - 8.0F, boxY - 8.0F, 128.0F, 116.0F, 8.0F,
+        UiCanvas.roundRect(box.x - 8.0F, box.y - 8.0F, box.w + 28.0F, box.h + 16.0F, 8.0F,
             UiTheme.withAlpha(0x101116, 250));
-        UiCanvas.scissor(boxX, boxY, 100.0F, 100.0F);
-        UiCanvas.gradientRoundRect(boxX, boxY, 100.0F, 100.0F, 0.0F, hueColor, 0xFFFFFFFF);
-        UiCanvas.gradientRoundRect(boxX, boxY, 100.0F, 100.0F, 0.0F, 0x00000000, 0xFF000000);
+        UiCanvas.scissor(box.x, box.y, box.w, box.h);
+        UiCanvas.gradientRoundRect(box.x, box.y, box.w, box.h, 0.0F, hueColor, 0xFFFFFFFF);
+        UiCanvas.gradientRoundRect(box.x, box.y, box.w, box.h, 0.0F, 0x00000000, 0xFF000000);
         UiCanvas.clearScissor();
 
-        float stripX = boxX + 106.0F;
         int[] stops = {0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000};
+        float bandH = box.h / 6.0F;
         for (int i = 0; i < 6; i++) {
-            UiCanvas.gradientRoundRect(stripX, boxY + i * (100.0F / 6.0F), 12.0F, 100.0F / 6.0F + 0.5F, 0.0F,
+            UiCanvas.gradientRoundRect(strip.x, box.y + i * bandH, strip.w, bandH + 0.5F, 0.0F,
                 stops[i], stops[i + 1]);
         }
         float[] hsv = new float[3];
         java.awt.Color.RGBtoHSB((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF, hsv);
-        float markerX = boxX + hsv[1] * 100.0F;
-        float markerY = boxY + (1.0F - hsv[2]) * 100.0F;
+        float markerX = box.x + hsv[1] * box.w;
+        float markerY = box.y + (1.0F - hsv[2]) * box.h;
         UiCanvas.circle(markerX, markerY, 3.0F, 0xFFFFFFFF);
         UiCanvas.circle(markerX, markerY, 2.0F, color);
-        UiCanvas.roundRect(stripX - 2.0F, boxY + hue * 100.0F - 1.5F, 16.0F, 3.0F, 1.5F, 0xFFFFFFFF);
+        UiCanvas.roundRect(strip.x - 2.0F, box.y + hue * box.h - 1.5F, strip.w + 4.0F, 3.0F, 1.5F,
+            0xFFFFFFFF);
 
-        picker.update(boxX, boxY, property, hue, mx, my);
+        picker.update(box, property, hue, mx, my);
     }
 
     private static final class Picker {
@@ -676,7 +728,17 @@ public final class ModsCategory extends MenuCategory {
         private float hue = 1.0F;
         private Property bound;
 
-        void update(float boxX, float boxY, Property property, float currentHue, double mx, double my) {
+        /** The saturation/value square: the whole box. */
+        static Rect svArea(Rect box) {
+            return box;
+        }
+
+        /** The hue strip to the right of the square. */
+        static Rect hueStrip(Rect box) {
+            return new Rect(box.x + box.w + 6.0F, box.y, 12.0F, box.h);
+        }
+
+        void update(Rect box, Property property, float currentHue, double mx, double my) {
             this.bound = property;
             this.hue = currentHue;
             if (!org.lwjgl.input.Mouse.isButtonDown(0)) {
@@ -684,16 +746,13 @@ public final class ModsCategory extends MenuCategory {
                 pickingHue = false;
                 return;
             }
-            if (bound == null) {
-                return;
-            }
-            if (pickingSv && inside(mx, my, boxX, boxY, 100.0F, 100.0F)) {
-                float s = (float) ((mx - boxX) / 100.0D);
-                float v = (float) (1.0D - (my - boxY) / 100.0D);
+            if (pickingSv && svArea(box).contains(mx, my)) {
+                float s = (float) ((mx - box.x) / box.w);
+                float v = (float) (1.0D - (my - box.y) / box.h);
                 int picked = java.awt.Color.HSBtoRGB(hue, Math.max(0.02F, s), Math.max(0.02F, v));
                 bound.set(Integer.valueOf(picked | 0xFF000000));
-            } else if (pickingHue && inside(mx, my, boxX + 106.0F, boxY, 12.0F, 100.0F)) {
-                this.hue = (float) ((my - boxY) / 100.0D);
+            } else if (pickingHue && hueStrip(box).contains(mx, my)) {
+                this.hue = (float) ((my - box.y) / box.h);
                 int current = intValue(bound.value(), 0xFFFFFFFF);
                 float[] hsv = new float[3];
                 java.awt.Color.RGBtoHSB((current >> 16) & 0xFF, (current >> 8) & 0xFF, current & 0xFF, hsv);
@@ -702,12 +761,12 @@ public final class ModsCategory extends MenuCategory {
             }
         }
 
-        boolean click(float boxX, float boxY, double mx, double my) {
-            if (inside(mx, my, boxX, boxY, 100.0F, 100.0F)) {
+        boolean click(Rect box, double mx, double my) {
+            if (svArea(box).contains(mx, my)) {
                 pickingSv = true;
                 return true;
             }
-            if (inside(mx, my, boxX + 106.0F, boxY, 12.0F, 100.0F)) {
+            if (hueStrip(box).contains(mx, my)) {
                 pickingHue = true;
                 return true;
             }
@@ -732,7 +791,7 @@ public final class ModsCategory extends MenuCategory {
         }
 
         boolean contains(double mx, double my) {
-            return mx >= this.x && mx < this.x + this.w && my >= this.y && my < this.y + this.h;
+            return inside(mx, my, this.x, this.y, this.w, this.h);
         }
     }
 
@@ -782,18 +841,18 @@ public final class ModsCategory extends MenuCategory {
     }
 
     /** The enable switch zone on a card. */
-    private static Rect switchRect(float x, float y, float w) {
-        return new Rect(x + w - 46.0F, y + 7.0F, 44.0F, 22.0F);
+    private static Rect switchRect(Rect card) {
+        return new Rect(card.x + card.w - 46.0F, card.y + 7.0F, 44.0F, 22.0F);
     }
 
     /** The favourite star zone on a card. */
-    private static Rect starRect(float x, float y, float w) {
-        return new Rect(x + w - 32.0F, y + CARD_H - 27.0F, 20.0F, 20.0F);
+    private static Rect starRect(Rect card) {
+        return new Rect(card.x + card.w - 32.0F, card.y + card.h - 27.0F, 20.0F, 20.0F);
     }
 
-    /** Header action button, right to left: 0 reset, 1 paste, 2 copy, 3 star. */
-    private static Rect actionRect(float px, float py, float pw, int slot) {
-        return new Rect(px + pw - 30.0F - slot * 24.0F, py + 7.0F, 18.0F, 18.0F);
+    /** Header action button, right to left in {@link Action} order. */
+    private static Rect actionRect(float px, float py, float pw, Action action) {
+        return new Rect(px + pw - 30.0F - action.ordinal() * 24.0F, py + 7.0F, 18.0F, 18.0F);
     }
 
     /**
@@ -807,7 +866,7 @@ public final class ModsCategory extends MenuCategory {
         List<OptionRow> rows = new ArrayList<OptionRow>();
         float y = top;
         String section = null;
-        for (Property property : visibleOptions(schema)) {
+        for (Property property : schema.ordered()) {
             if (!property.section().isEmpty() && !property.section().equals(section)) {
                 section = property.section();
                 rows.add(new OptionRow(property, section,
@@ -829,21 +888,23 @@ public final class ModsCategory extends MenuCategory {
     private static Rect controlRect(Property property, float right, float ry) {
         switch (property.type()) {
             case BOOLEAN:
-                return new Rect(right - 34.0F, ry + 9.0F, 34.0F, 16.0F);
+                return new Rect(right - 34.0F, ry + 9.0F, 34.0F, FIELD_H);
             case TEXT:
-                return new Rect(right - 110.0F, ry + 8.0F, 110.0F, 16.0F);
+                return new Rect(right - TEXT_W, ry + 8.0F, TEXT_W, FIELD_H);
             case CHOICE:
+                return new Rect(right - UiCombo.WIDTH, ry + 8.0F, UiCombo.WIDTH, FIELD_H);
             case KEYBIND:
-                return new Rect(right - 75.0F, ry + 8.0F, 75.0F, 16.0F);
+                return new Rect(right - UiKeybindBox.WIDTH, ry + 8.0F, UiKeybindBox.WIDTH, FIELD_H);
             case COLOR:
-                return new Rect(right - 18.0F, ry + 9.0F, 18.0F, 16.0F);
+                return new Rect(right - 18.0F, ry + 9.0F, 18.0F, FIELD_H);
             case INTEGER:
             case RANGE:
             case NUMBER_FIELD:
                 return property.isBounded()
-                    ? new Rect(right - 140.0F, ry + 20.0F, 122.0F, 4.0F)
-                    : new Rect(right - 80.0F, ry + 8.0F, 80.0F, 16.0F);
+                    ? new Rect(right - SLIDER_W - SLIDER_GAP, ry + 20.0F, SLIDER_W, 4.0F)
+                    : new Rect(right - NUMBER_W, ry + 8.0F, NUMBER_W, FIELD_H);
             default:
+                // No editor: the row names the kind of control the property wants instead.
                 return new Rect(right - 60.0F, ry + 11.0F, 60.0F, 10.0F);
         }
     }
@@ -891,25 +952,25 @@ public final class ModsCategory extends MenuCategory {
 
     private UiTextBox textFor(final String moduleId, String key, final Property property) {
         final UiTextBox[] holder = new UiTextBox[1];
-        UiTextBox box = textBoxes.get(key);
+        UiTextBox box = textFields.get(key);
         if (box == null) {
-            box = new UiTextBox(110.0F, 16.0F, "", new Runnable() {
+            box = new UiTextBox(TEXT_W, FIELD_H, "", new Runnable() {
                 public void run() {
                     applyValue(moduleId, property, holder[0].text());
                 }
             });
             holder[0] = box;
             box.setText(String.valueOf(property.value()));
-            textBoxes.put(key, box);
+            textFields.put(key, box);
         }
         return box;
     }
 
     private UiTextBox numberFor(final String moduleId, String key, final Property property) {
         final UiTextBox[] holder = new UiTextBox[1];
-        UiTextBox box = numberFields.get(key);
+        UiTextBox box = textFields.get(key);
         if (box == null) {
-            box = new UiTextBox(80.0F, 16.0F, "", new Runnable() {
+            box = new UiTextBox(NUMBER_W, FIELD_H, "", new Runnable() {
                 public void run() {
                     try {
                         double value = Double.parseDouble(holder[0].text().trim());
@@ -921,7 +982,7 @@ public final class ModsCategory extends MenuCategory {
             });
             holder[0] = box;
             box.setText(String.valueOf(property.value()));
-            numberFields.put(key, box);
+            textFields.put(key, box);
         }
         return box;
     }
@@ -956,7 +1017,7 @@ public final class ModsCategory extends MenuCategory {
 
     private void showNotice(String message) {
         this.notice = message;
-        this.noticeUntil = System.currentTimeMillis() + 2200L;
+        this.noticeUntil = System.currentTimeMillis() + NOTICE_MS;
     }
 
     private void saveQuietly() {
@@ -976,15 +1037,8 @@ public final class ModsCategory extends MenuCategory {
     private void closeDetail() {
         endCapture();
         openModuleId = null;
-        pickerPropertyId = null;
         detailFade = 0.0F;
-        scroll = 0.0F;
-        scrollTarget = 0.0F;
-        sliders.clear();
-        combos.clear();
-        textBoxes.clear();
-        keybinds.clear();
-        numberFields.clear();
+        resetOptionState();
     }
 
     /* ── header extras ──────────────────────────────────────────────────── */
@@ -1014,12 +1068,7 @@ public final class ModsCategory extends MenuCategory {
         if (searchBox.focused() || capturePropertyId != null) {
             return true;
         }
-        for (UiTextBox box : textBoxes.values()) {
-            if (box.focused()) {
-                return true;
-            }
-        }
-        for (UiTextBox box : numberFields.values()) {
+        for (UiTextBox box : textFields.values()) {
             if (box.focused()) {
                 return true;
             }
@@ -1061,21 +1110,19 @@ public final class ModsCategory extends MenuCategory {
             return true;
         }
         for (int i = 0; i < visible.size(); i++) {
-            float x = cardX(i);
-            float y = cardY(i);
-            float w = cardW();
-            if (!inside(mx, my, x, y, w, CARD_H)) {
+            Rect card = cardRect(i);
+            if (!card.contains(mx, my)) {
                 continue;
             }
             ClientModule module = visible.get(i);
-            if (switchRect(x, y, w).contains(mx, my)) {
+            if (switchRect(card).contains(mx, my)) {
                 client.modules().setEnabled(module.metadata().id(),
                     module.state() != ModuleState.ENABLED);
                 client.config().pull(module.metadata().id());
                 saveQuietly();
                 return true;
             }
-            if (starRect(x, y, w).contains(mx, my)) {
+            if (starRect(card).contains(mx, my)) {
                 client.preferences().toggleFavorite(module.metadata().id());
                 saveQuietly();
                 refresh();
@@ -1087,18 +1134,51 @@ public final class ModsCategory extends MenuCategory {
         return true;
     }
 
-    private void openModule(String moduleId) {
-        openModuleId = moduleId;
-        detailFade = 0.0F;
+    private void runAction(Action action, ClientModule module) {
+        String moduleId = module.metadata().id();
+        switch (action) {
+            case RESET: {
+                int reset = client.config().resetModule(moduleId);
+                saveQuietly();
+                showNotice(reset == 0 ? "Nothing to reset" : "Reset " + reset + " options");
+                break;
+            }
+            case PASTE: {
+                int applied = client.config().pasteModule(moduleId, clipboard);
+                saveQuietly();
+                showNotice(clipboard == null ? "Clipboard empty" : "Pasted " + applied + " options");
+                break;
+            }
+            case COPY:
+                clipboard = client.config().copyModule(moduleId);
+                clipboardModule = module.metadata().name();
+                showNotice("Copied " + clipboard.size() + " options from " + clipboardModule);
+                break;
+            case STAR:
+                client.preferences().toggleFavorite(moduleId);
+                saveQuietly();
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** Clears everything the options page owns; entries from a previous module are never reused. */
+    private void resetOptionState() {
         scroll = 0.0F;
         scrollTarget = 0.0F;
-        capturePropertyId = null;
         pickerPropertyId = null;
         sliders.clear();
         combos.clear();
-        textBoxes.clear();
+        textFields.clear();
         keybinds.clear();
-        numberFields.clear();
+    }
+
+    private void openModule(String moduleId) {
+        endCapture();
+        openModuleId = moduleId;
+        detailFade = 0.0F;
+        resetOptionState();
         searchBox.setFocused(false);
         client.config().pull(moduleId);
     }
@@ -1121,28 +1201,11 @@ public final class ModsCategory extends MenuCategory {
         }
         // Header actions.
         if (button == 0) {
-            if (actionRect(px, py, pw, 0).contains(mx, my)) {
-                int reset = client.config().resetModule(module.metadata().id());
-                saveQuietly();
-                showNotice(reset == 0 ? "Nothing to reset" : "Reset " + reset + " options");
-                return true;
-            }
-            if (actionRect(px, py, pw, 1).contains(mx, my)) {
-                int applied = client.config().pasteModule(module.metadata().id(), clipboard);
-                saveQuietly();
-                showNotice(clipboard == null ? "Clipboard empty" : "Pasted " + applied + " options");
-                return true;
-            }
-            if (actionRect(px, py, pw, 2).contains(mx, my)) {
-                clipboard = client.config().copyModule(module.metadata().id());
-                clipboardModule = module.metadata().name();
-                showNotice("Copied " + clipboard.size() + " options from " + clipboardModule);
-                return true;
-            }
-            if (actionRect(px, py, pw, 3).contains(mx, my)) {
-                client.preferences().toggleFavorite(module.metadata().id());
-                saveQuietly();
-                return true;
+            for (Action action : Action.values()) {
+                if (actionRect(px, py, pw, action).contains(mx, my)) {
+                    runAction(action, module);
+                    return true;
+                }
             }
         }
 
@@ -1154,8 +1217,7 @@ public final class ModsCategory extends MenuCategory {
                 if (row.section != null || !row.property.id().equals(pickerPropertyId)) {
                     continue;
                 }
-                Rect box = pickerBox(row.control);
-                if (picker.click(box.x, box.y, mx, my)) {
+                if (picker.click(pickerBox(row.control), mx, my)) {
                     saveQuietly();
                     return true;
                 }
@@ -1229,17 +1291,11 @@ public final class ModsCategory extends MenuCategory {
                     break;
             }
         }
-        for (UiTextBox box : textBoxes.values()) {
-            box.clickOutside();
-        }
-        for (UiTextBox box : numberFields.values()) {
+        for (UiTextBox box : textFields.values()) {
             box.clickOutside();
         }
         return true;
     }
-
-    /** Top edge of the option at {@code index}, in the same space the draw path uses. */
-    
 
     @Override
     public void release(double mx, double my, int button) {
@@ -1267,12 +1323,7 @@ public final class ModsCategory extends MenuCategory {
             return true;
         }
         if (openModuleId != null) {
-            for (UiTextBox box : textBoxes.values()) {
-                if (box.key(typedChar, keyCode)) {
-                    return true;
-                }
-            }
-            for (UiTextBox box : numberFields.values()) {
+            for (UiTextBox box : textFields.values()) {
                 if (box.key(typedChar, keyCode)) {
                     return true;
                 }
@@ -1329,10 +1380,6 @@ public final class ModsCategory extends MenuCategory {
             case INTEGER:
             case LONG:
                 return Integer.valueOf((int) Math.round(value));
-            case FLOAT:
-            case RANGE:
-            case NUMBER_FIELD:
-                return Double.valueOf(value);
             default:
                 return Double.valueOf(value);
         }
