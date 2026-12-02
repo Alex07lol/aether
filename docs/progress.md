@@ -444,3 +444,19 @@ Verification: `scripts/verify.sh` green (`compileJava`, `coreSelfTests` **43/43*
 / mixin / manifest / jar checks); `scripts/core-check.sh` green (41 classes, plain `javac`).
 `runClient -PaetherDebugShots=1920x1080` under a downloaded Temurin 8 run wrote the screenshot walk,
 logged `[Aether] Renderer: OpenGL` from the new launch hook, and captured the palette screens.
+
+## 2026-12-02 (2) — Module page rebuilt as a mod browser
+
+The modules screen is now metadata-driven rather than a row list: category chips from
+`userVisibleCategories()`, `All states / Enabled / Disabled / Starred N` filters, an `A to Z` /
+`Enabled first` sort, and a two-column card grid (accent-filled icon tile, description, category,
+option count, switch, star). Clicking a card opens that module's options from its `ConfigSchema`:
+section headers, dependency-gated rows, one editor per `PropertyType`, a modified dot with a per-row
+reset, and star / copy / paste / reset-all in the panel header. Stars persist through
+`ClientPreferences` (`preference.favorite.<id>`).
+
+`ClientPreferences` gained the star list, `ModsCategory` was rewritten and the screenshot walker grew
+a starred state (`debug-aether-mods-starred`). Verification: `scripts/verify.sh` green,
+`coreSelfTests` **44/44** (`ModuleFavoriteTest` added), and `runClient -PaetherDebugShots=1920x1080`
+in the real client wrote the new screens — `docs/screenshots/modules-modmenu.png`,
+`modules-starred.png`, `modules-search.png`, `module-settings.png`.

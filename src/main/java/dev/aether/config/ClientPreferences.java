@@ -15,6 +15,8 @@ public final class ClientPreferences {
     public static final String KEY_SHOW_TOOLTIPS = "preference.show_tooltips";
     public static final String KEY_OPEN_SECTION = "preference.open_section";
     public static final String KEY_INVERT_SCROLL = "preference.invert_scroll";
+    /** One key per starred module: {@code preference.favorite.<module id> = true}. */
+    public static final String KEY_FAVORITE_PREFIX = "preference.favorite.";
 
     /**
      * The GUI sections, in the order they are shown in the navigation bar. The list itself
@@ -26,6 +28,7 @@ public final class ClientPreferences {
     private boolean showTooltips = true;
     private boolean invertScroll = false;
     private String openSection = "Modules";
+    private final java.util.Set<String> favorites = new java.util.LinkedHashSet<String>();
 
     public boolean saveOnClose() {
         return this.saveOnClose;
@@ -65,9 +68,42 @@ public final class ClientPreferences {
         this.openSection = normalizeSection(value);
     }
 
+    /** @return true when the module is starred in the module browser. */
+    public boolean isFavorite(String moduleId) {
+        return moduleId != null && this.favorites.contains(moduleId);
+    }
+
+    /** Stars or un-stars one module and returns the new state. */
+    public boolean toggleFavorite(String moduleId) {
+        if (moduleId == null) {
+            return false;
+        }
+        if (this.favorites.remove(moduleId)) {
+            return false;
+        }
+        this.favorites.add(moduleId);
+        return true;
+    }
+
+    /** @return the starred module ids, in the order they were starred. */
+    public java.util.Set<String> favorites() {
+        return java.util.Collections.unmodifiableSet(this.favorites);
+    }
+
     public void applyConfig(ConfigDocument document) {
         this.saveOnClose = document.getBoolean(KEY_SAVE_ON_CLOSE, this.saveOnClose);
         this.showTooltips = document.getBoolean(KEY_SHOW_TOOLTIPS, this.showTooltips);
+        this.favorites.clear();
+        for (java.util.Map.Entry<String, String> entry : document.values().entrySet()) {
+            String key = entry.getKey();
+            if (key != null && key.startsWith(KEY_FAVORITE_PREFIX)
+                && Boolean.parseBoolean(entry.getValue())) {
+                String moduleId = key.substring(KEY_FAVORITE_PREFIX.length());
+                if (!moduleId.isEmpty()) {
+                    this.favorites.add(moduleId);
+                }
+            }
+        }
         // Configs written by builds that shipped a "Themes" destination (and older four-section
         // layouts) must still load: the remembered section folds onto the closest existing one.
         this.openSection = normalizeSection(document.get(KEY_OPEN_SECTION, this.openSection));
@@ -79,6 +115,9 @@ public final class ClientPreferences {
         builder.putBoolean(KEY_SHOW_TOOLTIPS, this.showTooltips);
         builder.put(KEY_OPEN_SECTION, this.openSection);
         builder.putBoolean(KEY_INVERT_SCROLL, this.invertScroll);
+        for (String moduleId : this.favorites) {
+            builder.putBoolean(KEY_FAVORITE_PREFIX + moduleId, true);
+        }
     }
 
     /**

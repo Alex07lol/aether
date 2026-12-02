@@ -39,6 +39,7 @@ public final class AetherVisualDebugHook {
         MODS_SEARCH, SHOOT_MODS_SEARCH,
         MODS_CATEGORY, SHOOT_MODS_CATEGORY,
         MODS_TOGGLE, SHOOT_MODS_TOGGLED,
+        MODS_STAR, SHOOT_MODS_STARRED,
         MODS_SETTINGS, SHOOT_MODS_SETTINGS,
         MODS_BACK,
         NAV_COSMETICS, SHOOT_COSMETICS,
@@ -164,6 +165,23 @@ public final class AetherVisualDebugHook {
             case SHOOT_MODS_TOGGLED:
                 if (isMenu(mc, GuiSection.MODULES) && --settleTicks <= 0) {
                     shoot(mc, "debug-aether-mods-toggled");
+                    step = Step.MODS_STAR;
+                    settleTicks = 12;
+                }
+                break;
+
+            case MODS_STAR:
+                if (isMenu(mc, GuiSection.MODULES) && --settleTicks <= 0) {
+                    ((AetherMenuScreen) mc.currentScreen).category(ModsCategory.class).debugStarFirst();
+                    step = Step.SHOOT_MODS_STARRED;
+                    settleTicks = 14;
+                }
+                break;
+
+            case SHOOT_MODS_STARRED:
+                if (isMenu(mc, GuiSection.MODULES) && --settleTicks <= 0) {
+                    shoot(mc, "debug-aether-mods-starred");
+                    ((AetherMenuScreen) mc.currentScreen).category(ModsCategory.class).debugShowAll();
                     ((AetherMenuScreen) mc.currentScreen).category(ModsCategory.class).debugOpenFirstSettings();
                     step = Step.SHOOT_MODS_SETTINGS;
                     settleTicks = 25;

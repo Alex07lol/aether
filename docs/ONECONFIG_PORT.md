@@ -104,10 +104,37 @@ do not stick":
   the existing `launchIntegratedServer` path with no save present); that is unrelated to this port
   and is reported here rather than papered over.
 
-## 5. Not done / not claimed
+## 5. The module page, rebuilt
 
-* The menu's **look** is still Aether's own Leaf UI. The port brought the framework and the command
-  palette overlay, not a Compose-style component library; the existing screens keep their layout.
+The old page was a single column of 40 px rows whose left chip doubled as the enable toggle. It is now
+a mod browser driven entirely by metadata:
+
+* **Two chip rows.** The client's real categories (`userVisibleCategories()`) on the first row, and
+  `All states / Enabled / Disabled / Starred N`, plus an `A to Z` / `Enabled first` sort switch, on the
+  second.
+* **Cards.** A two-column card grid (one column on narrow windows): icon tile that fills with the
+  accent when the module is on, name, description, category, option count, a star and the enable
+  switch. Clicking the card opens the module; the star and switch act in place.
+* **Stars are persisted.** `ClientPreferences` stores `preference.favorite.<module id>` in the same
+  config document as everything else, so the Starred filter survives a restart
+  (`ModuleFavoriteTest` covers the round trip and malformed keys).
+* **Options page.** The module's own ConfigSchema supplies the rows: sections from
+  `Property.section()`, dependency-gated visibility from `Property.isHidden`, one editor per
+  `PropertyType`, a dot and a reset icon on anything that differs from its default, and header
+  actions for star / copy / paste / reset-all. Text says what happened ("Copied 12 options from …",
+  "Reset 4 options").
+* **No per-setting table.** The page has no list of known settings: a module that adds a `Setting`
+  gets a row and a control, because the editor is chosen from the property's type.
+
+Screenshots (in game, 1920x1080): `docs/screenshots/modules-modmenu.png`,
+`docs/screenshots/modules-search.png`, `docs/screenshots/modules-starred.png`,
+`docs/screenshots/module-settings.png`.
+
+## 6. Not done / not claimed
+
+* The module page is the only screen rebuilt so far. Cosmetics, Appearance, Profiles, Settings and the
+  HUD editor keep their previous layouts; they are not yet driven by the typed model (except where
+  they already read `Setting`s).
 * No controller navigation (needs a verified Forge-compatible input source).
 * No `file` property editor in the UI yet — the property type and codec exist, the picker does not.
 * Profile import/export is wired at the model level (`ProfileTransfer`) and from the Profiles screen;
