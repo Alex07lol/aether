@@ -460,3 +460,23 @@ a starred state (`debug-aether-mods-starred`). Verification: `scripts/verify.sh`
 `coreSelfTests` **44/44** (`ModuleFavoriteTest` added), and `runClient -PaetherDebugShots=1920x1080`
 in the real client wrote the new screens — `docs/screenshots/modules-modmenu.png`,
 `modules-starred.png`, `modules-search.png`, `module-settings.png`.
+
+## Module page: one layout pass for drawing and input
+
+`ModsCategory` computed the option rows, section offsets, editor boxes and card hit zones twice - once
+in the draw path and once in the click path - so any geometry change could move a control without
+moving its hit zone. Both paths now iterate the output of a single pass:
+
+* `layoutOptions(schema, px, pw)` returns an `OptionsLayout` of `OptionRow`s (section header, row box,
+  reset marker, editor box) plus the page height; `drawDetail`, `clickDetail` and the colour-popover
+  anchor all consume it, and `optionY`/`controlLeft` are gone.
+* `controlRect(property, right, ry)` is the only place the editor sizes live (`CONTROL_W` and the
+  repeated `140/122/110/75/80/34/18` offsets removed); the widgets draw and hit-test from that rect.
+* Chips come from `categoryChips()`/`stateChips()`/`sortRect()`, cards from `switchRect()`/`starRect()`,
+  header actions from `actionRect(slot)` and the colour popover from `pickerBox(swatch)` - each used by
+  both the draw and the click path.
+
+Verification: `scripts/verify.sh` green (`coreSelfTests` **44/44**, refmap/mixin/manifest/reobf OK),
+`runClient -PaetherDebugShots=1920x1080` in the real client redrew the module browser and the Armor
+Status options page with unchanged geometry. Not exercised: synthetic clicks on the new hit zones; the
+client was not driven with input, only the screenshot walker ran.

@@ -58,7 +58,6 @@ public final class ModsCategory extends MenuCategory {
     private static final float LIST_TOP = 64.0F;
     private static final float OPTION_H = 34.0F;
     private static final float SECTION_H = 21.0F;
-    private static final float CONTROL_W = 140.0F;
 
     /** Which modules the browser shows. */
     private enum Filter {
@@ -271,7 +270,7 @@ public final class ModsCategory extends MenuCategory {
     private void drawBrowser(double mx, double my) {
         updateListHeight();
         drawCategoryChips(mx, my);
-        drawFilterChips(mx, my);
+        drawStateChips(mx, my);
 
         UiCanvas.scissor(contentX(), contentY() + LIST_TOP - 6.0F, contentW(), contentH() - LIST_TOP + 6.0F);
         try {
@@ -293,60 +292,80 @@ public final class ModsCategory extends MenuCategory {
         drawEdgeFades(LIST_TOP - 6.0F);
     }
 
-    private void drawCategoryChips(double mx, double my) {
-        List<String> labels = new ArrayList<String>();
-        labels.add("All");
-        List<ModuleCategory> categories = client.modules().userVisibleCategories();
-        for (ModuleCategory item : categories) {
-            labels.add(categoryLabel(item));
+    private List<Chip> categoryChips() {
+        List<Chip> chips = new ArrayList<Chip>();
+        float y = contentY() + 9.0F - scroll;
+        float x = innerX();
+        float allW = chipWidth("All");
+        chips.add(new Chip("All", new Rect(x, y, allW, CHIP_H), null, null));
+        x += allW + 5.0F;
+        for (ModuleCategory item : client.modules().userVisibleCategories()) {
+            float w = chipWidth(categoryLabel(item));
+            chips.add(new Chip(categoryLabel(item), new Rect(x, y, w, CHIP_H), item, null));
+            x += w + 5.0F;
         }
-        float chipX = innerX();
-        float chipY = contentY() + 9.0F - scroll;
-        for (int i = 0; i < labels.size(); i++) {
-            String label = labels.get(i);
-            float w = chipWidth(label);
-            boolean active = i == 0 ? category == null : category == categories.get(i - 1);
-            drawChip(chipX, chipY, w, label, active, mx, my);
-            chipX += w + 5.0F;
+        return chips;
+    }
+
+    private void drawCategoryChips(double mx, double my) {
+        for (Chip chip : categoryChips()) {
+            boolean active = chip.category == null ? category == null : category == chip.category;
+            drawChip(chip.rect, chip.label, active, mx, my);
         }
     }
 
-    private void drawFilterChips(double mx, double my) {
-        float chipX = innerX();
-        float chipY = contentY() + 33.0F - scroll;
+    private List<Chip> stateChips() {
+        List<Chip> chips = new ArrayList<Chip>();
+        float y = contentY() + 33.0F - scroll;
+        float x = innerX();
         for (Filter value : Filter.values()) {
-            String label = value.label;
-            if (value == Filter.FAVORITES) {
-                label = label + " " + client.preferences().favorites().size();
-            }
+            String label = stateLabel(value);
             float w = chipWidth(label);
-            drawChip(chipX, chipY, w, label, filter == value, mx, my);
-            chipX += w + 5.0F;
+            chips.add(new Chip(label, new Rect(x, y, w, CHIP_H), null, value));
+            x += w + 5.0F;
         }
-        // Sort switch on the right of the same row.
-        String label = sort.label;
-        float w = chipWidth(label) + 12.0F;
-        float x = innerX() + innerW() - w;
-        boolean hot = inside(mx, my, x, chipY, w, CHIP_H);
-        UiCanvas.roundRect(x, chipY, w, CHIP_H, 6.0F,
+        return chips;
+    }
+
+    private String stateLabel(Filter value) {
+        return value == Filter.FAVORITES
+            ? value.label + " " + client.preferences().favorites().size() : value.label;
+    }
+
+    /** The sort switch at the right end of the state row. */
+    private Rect sortRect() {
+        float w = chipWidth(sort.label) + 12.0F;
+        return new Rect(innerX() + innerW() - w, contentY() + 33.0F - scroll, w, CHIP_H);
+    }
+
+    private void drawStateChips(double mx, double my) {
+        for (Chip chip : stateChips()) {
+            drawChip(chip.rect, chip.label, filter == chip.filter, mx, my);
+        }
+        Rect sortSwitch = sortRect();
+        boolean hot = sortSwitch.contains(mx, my);
+        UiCanvas.roundRect(sortSwitch.x, sortSwitch.y, sortSwitch.w, sortSwitch.h, 6.0F,
             UiTheme.withAlpha(UiTheme.card(), hot ? 255 : 210));
-        AetherFont.drawCentered(8.0F, FACE, label, x, chipY + (CHIP_H - AetherFont.height(8.0F)) / 2.0F,
-            w, hot ? UiTheme.textSoft() : UiTheme.textFaint());
+        AetherFont.drawCentered(8.0F, FACE, sort.label, sortSwitch.x,
+            sortSwitch.y + (CHIP_H - AetherFont.height(8.0F)) / 2.0F, sortSwitch.w,
+            hot ? UiTheme.textSoft() : UiTheme.textFaint());
     }
 
     private float chipWidth(String label) {
         return AetherFont.width(8.5F, FACE, label) + 20.0F;
     }
 
-    private void drawChip(float x, float y, float w, String label, boolean active, double mx, double my) {
-        boolean hot = !active && inside(mx, my, x, y, w, CHIP_H);
+    private void drawChip(Rect rect, String label, boolean active, double mx, double my) {
+        boolean hot = !active && rect.contains(mx, my);
         if (active) {
-            UiCanvas.gradientRoundRect(x, y, w, CHIP_H, 6.0F,
+            UiCanvas.gradientRoundRect(rect.x, rect.y, rect.w, rect.h, 6.0F,
                 UiTheme.withAlpha(UiTheme.accent(), 240), UiTheme.withAlpha(UiTheme.accentDeep(), 240));
         } else {
-            UiCanvas.roundRect(x, y, w, CHIP_H, 6.0F, UiTheme.withAlpha(UiTheme.card(), hot ? 255 : 215));
+            UiCanvas.roundRect(rect.x, rect.y, rect.w, rect.h, 6.0F,
+                UiTheme.withAlpha(UiTheme.card(), hot ? 255 : 215));
         }
-        AetherFont.drawCentered(8.5F, FACE, label, x, y + (CHIP_H - AetherFont.height(8.5F)) / 2.0F, w,
+        AetherFont.drawCentered(8.5F, FACE, label, rect.x,
+            rect.y + (rect.h - AetherFont.height(8.5F)) / 2.0F, rect.w,
             active ? UiTheme.readableOn(UiTheme.accent()) : hot ? UiTheme.text() : UiTheme.textSoft());
     }
 
@@ -403,17 +422,16 @@ public final class ModsCategory extends MenuCategory {
                 UiTheme.withAlpha(UiTheme.textFaint(), 190));
         }
 
-        // Switch, top-right.
-        float switchScale = 0.78F;
+        // Switch and star, drawn from the same zones the click path tests.
+        Rect switchZone = switchRect(x, y, w);
         toggleControl.update(enabled);
-        toggleControl.draw(x + w - 44.0F, y + 11.0F, switchScale, enabled,
-            inside(mx, my, x + w - 46.0F, y + 7.0F, 44.0F, 22.0F));
+        toggleControl.draw(switchZone.x + 2.0F, y + 11.0F, 0.78F, enabled, switchZone.contains(mx, my));
 
-        // Star in the footer, right edge: filled accent when the module is starred.
         boolean starred = client.preferences().isFavorite(module.metadata().id());
-        boolean starHot = inside(mx, my, x + w - 32.0F, y + CARD_H - 27.0F, 20.0F, 20.0F);
-        AetherFont.drawIcon(UiIcon.STAR, 10.0F, x + w - 24.0F, y + CARD_H - 19.0F,
-            starred ? UiTheme.accent() : starHot ? UiTheme.textSoft() : UiTheme.withAlpha(UiTheme.textFaint(), 170));
+        Rect starZone = starRect(x, y, w);
+        AetherFont.drawIcon(UiIcon.STAR, 10.0F, starZone.x + 8.0F, y + CARD_H - 19.0F,
+            starred ? UiTheme.accent() : starZone.contains(mx, my) ? UiTheme.textSoft()
+                : UiTheme.withAlpha(UiTheme.textFaint(), 170));
     }
 
     private void drawEmptyState() {
@@ -453,9 +471,9 @@ public final class ModsCategory extends MenuCategory {
         UiCanvas.roundRect(px, py, pw, ph, 10.0F, UiTheme.withAlpha(UiTheme.sheet(), Math.round(248 * fade)));
 
         // Header.
-        boolean backHot = inside(mx, my, px + 8.0F, py + 8.0F, 18.0F, 18.0F);
+        Rect back = new Rect(px + 8.0F, py + 8.0F, 18.0F, 18.0F);
         AetherFont.drawIcon(UiIcon.CHEVRON_LEFT, 12.0F, px + 10.0F, py + 10.0F,
-            backHot ? UiTheme.text() : UiTheme.textSoft());
+            back.contains(mx, my) ? UiTheme.text() : UiTheme.textSoft());
         AetherFont.draw(11.0F, FACE, AetherFont.trim(11.0F, FACE, module.metadata().name(), pw - 150.0F),
             px + 28.0F, py + 7.0F, UiTheme.text());
         String description = module.metadata().description();
@@ -465,94 +483,84 @@ public final class ModsCategory extends MenuCategory {
         }
 
         // Actions, right to left: reset all, paste, copy, star.
-        float actionY = py + 11.0F;
-        drawIconButton(UiIcon.REFRESH, px + pw - 26.0F, actionY, mx, my, false);
-        boolean canPaste = clipboard != null && clipboard.size() > 0;
-        drawIconButton(UiIcon.ADD, px + pw - 50.0F, actionY, mx, my, false);
-        drawIconButton(UiIcon.FOLDER, px + pw - 74.0F, actionY, mx, my, false);
-        drawIconButton(UiIcon.STAR, px + pw - 98.0F, actionY, mx, my,
+        boolean canPaste = clipboard != null && !clipboard.isEmpty();
+        drawIconButton(UiIcon.REFRESH, actionRect(px, py, pw, 0), mx, my, false);
+        drawIconButton(UiIcon.ADD, actionRect(px, py, pw, 1), mx, my, canPaste);
+        drawIconButton(UiIcon.FOLDER, actionRect(px, py, pw, 2), mx, my, false);
+        drawIconButton(UiIcon.STAR, actionRect(px, py, pw, 3), mx, my,
             client.preferences().isFavorite(module.metadata().id()));
 
         if (notice != null) {
-            AetherFont.drawRight(7.0F, FACE, notice, px + pw - 116.0F, py + 13.0F, UiTheme.textFaint());
+            AetherFont.drawRight(7.0F, FACE, notice, actionRect(px, py, pw, 3).x - 8.0F, py + 13.0F,
+                UiTheme.textFaint());
         }
 
-        // Options.
-        List<Property> rows = visibleOptions(schema);
+        // Options: laid out once, then drawn from those boxes.
         float top = py + 38.0F;
         float bodyH = ph - 44.0F;
-        setContentHeight(rows.size() * OPTION_H + 30.0F);
+        OptionsLayout layout = layoutOptions(schema, px, pw);
+        setContentHeight(layout.height);
 
         UiCanvas.scissor(px + 1.0F, top, pw - 2.0F, bodyH);
         try {
-            float ry = top - scroll;
-            String section = null;
-            for (Property property : rows) {
-                if (!property.section().isEmpty() && !property.section().equals(section)) {
-                    section = property.section();
-                    if (ry > top - SECTION_H && ry < top + bodyH) {
-                        AetherFont.draw(7.0F, FACE, section.toUpperCase(Locale.ENGLISH),
-                            px + 14.0F, ry + 4.0F, UiTheme.textFaint());
-                        UiCanvas.roundRect(px + 14.0F, ry + 15.0F, pw - 28.0F, 1.0F, 0.0F,
-                            UiTheme.withAlpha(UiTheme.edge(), 140));
+            for (OptionRow row : layout.rows) {
+                if (row.section != null) {
+                    if (row.row.y > top - SECTION_H && row.row.y < top + bodyH) {
+                        AetherFont.draw(7.0F, FACE, row.section.toUpperCase(Locale.ENGLISH),
+                            row.headerRule.x, row.row.y + 4.0F, UiTheme.textFaint());
+                        UiCanvas.roundRect(row.headerRule.x, row.headerRule.y, row.headerRule.w,
+                            row.headerRule.h, 0.0F, UiTheme.withAlpha(UiTheme.edge(), 140));
                     }
-                    ry += SECTION_H;
+                    continue;
                 }
-                if (ry + OPTION_H > top && ry < top + bodyH) {
-                    drawOption(module, schema, property, px, ry, pw, mx, my);
+                if (row.row.y + OPTION_H > top && row.row.y < top + bodyH) {
+                    drawOption(schema, row, px, pw, mx, my);
                 }
-                ry += OPTION_H;
             }
         } finally {
             UiCanvas.clearScissor();
         }
-        if (rows.isEmpty()) {
+        if (layout.rows.isEmpty()) {
             AetherFont.drawCentered(9.0F, "This module has no options.", px, top + 24.0F, pw,
                 UiTheme.textFaint());
         }
     }
 
-    private void drawIconButton(char icon, float x, float y, double mx, double my, boolean active) {
-        boolean hot = inside(mx, my, x - 4.0F, y - 4.0F, 18.0F, 18.0F);
-        AetherFont.drawIcon(icon, 11.0F, x, y, active ? UiTheme.accent()
-            : hot ? UiTheme.text() : UiTheme.textSoft());
+    private void drawIconButton(char icon, Rect rect, double mx, double my, boolean active) {
+        AetherFont.drawIcon(icon, 11.0F, rect.x, rect.y + 4.0F,
+            active ? UiTheme.accent() : rect.contains(mx, my) ? UiTheme.text() : UiTheme.textSoft());
     }
 
-    private void drawOption(ClientModule module, ConfigSchema schema, Property property,
-                            float px, float ry, float pw, double mx, double my) {
-        boolean hovered = inside(mx, my, px + 10.0F, ry, pw - 20.0F, OPTION_H - 2.0F);
-        if (hovered) {
-            UiCanvas.roundRect(px + 10.0F, ry, pw - 20.0F, OPTION_H - 2.0F, 6.0F,
+    private void drawOption(ConfigSchema schema, OptionRow row, float px, float pw, double mx, double my) {
+        Property property = row.property;
+        if (row.row.contains(mx, my)) {
+            UiCanvas.roundRect(row.row.x, row.row.y, row.row.w, row.row.h, 6.0F,
                 UiTheme.withAlpha(UiTheme.card(), 200));
         }
-        if (!property.isDefault()) {
-            UiCanvas.circle(px + 8.0F, ry + 11.0F, 2.0F, UiTheme.accent());
+        if (row.marker != null) {
+            UiCanvas.circle(px + 8.0F, row.row.y + 11.0F, 2.0F, UiTheme.accent());
         }
         AetherFont.draw(9.0F, FACE, AetherFont.trim(9.0F, FACE, property.label(), pw - 200.0F),
-            px + 15.0F, ry + 5.0F, UiTheme.text());
+            px + 15.0F, row.row.y + 5.0F, UiTheme.text());
         if (!property.description().isEmpty()) {
             AetherFont.draw(6.8F, AetherFont.trim(6.8F, property.description(), pw - 200.0F),
-                px + 15.0F, ry + 18.0F, UiTheme.textFaint());
+                px + 15.0F, row.row.y + 18.0F, UiTheme.textFaint());
         }
-        // Controls are right-anchored; the reset marker rides just left of whichever one this is.
-        float right = px + pw - 14.0F;
-        if (!property.isDefault()) {
-            float markerX = controlLeft(property, right) - 17.0F;
-            boolean resetHot = inside(mx, my, markerX - 3.0F, ry + 7.0F, 15.0F, 15.0F);
-            AetherFont.drawIcon(UiIcon.REFRESH, 9.0F, markerX, ry + 9.0F,
-                resetHot ? UiTheme.text() : UiTheme.textFaint());
+        if (row.marker != null) {
+            AetherFont.drawIcon(UiIcon.REFRESH, 9.0F, row.marker.x + 3.0F, row.marker.y + 1.0F,
+                row.marker.contains(mx, my) ? UiTheme.text() : UiTheme.textFaint());
         }
-        drawControl(schema, property, right, ry, mx, my);
+        drawControl(schema, property, row.control, mx, my);
     }
 
-    private void drawControl(ConfigSchema schema, Property property, float right, float ry, double mx, double my) {
+    private void drawControl(ConfigSchema schema, Property property, Rect control, double mx, double my) {
         String moduleId = schema.id();
         String key = moduleId + "|" + property.id();
         switch (property.type()) {
             case BOOLEAN: {
                 boolean on = Boolean.TRUE.equals(property.value());
                 toggleControl.update(on);
-                toggleControl.draw(right - 34.0F, ry + 9.0F, 0.8F, on, false);
+                toggleControl.draw(control.x, control.y, 0.8F, on, control.contains(mx, my));
                 break;
             }
             case INTEGER:
@@ -560,74 +568,55 @@ public final class ModsCategory extends MenuCategory {
             case NUMBER_FIELD: {
                 if (property.isBounded()) {
                     UiSlider slider = sliderFor(moduleId, key, property);
-                    slider.draw(right - 140.0F, ry + 20.0F, 122.0F, mx, my);
+                    slider.draw(control.x, control.y, control.w, mx, my);
                     if (slider.dragging()) {
                         draggingSlider = slider;
-                        draggingX = right - 140.0F;
-                        draggingW = 122.0F;
+                        draggingX = control.x;
+                        draggingW = control.w;
                     }
                 } else {
-                    numberFor(moduleId, key, property).draw(right - 80.0F, ry + 8.0F, mx, my);
+                    numberFor(moduleId, key, property).draw(control.x, control.y, mx, my);
                 }
                 break;
             }
             case TEXT: {
-                textFor(moduleId, key, property).draw(right - 110.0F, ry + 8.0F, mx, my);
+                textFor(moduleId, key, property).draw(control.x, control.y, mx, my);
                 break;
             }
             case CHOICE: {
-                comboFor(moduleId, key, property).draw(right - 75.0F, ry + 8.0F, mx, my);
+                comboFor(moduleId, key, property).draw(control.x, control.y, mx, my);
                 break;
             }
             case KEYBIND: {
                 boolean capturing = property.id().equals(capturePropertyId);
-                keybindFor(moduleId, key, property).draw(right - 75.0F, ry + 8.0F, capturing, mx, my);
+                keybindFor(moduleId, key, property).draw(control.x, control.y, capturing, mx, my);
                 break;
             }
             case COLOR: {
                 int color = intValue(property.value(), 0xFFFFFFFF);
                 boolean open = property.id().equals(pickerPropertyId);
-                float swatchX = right - 18.0F;
-                float swatchY = ry + 9.0F;
-                boolean hot = inside(mx, my, swatchX, swatchY, 18.0F, 16.0F);
-                UiCanvas.roundRect(swatchX, swatchY, 18.0F, 16.0F, 4.0F, color);
-                UiCanvas.outline(swatchX, swatchY, 18.0F, 16.0F, 4.0F,
-                    open ? UiTheme.withAlpha(UiTheme.accent(), 220) : hot ? UiTheme.textSoft() : UiTheme.edge(), 1.0F);
+                boolean hot = control.contains(mx, my);
+                UiCanvas.roundRect(control.x, control.y, control.w, control.h, 4.0F, color);
+                UiCanvas.outline(control.x, control.y, control.w, control.h, 4.0F,
+                    open ? UiTheme.withAlpha(UiTheme.accent(), 220)
+                        : hot ? UiTheme.textSoft() : UiTheme.edge(), 1.0F);
                 if (open) {
-                    drawPicker(swatchX, swatchY, property, mx, my);
+                    drawPicker(control, property, mx, my);
                 }
                 break;
             }
             default: {
                 // Kinds without a dedicated editor (lists, file paths) name their editor instead of
                 // pretending to edit the value.
-                AetherFont.drawRight(7.5F, FACE, property.type().control(), right, ry + 11.0F,
-                    UiTheme.textFaint());
+                AetherFont.drawRight(7.5F, FACE, property.type().control(), control.x + control.w,
+                    control.y, UiTheme.textFaint());
                 break;
             }
         }
     }
 
     /** Left edge of the editor a property uses when it is anchored at {@code right}. */
-    private static float controlLeft(Property property, float right) {
-        switch (property.type()) {
-            case BOOLEAN:
-                return right - 34.0F;
-            case TEXT:
-                return right - 110.0F;
-            case CHOICE:
-            case KEYBIND:
-                return right - 75.0F;
-            case COLOR:
-                return right - 18.0F;
-            case INTEGER:
-            case RANGE:
-            case NUMBER_FIELD:
-                return property.isBounded() ? right - 140.0F : right - 80.0F;
-            default:
-                return right - 60.0F;
-        }
-    }
+    
 
     private List<Property> visibleOptions(ConfigSchema schema) {
         List<Property> rows = new ArrayList<Property>();
@@ -644,9 +633,15 @@ public final class ModsCategory extends MenuCategory {
 
     /* ── the colour picker ──────────────────────────────────────────────── */
 
-    private void drawPicker(float swatchX, float swatchY, Property property, double mx, double my) {
-        float boxX = swatchX - 46.0F;
-        float boxY = swatchY + 24.0F;
+    /** The colour popover box, anchored under its swatch. */
+    private static Rect pickerBox(Rect swatch) {
+        return new Rect(swatch.x - 46.0F, swatch.y + 24.0F, 100.0F, 100.0F);
+    }
+
+    private void drawPicker(Rect swatch, Property property, double mx, double my) {
+        Rect box = pickerBox(swatch);
+        float boxX = box.x;
+        float boxY = box.y;
         int color = intValue(property.value(), 0xFFFFFFFF);
         float hue = hueOf(color);
         int hueColor = java.awt.Color.HSBtoRGB(hue, 1.0F, 1.0F) | 0xFF000000;
@@ -717,6 +712,139 @@ public final class ModsCategory extends MenuCategory {
                 return true;
             }
             return false;
+        }
+    }
+
+    /* ── layout: one pass, consumed by drawing and by input ─────────────── */
+
+    /** A rectangle in menu units. */
+    private static final class Rect {
+        final float x;
+        final float y;
+        final float w;
+        final float h;
+
+        Rect(float x, float y, float w, float h) {
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+        }
+
+        boolean contains(double mx, double my) {
+            return mx >= this.x && mx < this.x + this.w && my >= this.y && my < this.y + this.h;
+        }
+    }
+
+    /** One chip in either chip row, with the destination it selects. */
+    private static final class Chip {
+        final String label;
+        final Rect rect;
+        final ModuleCategory category;
+        final Filter filter;
+
+        Chip(String label, Rect rect, ModuleCategory category, Filter filter) {
+            this.label = label;
+            this.rect = rect;
+            this.category = category;
+            this.filter = filter;
+        }
+    }
+
+    /** One laid-out option row: a section header when {@code section} is set, otherwise an editor. */
+    private static final class OptionRow {
+        final Property property;
+        final String section;
+        final Rect row;
+        final Rect headerRule;
+        final Rect marker;
+        final Rect control;
+
+        OptionRow(Property property, String section, Rect row, Rect headerRule, Rect marker, Rect control) {
+            this.property = property;
+            this.section = section;
+            this.row = row;
+            this.headerRule = headerRule;
+            this.marker = marker;
+            this.control = control;
+        }
+    }
+
+    /** A module's whole options page, laid out once per frame. */
+    private static final class OptionsLayout {
+        final List<OptionRow> rows;
+        final float height;
+
+        OptionsLayout(List<OptionRow> rows, float height) {
+            this.rows = rows;
+            this.height = height;
+        }
+    }
+
+    /** The enable switch zone on a card. */
+    private static Rect switchRect(float x, float y, float w) {
+        return new Rect(x + w - 46.0F, y + 7.0F, 44.0F, 22.0F);
+    }
+
+    /** The favourite star zone on a card. */
+    private static Rect starRect(float x, float y, float w) {
+        return new Rect(x + w - 32.0F, y + CARD_H - 27.0F, 20.0F, 20.0F);
+    }
+
+    /** Header action button, right to left: 0 reset, 1 paste, 2 copy, 3 star. */
+    private static Rect actionRect(float px, float py, float pw, int slot) {
+        return new Rect(px + pw - 30.0F - slot * 24.0F, py + 7.0F, 18.0F, 18.0F);
+    }
+
+    /**
+     * Lays a module's options out once: section headers, row boxes, reset markers and editor boxes.
+     * Drawing and clicking both iterate the result, so a geometry change cannot move a control
+     * without moving its hit zone.
+     */
+    private OptionsLayout layoutOptions(ConfigSchema schema, float px, float pw) {
+        float right = px + pw - 14.0F;
+        float top = contentY() + 6.0F + 38.0F - scroll;
+        List<OptionRow> rows = new ArrayList<OptionRow>();
+        float y = top;
+        String section = null;
+        for (Property property : visibleOptions(schema)) {
+            if (!property.section().isEmpty() && !property.section().equals(section)) {
+                section = property.section();
+                rows.add(new OptionRow(property, section,
+                    new Rect(px + 10.0F, y, pw - 20.0F, SECTION_H),
+                    new Rect(px + 14.0F, y + 15.0F, pw - 28.0F, 1.0F),
+                    null, null));
+                y += SECTION_H;
+            }
+            Rect control = controlRect(property, right, y);
+            Rect marker = property.isDefault() ? null : new Rect(control.x - 20.0F, y + 7.0F, 15.0F, 15.0F);
+            rows.add(new OptionRow(property, null,
+                new Rect(px + 10.0F, y, pw - 20.0F, OPTION_H - 2.0F), null, marker, control));
+            y += OPTION_H;
+        }
+        return new OptionsLayout(rows, y - top + 8.0F);
+    }
+
+    /** The editor box for one property, right-anchored at {@code right}. */
+    private static Rect controlRect(Property property, float right, float ry) {
+        switch (property.type()) {
+            case BOOLEAN:
+                return new Rect(right - 34.0F, ry + 9.0F, 34.0F, 16.0F);
+            case TEXT:
+                return new Rect(right - 110.0F, ry + 8.0F, 110.0F, 16.0F);
+            case CHOICE:
+            case KEYBIND:
+                return new Rect(right - 75.0F, ry + 8.0F, 75.0F, 16.0F);
+            case COLOR:
+                return new Rect(right - 18.0F, ry + 9.0F, 18.0F, 16.0F);
+            case INTEGER:
+            case RANGE:
+            case NUMBER_FIELD:
+                return property.isBounded()
+                    ? new Rect(right - 140.0F, ry + 20.0F, 122.0F, 4.0F)
+                    : new Rect(right - 80.0F, ry + 8.0F, 80.0F, 16.0F);
+            default:
+                return new Rect(right - 60.0F, ry + 11.0F, 60.0F, 10.0F);
         }
     }
 
@@ -913,48 +1041,25 @@ public final class ModsCategory extends MenuCategory {
         if (button != 0) {
             return true;
         }
-        // Category chips.
-        List<ModuleCategory> categories = client.modules().userVisibleCategories();
-        float chipX = innerX();
-        float chipY = contentY() + 9.0F - scroll;
-        if (inside(mx, my, chipX, chipY, chipWidth("All"), CHIP_H)) {
-            category = null;
-            refresh();
-            return true;
-        }
-        chipX += chipWidth("All") + 5.0F;
-        for (ModuleCategory item : categories) {
-            float w = chipWidth(categoryLabel(item));
-            if (inside(mx, my, chipX, chipY, w, CHIP_H)) {
-                category = item;
+        for (Chip chip : categoryChips()) {
+            if (chip.rect.contains(mx, my)) {
+                category = chip.category;
                 refresh();
                 return true;
             }
-            chipX += w + 5.0F;
         }
-        // State filter chips.
-        chipX = innerX();
-        chipY = contentY() + 33.0F - scroll;
-        for (Filter value : Filter.values()) {
-            String label = value == Filter.FAVORITES
-                ? value.label + " " + client.preferences().favorites().size() : value.label;
-            float w = chipWidth(label);
-            if (inside(mx, my, chipX, chipY, w, CHIP_H)) {
-                filter = value;
+        for (Chip chip : stateChips()) {
+            if (chip.rect.contains(mx, my)) {
+                filter = chip.filter;
                 refresh();
                 return true;
             }
-            chipX += w + 5.0F;
         }
-        // Sort switch.
-        float sortW = chipWidth(sort.label) + 12.0F;
-        if (inside(mx, my, innerX() + innerW() - sortW, chipY, sortW, CHIP_H)) {
+        if (sortRect().contains(mx, my)) {
             sort = sort == Sort.NAME ? Sort.ENABLED_FIRST : Sort.NAME;
             refresh();
             return true;
         }
-        // Cards.
-        int columns = Math.max(1, columns());
         for (int i = 0; i < visible.size(); i++) {
             float x = cardX(i);
             float y = cardY(i);
@@ -963,14 +1068,14 @@ public final class ModsCategory extends MenuCategory {
                 continue;
             }
             ClientModule module = visible.get(i);
-            if (inside(mx, my, x + w - 46.0F, y + 7.0F, 44.0F, 22.0F)) {
+            if (switchRect(x, y, w).contains(mx, my)) {
                 client.modules().setEnabled(module.metadata().id(),
                     module.state() != ModuleState.ENABLED);
                 client.config().pull(module.metadata().id());
                 saveQuietly();
                 return true;
             }
-            if (inside(mx, my, x + w - 32.0F, y + CARD_H - 27.0F, 20.0F, 20.0F)) {
+            if (starRect(x, y, w).contains(mx, my)) {
                 client.preferences().toggleFavorite(module.metadata().id());
                 saveQuietly();
                 refresh();
@@ -1010,46 +1115,47 @@ public final class ModsCategory extends MenuCategory {
         float pw = innerW();
         float ph = contentH() - 12.0F;
 
-        if (button == 0 && inside(mx, my, px + 8.0F, py + 8.0F, 18.0F, 18.0F)) {
+        if (button == 0 && new Rect(px + 8.0F, py + 8.0F, 18.0F, 18.0F).contains(mx, my)) {
             stepBack();
             return true;
         }
         // Header actions.
         if (button == 0) {
-            if (inside(mx, my, px + pw - 30.0F, py + 7.0F, 18.0F, 18.0F)) {
+            if (actionRect(px, py, pw, 0).contains(mx, my)) {
                 int reset = client.config().resetModule(module.metadata().id());
                 saveQuietly();
                 showNotice(reset == 0 ? "Nothing to reset" : "Reset " + reset + " options");
                 return true;
             }
-            if (inside(mx, my, px + pw - 54.0F, py + 7.0F, 18.0F, 18.0F)) {
+            if (actionRect(px, py, pw, 1).contains(mx, my)) {
                 int applied = client.config().pasteModule(module.metadata().id(), clipboard);
                 saveQuietly();
                 showNotice(clipboard == null ? "Clipboard empty" : "Pasted " + applied + " options");
                 return true;
             }
-            if (inside(mx, my, px + pw - 78.0F, py + 7.0F, 18.0F, 18.0F)) {
+            if (actionRect(px, py, pw, 2).contains(mx, my)) {
                 clipboard = client.config().copyModule(module.metadata().id());
                 clipboardModule = module.metadata().name();
                 showNotice("Copied " + clipboard.size() + " options from " + clipboardModule);
                 return true;
             }
-            if (inside(mx, my, px + pw - 102.0F, py + 7.0F, 18.0F, 18.0F)) {
+            if (actionRect(px, py, pw, 3).contains(mx, my)) {
                 client.preferences().toggleFavorite(module.metadata().id());
                 saveQuietly();
                 return true;
             }
         }
 
+        OptionsLayout layout = layoutOptions(schema, px, pw);
+
         // The colour popover covers the options while open.
         if (pickerPropertyId != null) {
-            Property property = schema.find(pickerPropertyId);
-            if (property != null) {
-                int index = visibleOptions(schema).indexOf(property);
-                float ry = optionY(schema, index);
-                float swatchX = px + pw - 14.0F - 18.0F;
-                float swatchY = ry + 9.0F;
-                if (picker.click(swatchX - 46.0F, swatchY + 24.0F, mx, my)) {
+            for (OptionRow row : layout.rows) {
+                if (row.section != null || !row.property.id().equals(pickerPropertyId)) {
+                    continue;
+                }
+                Rect box = pickerBox(row.control);
+                if (picker.click(box.x, box.y, mx, my)) {
                     saveQuietly();
                     return true;
                 }
@@ -1061,28 +1167,23 @@ public final class ModsCategory extends MenuCategory {
             }
         }
 
-        List<Property> rows = visibleOptions(schema);
-        for (int i = 0; i < rows.size(); i++) {
-            Property property = rows.get(i);
-            float ry = optionY(schema, i);
-            if (ry + OPTION_H < py + 38.0F || ry > py + ph) {
+        String moduleId = module.metadata().id();
+        for (OptionRow row : layout.rows) {
+            if (row.section != null || row.row.y + OPTION_H < py + 38.0F || row.row.y > py + ph) {
                 continue;
             }
-            float right = px + pw - 14.0F;
-            // Per-option reset marker.
-            if (button == 0 && !property.isDefault()
-                && inside(mx, my, controlLeft(property, right) - 20.0F, ry + 7.0F, 15.0F, 15.0F)) {
-                client.config().reset(module.metadata().id(), property.id());
-                client.config().pull(module.metadata().id());
+            Property property = row.property;
+            if (button == 0 && row.marker != null && row.marker.contains(mx, my)) {
+                client.config().reset(moduleId, property.id());
+                client.config().pull(moduleId);
                 saveQuietly();
                 return true;
             }
-            float controlX = right;
+            String key = moduleId + "|" + property.id();
             switch (property.type()) {
                 case BOOLEAN:
-                    if (button == 0 && toggleControl.hits(controlX - 34.0F, ry + 9.0F, 0.8F, mx, my)) {
-                        applyValue(module.metadata().id(), property,
-                            Boolean.valueOf(!Boolean.TRUE.equals(property.value())));
+                    if (button == 0 && row.control.contains(mx, my)) {
+                        applyValue(moduleId, property, Boolean.valueOf(!Boolean.TRUE.equals(property.value())));
                         return true;
                     }
                     break;
@@ -1090,40 +1191,36 @@ public final class ModsCategory extends MenuCategory {
                 case RANGE:
                 case NUMBER_FIELD:
                     if (property.isBounded()) {
-                        UiSlider slider = sliderFor(module.metadata().id(), module.metadata().id() + "|" + property.id(), property);
-                        if (slider.click(controlX - 140.0F, ry + 20.0F, 122.0F, mx, my, button)) {
+                        UiSlider slider = sliderFor(moduleId, key, property);
+                        if (slider.click(row.control.x, row.control.y, row.control.w, mx, my, button)) {
                             draggingSlider = slider;
-                            draggingX = controlX - 140.0F;
-                            draggingW = 122.0F;
+                            draggingX = row.control.x;
+                            draggingW = row.control.w;
                             return true;
                         }
-                    } else if (numberFor(module.metadata().id(),
-                        module.metadata().id() + "|" + property.id(), property)
-                        .click(controlX - 80.0F, ry + 8.0F, mx, my, button)) {
+                    } else if (numberFor(moduleId, key, property)
+                        .click(row.control.x, row.control.y, mx, my, button)) {
                         return true;
                     }
                     break;
                 case TEXT:
-                    if (textFor(module.metadata().id(), module.metadata().id() + "|" + property.id(), property)
-                        .click(controlX - 110.0F, ry + 8.0F, mx, my, button)) {
+                    if (textFor(moduleId, key, property).click(row.control.x, row.control.y, mx, my, button)) {
                         return true;
                     }
                     break;
                 case CHOICE:
-                    if (comboFor(module.metadata().id(), module.metadata().id() + "|" + property.id(), property)
-                        .click(controlX - 75.0F, ry + 8.0F, mx, my, button)) {
+                    if (comboFor(moduleId, key, property).click(row.control.x, row.control.y, mx, my, button)) {
                         saveQuietly();
                         return true;
                     }
                     break;
                 case KEYBIND:
-                    if (keybindFor(module.metadata().id(), module.metadata().id() + "|" + property.id(), property)
-                        .click(controlX - 75.0F, ry + 8.0F, mx, my, button)) {
+                    if (keybindFor(moduleId, key, property).click(row.control.x, row.control.y, mx, my, button)) {
                         return true;
                     }
                     break;
                 case COLOR:
-                    if (button == 0 && inside(mx, my, controlX - 18.0F, ry + 9.0F, 18.0F, 16.0F)) {
+                    if (button == 0 && row.control.contains(mx, my)) {
                         pickerPropertyId = property.id().equals(pickerPropertyId) ? null : property.id();
                         return true;
                     }
@@ -1142,23 +1239,7 @@ public final class ModsCategory extends MenuCategory {
     }
 
     /** Top edge of the option at {@code index}, in the same space the draw path uses. */
-    private float optionY(ConfigSchema schema, int index) {
-        List<Property> rows = visibleOptions(schema);
-        float y = contentY() + 6.0F + 38.0F - scroll;
-        String section = null;
-        for (int i = 0; i < rows.size(); i++) {
-            Property property = rows.get(i);
-            if (!property.section().isEmpty() && !property.section().equals(section)) {
-                section = property.section();
-                y += SECTION_H;
-            }
-            if (i == index) {
-                return y;
-            }
-            y += OPTION_H;
-        }
-        return y;
-    }
+    
 
     @Override
     public void release(double mx, double my, int button) {
