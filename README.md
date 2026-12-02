@@ -20,6 +20,11 @@ This repository contains a Java 8 client core plus a Forge 1.8.9 adapter. The co
 - Chat timestamps and a fading notification toast stack fed by client events.
 - 1.7 first-person item animations (`graphics.animation`): the blocking sword and food/drink take the live arm swing, the bow draw uses the 1.7 easing curve, and a cast rod sits in the 1.7 position. The pose rules are unit tested in core and applied by `ItemRendererMixin`.
 - Mixins wired and registered: `src/forge189/resources/mixins.aether.json` (declared through the jar manifest) enables the item renderer, entity renderer and renderer living entity mixins, which cover the 1.7 poses, the scaled hurt-camera shake for `graphics.no_hurt_cam`, and the damage overlay tint for `graphics.hit_color`. Obfuscated builds generate a refmap with `./gradlew forge189Jar -PaetherSrgMappings=/path/to/mcp-srg.srg`; see the audit for the full setup.
+- Centralised configuration framework (`dev.aether.config`): typed properties with metadata, defaults, validation and dependency-gated visibility, wrapped over the existing `Setting` objects so there is still one configuration model; a client-level preference schema; profile favourites/rename/duplicate and versioned profile export/import (`aether.profile.v1`); atomic config writes with `.bak` recovery.
+- Central keybind registry (`dev.aether.keybind`): keyboard and mouse bindings with modifiers, capture, unbind/reset, conflict detection and suppression while capturing.
+- HUD framework additions (`dev.aether.hud`): element registry with sizing metadata, anchoring graph with cycle refusal, stacking groups, undo/redo history and named presets.
+- Ctrl+K command palette over pages, modules, settings and keybinds (`dev.aether.ui.CommandPalette`, drawn by `CommandPaletteView`).
+- Renderer selection and diagnostics (`dev.aether.rendering`): requested/effective/active backend, capability reporting, fallback with a failure latch, and verified native-library loading. There is no Vulkan backend in this tree; see [docs/VULKAN_AUDIT.md](docs/VULKAN_AUDIT.md) for why.
 - Smoke tests that compile and run with plain `javac`.
 
 ## Verify
@@ -53,4 +58,4 @@ Set `AETHER_FORGE_189_JAR` if your Forge 1.8.9 dev/deobf jar is somewhere else.
 3. Add a launcher module for profiles, Java detection, launch logs, repair, and safe mode flows.
 4. Add profile presets and stronger import/export flows for module layouts.
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the incremental plan, [docs/CLOUDCLIENT_COMPARISON.md](docs/CLOUDCLIENT_COMPARISON.md) for how Aether differs from CloudClient, and [docs/MODULE_AUDIT.md](docs/MODULE_AUDIT.md) for the per-module wiring status (what is wired, what is partial, and how the numbers are reproduced).
+See [docs/ONECONFIG_PORT.md](docs/ONECONFIG_PORT.md) for the OneConfig-style framework port and its audit, [docs/VULKAN_AUDIT.md](docs/VULKAN_AUDIT.md) for the renderer findings, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream attribution, [docs/ROADMAP.md](docs/ROADMAP.md) for the incremental plan, [docs/CLOUDCLIENT_COMPARISON.md](docs/CLOUDCLIENT_COMPARISON.md) for how Aether differs from CloudClient, and [docs/MODULE_AUDIT.md](docs/MODULE_AUDIT.md) for the per-module wiring status (what is wired, what is partial, and how the numbers are reproduced).

@@ -65,6 +65,9 @@ public final class AetherMenuScreen extends GuiScreen implements AetherUiScreen 
     private MenuCategory[] categories;
     private int activeIndex;
 
+    /** The Ctrl+K overlay, created with the categories and drawn over the content. */
+    private CommandPaletteView palette;
+
     /** True while this screen instance has been laid out once. */
     private boolean opened;
 
@@ -157,6 +160,9 @@ public final class AetherMenuScreen extends GuiScreen implements AetherUiScreen 
                 new SettingsCategory(this, client),
             };
         }
+        if (palette == null) {
+            palette = new CommandPaletteView(this, client);
+        }
         if (!opened) {
             opened = true;
             intro.set(0.0F);
@@ -205,6 +211,41 @@ public final class AetherMenuScreen extends GuiScreen implements AetherUiScreen 
         showCategory(indexOf(section));
     }
 
+    /**
+     * Opens one module's settings scene, wherever the request came from (the Ctrl+K palette).
+     * A module without options simply lands on the list.
+     */
+    public void openModuleSettings(String moduleId) {
+        showCategory(indexOf(GuiSection.MODULES));
+        ModsCategory mods = category(ModsCategory.class);
+        if (mods != null) {
+            mods.openSettings(moduleId);
+        }
+    }
+
+    /** Opens the Ctrl+K command palette, creating it on first use. */
+    public void openPalette() {
+        if (palette == null) {
+            palette = new CommandPaletteView(this, client);
+        }
+        if (!palette.isOpen()) {
+            palette.toggle();
+        }
+    }
+
+    /** Closes the command palette if it is open. */
+    public void closePalette() {
+        if (palette != null && palette.isOpen()) {
+            palette.toggle();
+        }
+    }
+
+    /** Seeds the palette query (the screenshot walker shows a filled search state with it). */
+    public void debugPaletteQuery(String query) {
+        openPalette();
+        client.palette().query(query);
+    }
+
     @Override
     public void onGuiClosed() {
         for (MenuCategory category : categories) {
@@ -233,6 +274,9 @@ public final class AetherMenuScreen extends GuiScreen implements AetherUiScreen 
         UiCanvas.begin();
         try {
             drawWindow(mx, my);
+            if (palette != null) {
+                palette.draw(mx, my);
+            }
         } finally {
             UiCanvas.end();
         }
@@ -378,6 +422,12 @@ public final class AetherMenuScreen extends GuiScreen implements AetherUiScreen 
         double mx = UiScale.menuFromGui(rawX);
         double my = UiScale.menuFromGui(rawY);
 
+        // The palette owns the window while it is open, including clicks outside it.
+        if (palette != null && palette.isOpen()) {
+            palette.click(mx, my, button);
+            return;
+        }
+
         // Click outside the window closes, with a small tolerance like the reference.
         if (mx < windowX() - 5.0F || mx > windowX() + WINDOW_W + 5.0F
             || my < windowY() - 5.0F || my > windowY() + WINDOW_H + 5.0F) {
@@ -432,12 +482,29 @@ public final class AetherMenuScreen extends GuiScreen implements AetherUiScreen 
             if (delta == 0) {
                 delta = wheel > 0 ? 1 : -1;
             }
+            if (palette != null && palette.isOpen()) {
+                palette.onWheel(delta);
+                return;
+            }
             active().onWheel(lastMouseX, lastMouseY, delta);
         }
     }
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) throws IOException {
+        // Ctrl+K opens the command palette from anywhere in the menu.
+        if (keyCode == org.lwjgl.input.Keyboard.KEY_K
+            && (org.lwjgl.input.Keyboard.isKeyDown(org.lwjgl.input.Keyboard.KEY_LCONTROL)
+            || org.lwjgl.input.Keyboard.isKeyDown(org.lwjgl.input.Keyboard.KEY_RCONTROL))) {
+            if (palette != null) {
+                palette.toggle();
+            }
+            return;
+        }
+        if (palette != null && palette.isOpen()) {
+            palette.key(typedChar, keyCode);
+            return;
+        }
         if (keyCode == 1) { // ESC: step back a detail view first, then close
             if (active().stepBack()) {
                 return;

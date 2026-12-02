@@ -907,6 +907,33 @@ public final class ModsCategory extends MenuCategory {
         }
     }
 
+    /* ── entry points ───────────────────────────────────────────────────── */
+
+    /**
+     * Opens one module's settings scene by id - the destination the Ctrl+K palette uses.
+     *
+     * @return true when a module with settings was opened; false when the id is unknown or the
+     *     module has no options, in which case the list stays put
+     */
+    public boolean openSettings(String moduleId) {
+        for (ClientModule module : client.modules().userVisible()) {
+            if (!module.metadata().id().equals(moduleId) || module.settings().isEmpty()) {
+                continue;
+            }
+            openModule = module;
+            slideBack = false;
+            sceneSlide = 0.0F;
+            sliders.clear();
+            combos.clear();
+            textBoxes.clear();
+            keybinds.clear();
+            searchBox.setFocused(false);
+            return true;
+        }
+        refresh();
+        return false;
+    }
+
     /* ── headless test / visual-debug hooks ─────────────────────────────── */
 
     /** Preselects a module category chip (the theme selector's entry point). */

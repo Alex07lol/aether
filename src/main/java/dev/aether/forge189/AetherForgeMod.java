@@ -30,6 +30,7 @@ public final class AetherForgeMod {
         } catch (IOException exception) {
             throw new IllegalStateException("Failed to load Aether configuration.", exception);
         }
+        reportRenderer(aetherDir.toPath());
         installShutdownSave();
     }
 
@@ -65,6 +66,25 @@ public final class AetherForgeMod {
             client.screenshots().shutdown();
         }
         saveQuietly();
+    }
+
+    /**
+     * Records which renderer this launch will use and writes the graphics diagnostics next to the
+     * config.
+     * <p>
+     * This is the launch-path half of the renderer choice: the client always starts on a backend it
+     * can actually use (OpenGL is the built-in one, Vulkan only when a real backend is present), and
+     * the decision - including a fallback and its reason - is written where a bug report can find it.
+     * Nothing here forces a backend, so a missing Vulkan runtime can never stop the game from
+     * starting.
+     */
+    private void reportRenderer(java.nio.file.Path configDirectory) {
+        System.out.println("[Aether] Renderer: " + client.rendererSummary());
+        try {
+            client.renderer().flushDiagnostics(configDirectory);
+        } catch (RuntimeException ignored) {
+            // Diagnostics are a convenience; a read-only folder must not break startup.
+        }
     }
 
     private void installShutdownSave() {

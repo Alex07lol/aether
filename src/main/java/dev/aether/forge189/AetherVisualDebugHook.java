@@ -51,6 +51,8 @@ public final class AetherVisualDebugHook {
         NAV_PROFILES, SHOOT_PROFILES,
         PROFILES_CREATE, SHOOT_PROFILES_CREATE, PROFILES_CLOSE_CREATE,
         NAV_SETTINGS, SHOOT_SETTINGS,
+        NAV_PALETTE, PALETTE_OPEN, SHOOT_PALETTE,
+        SHOOT_PALETTE_QUERY,
         OPEN_HUD, SHOOT_HUD,
         CLOSE_ALL, LOAD_WORLD, WAIT_WORLD, SHOOT_INGAME,
         DONE
@@ -291,6 +293,42 @@ public final class AetherVisualDebugHook {
             case SHOOT_SETTINGS:
                 if (isMenu(mc, GuiSection.SETTINGS) && --settleTicks <= 0) {
                     shoot(mc, "debug-aether-settings");
+                    step = Step.NAV_PALETTE;
+                    settleTicks = 10;
+                }
+                break;
+
+            case NAV_PALETTE:
+                // Navigate inside the menu already on screen: openMenu() would reset the
+                // walker to SHOOT_MODS and replay the whole tour.
+                if (--settleTicks <= 0 && mc.currentScreen instanceof AetherMenuScreen) {
+                    ((AetherMenuScreen) mc.currentScreen).navigateTo(GuiSection.MODULES);
+                    step = Step.PALETTE_OPEN;
+                    settleTicks = 20;
+                }
+                break;
+
+            case PALETTE_OPEN:
+                if (isMenu(mc, GuiSection.MODULES) && --settleTicks <= 0) {
+                    ((AetherMenuScreen) mc.currentScreen).openPalette();
+                    step = Step.SHOOT_PALETTE;
+                    settleTicks = 15;
+                }
+                break;
+
+            case SHOOT_PALETTE:
+                if (--settleTicks <= 0) {
+                    shoot(mc, "debug-aether-palette");
+                    ((AetherMenuScreen) mc.currentScreen).debugPaletteQuery("fps");
+                    step = Step.SHOOT_PALETTE_QUERY;
+                    settleTicks = 10;
+                }
+                break;
+
+            case SHOOT_PALETTE_QUERY:
+                if (--settleTicks <= 0) {
+                    shoot(mc, "debug-aether-palette-search");
+                    ((AetherMenuScreen) mc.currentScreen).closePalette();
                     step = Step.OPEN_HUD;
                     settleTicks = 10;
                 }

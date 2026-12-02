@@ -27,6 +27,12 @@ import java.util.TreeMap;
  */
 public final class ProfileStore {
     private static final String PREFIX = "profile.";
+    /**
+     * Favourites live under their own prefix on purpose. {@code profile.<name>.<key>} splits on the
+     * first dot after the prefix, so a key like {@code profile.favorite.My PvP} would decode as a
+     * profile called "favorite".
+     */
+    private static final String FAVORITE_PREFIX = "profilefav.";
     private static final int MAX_NAME_LENGTH = 32;
 
     /** Snapshots keyed by the lower-cased profile name, so lookups ignore capitalisation. */
@@ -35,12 +41,25 @@ public final class ProfileStore {
     /** The name as the player typed it, keyed the same way, so the list keeps their spelling. */
     private final Map<String, String> displayNames = new TreeMap<String, String>();
 
+    /** Favourite profile keys, lowercase. A favourite is a list marker, never part of the snapshot. */
+    private final Map<String, Boolean> favorites = new TreeMap<String, Boolean>();
+
     /** Reads every {@code profile.*} value out of the config document, replacing what was held. */
     public void applyConfig(ConfigDocument document) {
         this.profiles.clear();
         this.displayNames.clear();
+        this.favorites.clear();
         for (Map.Entry<String, String> entry : document.values().entrySet()) {
             String key = entry.getKey();
+            if (key.startsWith(FAVORITE_PREFIX)) {
+                if (Boolean.parseBoolean(entry.getValue())) {
+                    String name = key.substring(FAVORITE_PREFIX.length());
+                    if (!name.isEmpty()) {
+                        this.favorites.put(name.toLowerCase(Locale.ENGLISH), Boolean.TRUE);
+                    }
+                }
+                continue;
+            }
             if (!key.startsWith(PREFIX)) {
                 continue;
             }
@@ -66,6 +85,15 @@ public final class ProfileStore {
 
     /** Writes every profile back into the config document being saved. */
     public void writeConfig(ConfigDocument.Builder builder) {
+        for (Map.Entry<String, Boolean> favorite : this.favorites.entrySet()) {
+            if (!Boolean.TRUE.equals(favorite.getValue())) {
+                continue;
+            }
+            String name = this.displayNames.containsKey(favorite.getKey())
+                ? this.displayNames.get(favorite.getKey())
+                : favorite.getKey();
+            builder.putBoolean(FAVORITE_PREFIX + name, true);
+        }
         for (Map.Entry<String, Map<String, String>> profile : this.profiles.entrySet()) {
             String name = this.displayNames.containsKey(profile.getKey())
                 ? this.displayNames.get(profile.getKey())
@@ -140,6 +168,138 @@ public final class ProfileStore {
     public Map<String, String> snapshot(String name) {
         Map<String, String> snapshot = this.profiles.get(key(name));
         return snapshot == null ? Collections.<String, String>emptyMap() : Collections.unmodifiableMap(snapshot);
+    }
+
+    /* ── profile management ─────────────────────────────────────────────── */
+
+    public boolean isFavorite(String name) {
+        return Boolean.TRUE.equals(this.favorites.get(key(name)));
+    }
+
+    /** Marks or unmarks a saved profile; an unknown name is ignored rather than stored. */
+    public boolean setFavorite(String name, boolean favorite) {
+        String key = key(name);
+        if (!this.profiles.containsKey(key)) {
+            return false;
+        }
+        if (favorite) {
+            this.favorites.put(key, Boolean.TRUE);
+        } else {
+            this.favorites.remove(key);
+        }
+        return true;
+    }
+
+    /** @return the favourited profile names as typed, sorted like {@link #names()}. */
+    public List<String> favorites() {
+        List<String> names = new ArrayList<String>();
+        for (String key : this.favorites.keySet()) {
+            if (!this.profiles.containsKey(key)) {
+                continue;
+            }
+            names.add(this.displayNames.containsKey(key) ? this.displayNames.get(key) : key);
+        }
+        Collections.sort(names, new Comparator<String>() {
+            public int compare(String a, String b) {
+                return a.compareToIgnoreCase(b);
+            }
+        });
+        return Collections.unmodifiableList(names);
+    }
+
+    /**
+     * Renames a profile in place, keeping its snapshot and its favourite marker.
+     *
+     * @return false when the source does not exist or the target name is already taken
+     */
+    public boolean rename(String from, String to) {
+        String sourceKey = key(from);
+        Map<String, String> snapshot = this.profiles.get(sourceKey);
+        String display = sanitize(to);
+        if (snapshot == null || display.isEmpty()) {
+            return false;
+        }
+        String targetKey = key(display);
+        if (!targetKey.equals(sourceKey) && this.profiles.containsKey(targetKey)) {
+            return false;
+        }
+        this.profiles.remove(sourceKey);
+        this.displayNames.remove(sourceKey);
+        this.profiles.put(targetKey, snapshot);
+        this.displayNames.put(targetKey, display);
+        if (this.favorites.remove(sourceKey) != null) {
+            this.favorites.put(targetKey, Boolean.TRUE);
+        }
+        return true;
+    }
+
+    /** Copies a snapshot under a new name; the target must be free. */
+    public boolean duplicate(String from, String to) {
+        Map<String, String> snapshot = this.profiles.get(key(from));
+        String display = sanitize(to);
+        if (snapshot == null || display.isEmpty()) {
+            return false;
+        }
+        String targetKey = key(display);
+        if (this.profiles.containsKey(targetKey)) {
+            return false;
+        }
+        this.profiles.put(targetKey, new LinkedHashMap<String, String>(snapshot));
+        this.displayNames.put(targetKey, display);
+        if (isFavorite(from)) {
+            this.favorites.put(targetKey, Boolean.TRUE);
+        }
+        return true;
+    }
+
+    /**
+     * @return {@code base} when it is free, otherwise {@code base 2}, {@code base 3}, ... - what an
+     *     import or a duplicate uses so it never overwrites a profile the player already has.
+     */
+    public String uniqueName(String base) {
+        String cleaned = sanitize(base);
+        if (cleaned.isEmpty()) {
+            cleaned = "Profile";
+        }
+        if (!exists(cleaned)) {
+            return cleaned;
+        }
+        for (int suffix = 2; suffix < 1000; suffix++) {
+            String candidate = sanitize(cleaned + " " + suffix);
+            if (!exists(candidate)) {
+                return candidate;
+            }
+        }
+        return sanitize(cleaned + " copy");
+    }
+
+    /**
+     * Stores an arbitrary snapshot (module state, HUD geometry, theme, preferences) under a name.
+     * <p>
+     * {@link #save(String, ModuleRegistry)} captures the module part only, because that is all the
+     * registry knows. A full profile is captured by the client, which can see the HUD, the theme and
+     * the preferences too, and handed here.
+     */
+    public boolean saveSnapshot(String name, Map<String, String> snapshot) {
+        String display = sanitize(name);
+        if (display.isEmpty() || snapshot == null || snapshot.isEmpty()) {
+            return false;
+        }
+        String key = key(display);
+        this.profiles.put(key, new LinkedHashMap<String, String>(snapshot));
+        this.displayNames.put(key, display);
+        return true;
+    }
+
+    /** @return the stored snapshot for a name, for export and for a summary the UI can print. */
+    public Map<String, String> stored(String name) {
+        Map<String, String> snapshot = this.profiles.get(key(name));
+        return snapshot == null ? Collections.<String, String>emptyMap() : snapshot;
+    }
+
+    /** Applies a stored snapshot through the registry's own config path, if it exists. */
+    public boolean applyStored(String name, ModuleRegistry modules) {
+        return apply(name, modules);
     }
 
     private static String key(String name) {

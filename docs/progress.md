@@ -422,3 +422,25 @@ are preserved in §13b.
 
 **Commit the correction pass** (when the user asks), then **Phase 7 — Block Info transition**
 (spec in `docs/stop.md`).
+
+## 2026-12-02 — OneConfig-style framework port + renderer scaffolding
+
+Implemented as Aether-native Java 8 code after auditing upstream (OneConfig's 1.8.9 target is
+Ornithe/Java 25/Compose, so no Forge artifact exists to depend on — see `docs/ONECONFIG_PORT.md`):
+
+- typed config properties over the real `Setting` objects (`config/property/*`, `ConfigSchema`,
+  `ModuleConfigIndex`), client preference schema, copy/paste/reset/search;
+- profiles: favourites, rename, duplicate, versioned export/import (`ProfileTransfer`), atomic store
+  with `.bak` recovery;
+- keybinds: `KeybindBinding` / `KeybindRegistry` / `KeybindManager` with capture, conflicts, reset;
+- HUD: registry, anchor graph with cycle refusal, groups, undo/redo, presets;
+- Ctrl+K command palette model + `CommandPaletteView` overlay (palette shots added to the walker);
+- renderer selection/diagnostics/native verification (`rendering/*`, incl. `NativeLoader`,
+  `VulkanProbe`, `RendererManager`) with OpenGL kept as the only real backend; the reason Vulkan is
+  not integrated (AGPL + Java 25 + SDL3 + GL emulation surface) is written up in
+  `docs/VULKAN_AUDIT.md`.
+
+Verification: `scripts/verify.sh` green (`compileJava`, `coreSelfTests` **43/43**, `reobfJar`, refmap
+/ mixin / manifest / jar checks); `scripts/core-check.sh` green (41 classes, plain `javac`).
+`runClient -PaetherDebugShots=1920x1080` under a downloaded Temurin 8 run wrote the screenshot walk,
+logged `[Aether] Renderer: OpenGL` from the new launch hook, and captured the palette screens.

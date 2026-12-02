@@ -37,6 +37,16 @@ public final class HudLayout {
         return element;
     }
 
+    /** @return the element, or null when the layout has no such id (anchors and groups ask). */
+    public HudElement find(String id) {
+        return id == null ? null : elements.get(id);
+    }
+
+    /** @return true when the layout holds an element with this id. */
+    public boolean contains(String id) {
+        return id != null && elements.containsKey(id);
+    }
+
     public void move(String id, int x, int y, boolean snapToGrid) {
         get(id).moveTo(snapToGrid ? snap(x) : x, snapToGrid ? snap(y) : y);
     }
