@@ -1,0 +1,242 @@
+/* Servers screen — title row with the address tools, then a three-column card grid. */
+
+.page--servers {
+  padding-right: 24px;
+}
+
+.page--servers .page__head {
+  padding-top: 39px;
+  margin-bottom: 35px;
+}
+
+.page--servers .page__title {
+  font-size: 40px;
+  letter-spacing: -0.55px;
+}
+
+.servers-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tool {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 50px;
+  padding: 0 17px;
+  border-radius: 11px;
+  background: #1c1d20;
+  color: #d8dade;
+  font-size: 15.6px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.tool:hover {
+  background: #242528;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.tool span {
+  display: grid;
+  place-items: center;
+  color: #cfd2d6;
+}
+
+.tool--sync {
+  padding: 0 17px;
+}
+
+.tool--add {
+  padding: 0 16px;
+}
+
+.tool--icon {
+  width: 50px;
+  padding: 0;
+  justify-content: center;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  width: 322px;
+  height: 50px;
+  padding: 0 16px;
+  border-radius: 11px;
+  background: #16171a;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.search:focus-within {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: #1a1b1e;
+}
+
+.search input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: #e7e9eb;
+  font: inherit;
+  font-size: 16.5px;
+  letter-spacing: 0.1px;
+}
+
+.search input::placeholder {
+  color: #6f7276;
+}
+
+/* ── grid ──────────────────────────────────────────────────────────────── */
+.servers-scroll {
+  flex: 1;
+  min-height: 0;
+  padding-right: 26px;
+  padding-bottom: 6px;
+}
+
+.servers-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 17px;
+}
+
+.server-card {
+  position: relative;
+  height: 238px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0b0c0e;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.server-card:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.server-card__bg {
+  position: absolute;
+  inset: 0;
+  background: var(--banner, linear-gradient(180deg, #14161a, #0b0c0e));
+}
+
+.server-card__bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(6, 8, 10, 0) 0%, rgba(6, 8, 10, 0.12) 42%, rgba(6, 8, 10, 0.7) 80%, rgba(6, 8, 10, 0.9) 100%);
+}
+
+.server-card__top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 20px 22px 0;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 17px;
+  color: #f0f2f3;
+  letter-spacing: 0.1px;
+}
+
+.status b {
+  font-weight: 600;
+}
+
+.status i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--online);
+  box-shadow: 0 0 8px rgba(58, 208, 122, 0.5);
+}
+
+.status.is-offline i {
+  background: #7d8185;
+  box-shadow: none;
+}
+
+.server-card__body {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 18px 20px 22px;
+}
+
+.server-card__icon {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #fff;
+  background: var(--icon-bg, #1d1f23);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.server-card__meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.server-card__meta h3 {
+  margin: 0 0 2px;
+  font-size: 25.5px;
+  font-weight: 600;
+  letter-spacing: -0.35px;
+  color: #fbfcfc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.server-card__meta p {
+  margin: 0;
+  font-size: 16.5px;
+  color: #9fa2a6;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.server-card__play {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #f2f4f5;
+  background: transparent;
+  transition: background 120ms ease, transform 120ms ease;
+}
+
+.server-card__play:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.server-card__play svg {
+  transform: translateX(1px);
+  width: 22px;
+  height: 22px;
+}

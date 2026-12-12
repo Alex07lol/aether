@@ -1,0 +1,247 @@
+/* Shell: window chrome shared by every page — backdrop, top bar, footer. */
+
+.app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 100%;
+  overflow: hidden;
+}
+
+/* ── backdrop ─────────────────────────────────────────────────────────────
+   The reference uses a blurred cinematic still behind the top bar. Production
+   mode rebuilds it from gradients: a cold blue atmospheric glow that fades out
+   before the first content row, plus a warm ember low on the left. */
+.backdrop {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 420px;
+  pointer-events: none;
+  background:
+    radial-gradient(360px 230px at 84% -8%, rgba(38, 88, 98, 0.55), transparent 74%),
+    radial-gradient(520px 200px at 72% -10%, rgba(24, 58, 72, 0.45), transparent 76%),
+    radial-gradient(300px 170px at 97% 6%, rgba(34, 78, 88, 0.4), transparent 78%),
+    linear-gradient(180deg, #070b0d 0%, #0b0f12 34%, #101216 74%, var(--bg) 100%);
+}
+
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(160px 90px at 20% 6%, rgba(0, 0, 0, 0.5), transparent 70%),
+    linear-gradient(90deg, rgba(6, 9, 11, 0.55) 0%, rgba(6, 9, 11, 0) 26%, rgba(6, 9, 11, 0) 78%, rgba(6, 9, 11, 0.45) 100%),
+    linear-gradient(180deg, rgba(7, 10, 12, 0.2) 0%, rgba(9, 12, 16, 0) 55%, var(--bg) 100%);
+}
+
+/* ── top bar ───────────────────────────────────────────────────────────── */
+.topbar {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  height: var(--topbar-h);
+  padding: 12px var(--shell-pad) 0;
+  flex: none;
+  -webkit-app-region: drag;
+}
+
+.topbar > * {
+  -webkit-app-region: no-drag;
+}
+
+.chrome-btn {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: var(--radius-card);
+  background: rgba(22, 24, 27, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: #c9ccd1;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.chrome-btn:hover {
+  background: rgba(38, 40, 44, 0.92);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.chrome-btn:active {
+  transform: translateY(1px);
+}
+
+.chrome-btn.is-close:hover {
+  background: rgba(200, 56, 68, 0.9);
+  border-color: rgba(232, 67, 79, 0.9);
+  color: #fff;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 58px;
+  margin-left: 12px;
+  padding: 2px 14px 0 11px;
+  border-radius: var(--radius-card);
+  background: rgba(22, 24, 27, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.account:hover {
+  background: rgba(36, 38, 42, 0.92);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.account__avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  overflow: hidden;
+  flex: none;
+  background: #2a2d31;
+}
+
+.account__name {
+  font-size: 17.2px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  color: #e9eaec;
+}
+
+.nav {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 36px;
+  height: var(--topbar-h);
+}
+
+.nav__link {
+  font-size: 17.2px;
+  font-weight: 600;
+  letter-spacing: 0.45px;
+  color: #c3c6cb;
+  padding: 6px 0;
+  transition: color 120ms ease;
+  white-space: nowrap;
+}
+
+.nav__link:hover {
+  color: #e6e8ea;
+}
+
+.nav__link.is-active {
+  color: #fbfbfc;
+}
+
+.nav__logo {
+  width: 72px;
+  height: 72px;
+  margin: 0 4px;
+}
+
+.window-actions {
+  display: flex;
+  gap: 12px;
+  margin-left: auto;
+}
+
+/* ── footer ─────────────────────────────────────────────────────────────── */
+.footer {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--footer-h);
+  padding: 0 var(--shell-pad);
+  flex: none;
+  font-size: 15px;
+  color: var(--text-dim);
+}
+
+.footer__brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  letter-spacing: 0.2px;
+  color: #5a5c60;
+}
+
+.footer__brand svg {
+  opacity: 0.65;
+}
+
+.footer__legal {
+  color: #4d4f53;
+  letter-spacing: 0.1px;
+}
+
+/* ── page scaffolding ───────────────────────────────────────────────────── */
+.page {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--shell-pad);
+}
+
+.page__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-top: 34px;
+  margin-bottom: 30px;
+}
+
+.page__title {
+  margin: 0;
+  font-size: 43px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  color: #f7f8f9;
+  line-height: 1.1;
+}
+
+/* thin custom scrollbars, matching the reference's 6px rail */
+.scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #34363a transparent;
+}
+
+.scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.scroll::-webkit-scrollbar-thumb {
+  background: #34363a;
+  border-radius: 3px;
+}
+
+.scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

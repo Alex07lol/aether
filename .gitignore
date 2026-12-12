@@ -1,0 +1,28 @@
+# Build output
+build/
+out/
+bin/
+dist/
+target/
+
+# Gradle and IDE state
+.gradle/
+.idea/
+*.iml
+.vscode/
+
+# Game run directory and logs
+run/
+logs/
+saves/
+mods/
+*.log
+*.class
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Local caches
+__pycache__/
+*.pyc

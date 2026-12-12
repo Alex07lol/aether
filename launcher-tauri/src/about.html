@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1367, initial-scale=1" />
+    <title>Launcher — About</title>
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <link rel="stylesheet" href="./styles/shell.css" />
+    <link rel="stylesheet" href="./styles/about.css" />
+  </head>
+  <body>
+    <div class="app">
+      <div class="backdrop" aria-hidden="true"></div>
+      <header class="topbar" id="topbar"></header>
+
+      <main class="page page--about">
+        <div class="page__head" data-pf-id="about-head">
+          <h1 class="page__title" data-pf-id="about-title">About</h1>
+          <h2 class="about-side-title" data-pf-id="about-resources-title">Resources</h2>
+        </div>
+
+        <p class="about-intro" data-pf-id="about-intro">
+          CheatBreaker offers a seamless user experience. Say goodbye to the days of searching for the
+          latest versions of your mods. CheatBreaker updates automatically, giving you access to the newest
+          features the moment they ship.
+        </p>
+
+        <div class="about-grid">
+          <!-- Left column: launcher + system -->
+          <div class="about-left">
+            <h2 class="about-h2" data-pf-id="about-launcher-title">Launcher</h2>
+            <dl class="fact-row" data-pf-id="about-launcher-facts">
+              <div class="fact"><dt>Version</dt><dd>2026.11.0</dd></div>
+              <div class="fact"><dt>Branch</dt><dd>master</dd></div>
+              <div class="fact"><dt>Locale</dt><dd>en-GB</dd></div>
+              <div class="fact"><dt>Java</dt><dd>25 64-Bit</dd></div>
+            </dl>
+
+            <h2 class="about-h2" data-pf-id="about-system-title">System</h2>
+            <dl class="fact-col" data-pf-id="about-system-facts">
+              <div class="fact fact--stacked">
+                <dt>CPU</dt>
+                <dd>AMD Ryzen 5 9600X 6-Core Processor @ 3.9GHz (x64) (Family 26, Model 68)</dd>
+              </div>
+              <div class="fact fact--stacked">
+                <dt>Memory</dt>
+                <dd>TeamGroup DDR5 29 GB @ 6000 MT/s (Non-ECC)</dd>
+              </div>
+              <div class="fact fact--stacked">
+                <dt>GPU</dt>
+                <dd>AMD Radeon(TM) Graphics (3 GB) (32.0.21042.62)</dd>
+              </div>
+            </dl>
+          </div>
+
+          <!-- Right column: resources as plain text links -->
+          <div class="about-right">
+            <div class="res-block res-block--support" data-pf-id="about-support">
+              <h3 class="res-label res-label--center">Support</h3>
+              <div class="res-links res-links--spread">
+                <a class="res-link" href="#" data-pf-id="about-docs"><span id="res-docs-icon"></span>Documentation</a>
+                <a class="res-link" href="#" data-pf-id="about-faq"><span id="res-faq-icon"></span>FAQ</a>
+              </div>
+            </div>
+
+            <div class="res-block" data-pf-id="about-logs">
+              <h3 class="res-label">Logs</h3>
+              <div class="res-links res-links--spread">
+                <button class="res-link" type="button" data-pf-id="about-logs-folder"><span id="res-folder-icon"></span>Logs (Folder)</button>
+                <button class="res-link" type="button" data-pf-id="about-logs-latest"><span id="res-latest-icon"></span>Logs (Latest)</button>
+              </div>
+            </div>
+
+            <div class="res-block" data-pf-id="about-socials">
+              <h3 class="res-label">Socials</h3>
+              <div class="res-links res-links--spread">
+                <a class="res-link" href="#" data-pf-id="about-discord"><span id="res-discord-icon"></span>Discord</a>
+                <button class="res-link" type="button" data-pf-id="about-link-discord">Link Discord</button>
+              </div>
+              <div class="res-links res-links--spread" style="margin-top:22px">
+                <a class="res-link" href="#" data-pf-id="about-twitter"><span id="res-twitter-icon"></span>Twitter</a>
+                <a class="res-link" href="#" data-pf-id="about-mastodon"><span id="res-mastodon-icon"></span>Mastodon</a>
+                <a class="res-link" href="#" data-pf-id="about-telegram"><span id="res-telegram-icon"></span>Telegram</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer class="footer" id="footer"></footer>
+    </div>
+
+    <script type="module" src="./scripts/about.js"></script>
+  </body>
+</html>

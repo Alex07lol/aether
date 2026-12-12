@@ -1,0 +1,102 @@
+/* PixelForge launcher reconstruction — design tokens.
+   Every value below is measured from the reference screenshots
+   (references in launcher-reconstruction/reference). */
+
+@font-face {
+  font-family: "InterLauncher";
+  src: url("../fonts/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  /* surfaces */
+  --bg: #101216;
+  --bg-deep: #090b0e;
+  --surface: #1c1d20;
+  --surface-raised: #232427;
+  --surface-sunken: #1b1c1f;
+  --field: #232427;
+  --field-hover: #2a2b2f;
+  --hairline: #2b2c30;
+  --hairline-soft: #242529;
+
+  /* text */
+  --text: #f4f5f6;
+  --text-strong: #ffffff;
+  --text-body: #c6c8cc;
+  --text-muted: #8b8d91;
+  --text-dim: #5c5e62;
+  --text-faint: #4a4c50;
+
+  /* brand */
+  --accent: #d94456;
+  --accent-strong: #e8434f;
+  --accent-soft: #b7533d;
+  --online: #3ad07a;
+  --offline: #7d8185;
+  --online-soft: #2f9e5f;
+
+  /* geometry */
+  --radius-card: 14px;
+  --radius-control: 12px;
+  --radius-pill: 999px;
+  --shell-pad: 24px;
+  --topbar-h: 78px;
+  --footer-h: 34px;
+  --gap: 16px;
+
+  /* type */
+  --font: "InterLauncher", "Inter", "Segoe UI", system-ui, sans-serif;
+  --tracking-nav: 0.42px;
+  --tracking-wide: 1.4px;
+
+  /* effects */
+  --shadow-card: 0 18px 40px rgba(0, 0, 0, 0.38);
+  --shadow-float: 0 24px 48px rgba(0, 0, 0, 0.55);
+  --ring: 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+svg {
+  display: block;
+}
+
+::selection {
+  background: rgba(217, 68, 86, 0.35);
+}

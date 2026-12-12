@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1375, initial-scale=1" />
+    <title>Launcher — Settings</title>
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <link rel="stylesheet" href="./styles/shell.css" />
+    <link rel="stylesheet" href="./styles/settings.css" />
+  </head>
+  <body>
+    <div class="app">
+      <div class="backdrop" aria-hidden="true"></div>
+      <header class="topbar" id="topbar"></header>
+
+      <main class="page page--settings">
+        <div class="page__head" data-pf-id="settings-head">
+          <h1 class="page__title" data-pf-id="settings-title">Settings</h1>
+          <div class="settings-tools">
+            <button class="pill" type="button" aria-pressed="false" data-pf-id="settings-advanced">
+              <span class="pill__icon" id="settings-advanced-icon"></span>Show advanced
+            </button>
+            <button class="pill" type="button" aria-pressed="true" data-pf-id="settings-scope-game">
+              <span class="pill__icon" id="scope-game-icon"></span>Game
+            </button>
+            <button class="pill" type="button" aria-pressed="false" data-pf-id="settings-scope-launcher">
+              <span class="pill__icon" id="scope-launcher-icon"></span>Launcher
+            </button>
+            <button class="pill pill--ghost" type="button" data-pf-id="settings-reset">Reset</button>
+          </div>
+        </div>
+
+        <div class="settings-scroll scroll">
+          <!-- RAM Allocation -->
+          <section class="srow" data-pf-id="settings-ram-row">
+            <div>
+              <h3 class="srow__label" data-pf-id="settings-ram-label">RAM Allocation</h3>
+              <p class="srow__hint">How much memory should the game use.</p>
+            </div>
+            <div class="srow__control srow__control--ram">
+              <label class="toggle-label">
+                Preallocate
+                <span class="switch">
+                  <input type="checkbox" id="preallocate" checked data-pf-id="settings-preallocate" />
+                  <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+                </span>
+              </label>
+              <input type="range" id="ram-range" min="1024" max="16384" step="512" value="4096"
+                     aria-label="RAM allocation in megabytes" />
+              <output class="srow__value" id="ram-out" for="ram-range">4096</output>
+            </div>
+          </section>
+
+          <!-- Resolution -->
+          <section class="srow" data-pf-id="settings-resolution-row">
+            <div>
+              <h3 class="srow__label" data-pf-id="settings-resolution-label">
+                Resolution
+                <span class="switch switch--inline" data-pf-id="settings-fullscreen" style="margin-left:42px">
+                  <input type="checkbox" id="fullscreen" />
+                  <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+                  <span class="switch__label">Fullscreen</span>
+                </span>
+              </h3>
+              <p class="srow__hint">What resolution should your game window be?</p>
+            </div>
+            <div class="srow__control srow__control--res">
+              <span class="res-group">
+                <input type="number" id="res-w" value="854" min="640" max="7680" aria-label="Width" />
+                <span class="srow__times" aria-hidden="true">×</span>
+                <input type="number" id="res-h" value="480" min="480" max="4320" aria-label="Height" />
+              </span>
+              <select id="presets" aria-label="Resolution presets" data-pf-id="settings-presets">
+                <option value="" selected>Presets</option>
+                <option value="854x480">854 × 480</option>
+                <option value="1280x720">1280 × 720</option>
+                <option value="1920x1080">1920 × 1080</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- Game Branch -->
+          <section class="srow" data-pf-id="settings-branch-row">
+            <div>
+              <h3 class="srow__label" data-pf-id="settings-branch-label">° Game Branch &amp;</h3>
+              <p class="srow__hint">Play on super duper secret experimental versions of the client, shhh.</p>
+            </div>
+            <div class="srow__control">
+              <select id="branch" aria-label="Game branch" data-pf-id="settings-branch-select">
+                <option value="automatic" selected>automatic</option>
+                <option value="stable">stable</option>
+                <option value="beta">beta</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- JVM Arguments -->
+          <section class="srow" data-pf-id="settings-jvm-row">
+            <div>
+              <h3 class="srow__label" data-pf-id="settings-jvm-label">() JVM Arguments</h3>
+              <span class="chip" data-pf-id="settings-jvm-chip">
+                <span id="chip-icon"></span>Intel Performance Flag
+              </span>
+              <p class="srow__hint" style="margin-top:12px">What arguments should we add upon launch?</p>
+            </div>
+            <div class="srow__control" style="padding-top:40px">
+              <select id="intel-flag" aria-label="Intel performance flag" data-pf-id="settings-intel-select">
+                <option value="default" selected>default</option>
+                <option value="enable">enable</option>
+                <option value="disable">disable</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- On Game Error -->
+          <section class="srow" data-pf-id="settings-error-row">
+            <div>
+              <h3 class="srow__label" data-pf-id="settings-error-label">On Game Error</h3>
+              <p class="srow__hint">Which action should we do when your game errors?</p>
+            </div>
+            <div class="srow__control">
+              <select id="error-action" aria-label="Action on game error" data-pf-id="settings-error-select">
+                <option value="ignore" selected>Ignore Game Error</option>
+                <option value="prompt">Prompt</option>
+                <option value="exit">Exit launcher</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- On Game Cooh -->
+          <section class="srow" data-pf-id="settings-cooh-row">
+            <div>
+              <h3 class="srow__label srow__label--muted" data-pf-id="settings-cooh-label">On Game Cooh</h3>
+            </div>
+            <div class="srow__control">
+              <select id="cooh-action" aria-label="Action on game cooh" data-pf-id="settings-cooh-select">
+                <option value="ignore" selected>Ignore Game Cooh</option>
+                <option value="prompt">Prompt</option>
+              </select>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <footer class="footer" id="footer"></footer>
+    </div>
+
+    <script type="module" src="./scripts/settings.js"></script>
+  </body>
+</html>

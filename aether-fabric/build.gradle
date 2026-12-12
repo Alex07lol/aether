@@ -1,0 +1,156 @@
+plugins {
+    id 'fabric-loom' version "${loom_version}"
+    id 'ploceus' version "${ploceus_version}"
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+ploceus {
+    // Library upgrades stay on: Astatine is built against the upgraded 1.8.9 library set
+    // (log4j 2.19 in particular — its terrain renderer calls the newer Logger overloads).
+    setIntermediaryGeneration(2)
+}
+
+loom {
+    runs {
+        client {
+            // Astatine reaches Vulkan through the FFM API and its own native library.
+            vmArgs '--enable-native-access=ALL-UNNAMED'
+            // Renderer comparisons need different JVM flags per run (scripts/bench-vulkan.sh).
+            def extraJvmArgs = System.getenv('AETHER_JVM_ARGS')
+            if (extraJvmArgs) {
+                vmArgs extraJvmArgs.split('\\s+').findAll { !it.isEmpty() }
+            }
+        }
+    }
+}
+
+// The mod still compiles to Java 8 bytecode, but the client runs on the Java 25 JVM Astatine
+// requires, so runtime variant selection has to be told about that JVM version (whether the
+// resolved jars are Java 8 or Java 21+ builds).
+configurations.configureEach {
+    if (name == 'runtimeClasspath') {
+        attributes {
+            attribute(Attribute.of('org.gradle.jvm.version', Integer), 25)
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://libraries.minecraft.net' }
+    maven { url = 'https://maven.ornithemc.net/releases' }
+    maven { url = 'https://maven.ornithemc.net/snapshots' }
+    // Pylon (the mixin library Astatine and its Kotlin runtime use).
+    maven { url = 'https://maven.cloverclient.com/releases' }
+}
+
+// The 1.8.9 metadata points at legacyfabric's lwjgl build, which is not on any public maven.
+// Use the Maven Central LWJGL 2.9.3 instead (same fix luka-client's motion blur module uses).
+configurations.configureEach {
+    resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == 'org.lwjgl.lwjgl'
+                && details.requested.version == '2.9.4+legacyfabric.15') {
+            details.useVersion '2.9.3'
+            details.because 'Use the Maven Central LWJGL 2 build'
+        }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings ploceus.mcpMappings(project.mcp_channel, project.minecraft_version, project.mcp_build)
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+    // Compile the OneConfig adapter against the exact local fork used by the distribution.
+    compileOnly fileTree(dir: "${rootDir}/../oneconfig/modules", include: '*/build/libs/*-1.10.4.jar')
+    compileOnly files("${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4.jar")
+    modLocalRuntime files("${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4.jar")
+    // PolyCompose is staged into the standalone install. Loom 1.18 cannot remap the
+    // PolyCompose binary built with Loom 1.19, so dev runs use the standalone install.
+    runtimeOnly fileTree(dir: "${rootDir}/../oneconfig/modules", include: '*/build/libs/*-1.10.4.jar')
+
+    // Realms is a separate Mojang library in 1.8.9, and the Ornithe version metadata Ploceus
+    // uses does not list it. Without it GuiMainMenu logs "Realms module missing" and the
+    // Realms button throws, so put the vanilla jar on the runtime classpath.
+    implementation "com.mojang:realms:1.7.59"
+
+    // The default dev client uses OpenGL. Set AETHER_RENDERER=vulkan to exercise Astatine;
+    // the staged jar contains its native renderer, unlike the raw Loom output.
+    if (System.getenv('AETHER_RENDERER') == 'vulkan') {
+        def staged = file("${rootDir}/../dist/AetherClient/mods-disabled/astatine-${project.astatine_version}.jar")
+        def raw = file("${rootDir}/../luka-vulkan/mc1.8.9/build/libs/astatine-${project.astatine_version}.jar")
+        modLocalRuntime files(staged.exists() ? staged : raw)
+        modLocalRuntime "net.fabricmc:fabric-language-kotlin:${project.fabric_kotlin_version}"
+        modLocalRuntime "pl.tomgirl:pylon:${project.pylon_version}"
+    }
+    // Astatine ships these as nested jars (fabric.mod.json "jars"). Loader unpacks those in a
+    // production install; in a Loom dev run they have to be on the runtime classpath instead.
+
+
+
+    // 1.8.9 itself uses Trove, never fastutil, but the Iris pipeline bundled in Astatine does.
+    runtimeOnly "it.unimi.dsi:fastutil:8.5.9"
+    runtimeOnly "org.joml:joml:1.10.8"
+    runtimeOnly "org.antlr:antlr4-runtime:4.13.1"
+    runtimeOnly("io.github.douira:glsl-transformer:3.0.0-pre3") {
+        exclude group: 'org.antlr', module: 'antlr4'
+    }
+    runtimeOnly "org.anarres:jcpp:1.4.14"
+}
+
+// Used to assemble the standalone client in dist/: prints every runtime jar (Minecraft's own
+// libraries, Fabric Loader, LWJGL 2) so they can be copied next to a launch script.
+tasks.register('printRuntimeClasspath') {
+    doLast {
+        // The standalone build in dist/ is the plain OpenGL client, so the Vulkan-only runtime
+        // (Astatine, its Kotlin runtime and shader helpers) stays out of that classpath.
+        def vulkanOnly = { artifact ->
+            def id = artifact.moduleVersion.id
+            def group = id.group ?: ''
+            return group == 'net.fabricmc.fabric-language-kotlin'
+                    || group == 'pl.tomgirl'
+                    || group == 'org.joml'
+                    || group == 'org.antlr'
+                    || group == 'org.anarres'
+                    || group == 'io.github.douira'
+                    || group.startsWith('org.jetbrains.kotlin')
+                    || (group == 'it.unimi.dsi' && id.name == 'fastutil')
+                    // Loom's remapped mod jars come back without a module group, so match by file too.
+                    || artifact.file.name.startsWith('astatine')
+                    || artifact.file.name.startsWith('fabric-language-kotlin')
+                    || artifact.file.name.startsWith('pylon')
+        }
+        configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+            if (!vulkanOnly(artifact)) {
+                println artifact.file.absolutePath
+            }
+        }
+    }
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 8
+}
+
+java {
+    // Astatine declares "java>=25" in its fabric.mod.json, so the dev run has to be on that JVM
+    // even though this mod itself still compiles to Java 8 bytecode.
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    withSourcesJar()
+}

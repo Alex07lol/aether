@@ -1,0 +1,17 @@
+{
+  "required": false,
+  "package": "dev.aether.fabric.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "minVersion": "0.7.11",
+  "client": [
+    "EntityRendererMixin",
+    "AbstractClientPlayerMixin",
+    "GuiIngameMixin",
+    "MainMenuMixin",
+    "MinecraftMixin",
+    "RenderManagerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

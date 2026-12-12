@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#061528" />
+    <title>Aether Launcher</title>
+    <link rel="stylesheet" href="./aether.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar" id="topbar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region><img src="./assets/aether-emblem.png" alt="" data-tauri-drag-region /><span data-tauri-drag-region>Aether</span></div>
+        <nav aria-label="Main navigation">
+          <button class="nav-button active" data-page="home">Home</button>
+          <button class="nav-button" data-page="servers">Servers</button>
+          <button class="nav-button" data-page="settings">Settings</button>
+          <button class="nav-button" data-page="about">About</button>
+        </nav>
+        <div class="window-controls">
+          <button id="minimize" aria-label="Minimize">−</button>
+          <button id="close" aria-label="Close">×</button>
+        </div>
+      </header>
+
+      <main>
+        <section class="page home active" id="page-home">
+          <div class="hero">
+            <img class="hero-logo" src="./assets/aether-emblem.png" alt="Aether emblem" />
+            <h1>Aether <span>Client</span></h1>
+            <p class="tagline"><i></i>A PERFORMANCE-FOCUSED MINECRAFT CLIENT<i></i></p>
+            <div class="home-controls">
+              <div class="version-wrap dropdown" data-select="version-select">
+                <select id="version-select" class="native-select" aria-hidden="true" tabindex="-1" aria-label="Game version"></select>
+                <button type="button" class="dropdown-trigger version-select" aria-label="Game version" aria-haspopup="listbox" aria-expanded="false"><span class="dropdown-label">Choose a version</span><span class="chevron" aria-hidden="true"></span></button>
+                <div class="dropdown-menu" role="listbox" aria-label="Game version" hidden></div>
+              </div>
+              <div class="renderer-control">
+                <div class="segmented" role="group" aria-label="Renderer">
+                  <button data-renderer="opengl">OpenGL</button>
+                  <button data-renderer="vulkan">Vulkan</button>
+                </div>
+              </div>
+              <p id="home-status" class="home-status" aria-live="polite">Ready to launch</p>
+              <button id="launch" class="primary-button">Launch</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="page inner-page" id="page-servers">
+          <div class="page-head">
+            <div><h1>Servers</h1><p id="server-summary">Sync with your in-game server list.</p></div>
+            <div class="toolbar">
+              <button class="soft-button" id="sync-servers">Sync with in-game</button>
+              <input id="server-name" class="text-input server-input" placeholder="Server name" aria-label="Server name" />
+              <input id="server-host" class="text-input server-input" placeholder="Server address" aria-label="Server address" />
+              <button class="soft-button add-button" id="add-server">Add server</button>
+            </div>
+          </div>
+          <div class="server-list" id="server-list"></div>
+        </section>
+
+        <section class="page inner-page" id="page-settings">
+          <div class="page-head">
+            <div><h1>Settings</h1><p>Configure your game and launcher.</p></div>
+            <button class="soft-button reset-button" id="reset-settings">Reset to defaults</button>
+          </div>
+          <div class="settings-list">
+            <div class="setting-row">
+              <div><h2>Java runtime</h2><p>Select an installed Java 17+ runtime.</p></div>
+              <div class="dropdown java-dropdown" data-select="java-select">
+                <select id="java-select" class="native-select" aria-hidden="true" tabindex="-1"></select>
+                <button type="button" class="dropdown-trigger select-input" aria-label="Java runtime" aria-haspopup="listbox" aria-expanded="false"><span class="dropdown-label">Choose a Java runtime</span><span class="chevron" aria-hidden="true"></span></button>
+                <div class="dropdown-menu" role="listbox" aria-label="Java runtime" hidden></div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><h2>RAM allocation</h2><p>Memory available to Minecraft.</p></div>
+              <div class="ram-control"><input id="ram-range" type="range" min="1024" max="16384" step="512" /><output id="ram-output"></output><span>MB</span></div>
+            </div>
+            <div class="setting-row">
+              <div><h2>Resolution</h2><p>Game window size.</p></div>
+              <div class="resolution-control">
+                <input id="res-width" class="text-input resolution-input" type="number" min="640" max="7680" aria-label="Width" />
+                <span>×</span>
+                <input id="res-height" class="text-input resolution-input" type="number" min="480" max="4320" aria-label="Height" />
+                <div class="dropdown preset-dropdown" data-select="resolution-preset">
+                <select id="resolution-preset" class="native-select" aria-hidden="true" tabindex="-1" aria-label="Resolution presets">
+                  <option value="">Presets</option>
+                  <option value="854x480">854 × 480</option>
+                  <option value="1280x720">1280 × 720</option>
+                  <option value="1600x900">1600 × 900</option>
+                  <option value="1920x1080">1920 × 1080</option>
+                </select>
+                <button type="button" class="dropdown-trigger select-input preset-select" aria-label="Resolution presets" aria-haspopup="listbox" aria-expanded="false"><span class="dropdown-label">Presets</span><span class="chevron" aria-hidden="true"></span></button>
+                <div class="dropdown-menu" role="listbox" aria-label="Resolution presets" hidden></div>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div><h2>Player name</h2><p>Used for offline play.</p></div>
+              <input id="username" class="text-input username-input" maxlength="16" />
+            </div>
+            <div class="setting-row">
+              <div><h2>Safe mode</h2><p>Start with Aether modules disabled.</p></div>
+              <label class="switch"><input id="safe-mode" type="checkbox" /><span></span></label>
+            </div>
+            <div class="setting-row advanced-row">
+              <div><h2>Extra JVM arguments</h2><p>Optional arguments appended to Java.</p></div>
+              <input id="jvm-args" class="text-input jvm-input" placeholder="Optional" />
+            </div>
+          </div>
+          <p id="settings-status" class="inline-status" aria-live="polite"></p>
+        </section>
+
+        <section class="page inner-page about-page" id="page-about">
+          <div class="about-main">
+            <div class="about-brand"><img src="./assets/aether-emblem.png" alt="" /><div><h1>Aether <span>Client</span></h1><p>A PERFORMANCE-FOCUSED MINECRAFT CLIENT</p></div></div>
+            <p class="about-copy">A lightweight Minecraft client focused on performance and competitive play, with practical quality-of-life mods and configurable rendering.</p>
+            <div class="about-facts"><span><b>Version</b><small id="about-version">—</small></span><span><b>Game</b><small>Fabric 1.8.9</small></span><span><b>Runtime</b><small id="about-java">—</small></span></div>
+          </div>
+          <div class="about-side">
+            <h2>Installation</h2><p id="install-path">Loading install information…</p><p id="install-status" class="inline-status"></p>
+            <button class="soft-button" id="verify-install">Verify game files</button>
+          </div>
+        </section>
+      </main>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>

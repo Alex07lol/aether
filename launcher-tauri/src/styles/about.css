@@ -1,0 +1,163 @@
+/* About screen — measured from reference/about.png (1367×867):
+   title ink y134, intro y197/220, Launcher h2 y294, facts y351/378,
+   System h2 y437, CPU/Memory/GPU at y495/563/633.
+   Right column (x≈915-1345): Resources y124, Support y186 (centered),
+   Documentation/FAQ y242-248, Logs y302, links y356, Socials y415, links y468/526. */
+
+.page--about {
+  padding-right: 24px;
+}
+
+.page--about .page__head {
+  padding-top: 46px;
+  margin-bottom: 22px;
+  align-items: flex-start;
+}
+
+.about-side-title {
+  margin: 8px 24px 0 0;
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  color: #e6e8eb;
+}
+
+.about-intro {
+  margin: 0 0 52px;
+  max-width: 910px;
+  font-size: 19.5px;
+  line-height: 27px;
+  color: #c3c4cc;
+  letter-spacing: 0.1px;
+}
+
+/* ── grid ──────────────────────────────────────────────────────────────── */
+.about-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 428px;
+  gap: 36px;
+  flex: 1;
+  min-height: 0;
+}
+
+.about-left,
+.about-right {
+  min-width: 0;
+}
+
+.about-h2 {
+  margin: 0 0 26px;
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  color: #e6e8eb;
+}
+
+/* horizontal fact row: label above value */
+.fact-row {
+  display: flex;
+  gap: 52px;
+  margin: 0 0 40px;
+  padding: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fact dt {
+  font-size: 20px;
+  font-weight: 600;
+  color: #e0dee5;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+}
+
+.fact dd {
+  margin: 0;
+  font-size: 16px;
+  color: #c1c5cf;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+}
+
+/* stacked system facts */
+.fact-col {
+  display: flex;
+  flex-direction: column;
+  gap: 27px;
+  margin: 0;
+}
+
+.fact--stacked dt {
+  font-size: 19px;
+}
+
+.fact--stacked dd {
+  font-size: 16px;
+  color: #a1a2af;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── resources column: plain text links ────────────────────────────────── */
+.res-block {
+  margin-bottom: 22px;
+}
+
+.res-block--support {
+  margin-top: 22px;
+}
+
+.res-label {
+  margin: 0 0 24px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.15px;
+  color: #d9dbde;
+}
+
+.res-label--center {
+  text-align: center;
+}
+
+.res-links {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.res-links--spread {
+  justify-content: space-between;
+  padding: 0 24px;
+}
+
+.res-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 2px;
+  background: none;
+  border: 0;
+  font-size: 18px;
+  font-weight: 500;
+  color: #c4c5c7;
+  letter-spacing: 0.1px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease;
+}
+
+.res-link:hover {
+  color: #f2f3f4;
+}
+
+.res-link span {
+  display: grid;
+  place-items: center;
+  color: #b0b3ba;
+}

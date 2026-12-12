@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=1367, initial-scale=1" />
+    <title>Launcher — Servers</title>
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <link rel="stylesheet" href="./styles/shell.css" />
+    <link rel="stylesheet" href="./styles/servers.css" />
+  </head>
+  <body>
+    <div class="app">
+      <div class="backdrop" aria-hidden="true"></div>
+      <header class="topbar" id="topbar"></header>
+
+      <main class="page page--servers">
+        <div class="page__head">
+          <h1 class="page__title" data-pf-id="servers-title">Servers</h1>
+
+          <div class="servers-tools">
+            <button class="tool tool--sync" type="button" data-pf-id="servers-sync">
+              <span id="sync-icon"></span>Sync with in-game
+            </button>
+            <label class="search" data-pf-id="servers-search">
+              <span class="sr-only">Server address</span>
+              <input type="text" placeholder="Server address" autocomplete="off" spellcheck="false" />
+            </label>
+            <button class="tool tool--add" type="button" data-pf-id="servers-add">
+              <span id="add-icon"></span>Add
+            </button>
+            <button class="tool tool--icon" type="button" aria-label="Refresh server list" data-pf-id="servers-refresh">
+              <span id="refresh-icon"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="servers-scroll scroll">
+          <div class="servers-grid" id="servers-grid"></div>
+        </div>
+      </main>
+
+      <footer class="footer" id="footer"></footer>
+    </div>
+
+    <script type="module" src="./scripts/servers.js"></script>
+  </body>
+</html>

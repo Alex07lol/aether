@@ -1,0 +1,312 @@
+/* Settings screen — title row, then full-width setting rows directly on the page
+   background (no cards). Measured from reference/settings.png (1375×857):
+   labels x≈24, controls column starts x≈440, rows at y 208 / 295 / 412 / 528 / 681 / 793. */
+
+.page--settings {
+  padding-right: 31px;
+}
+
+.page--settings .page__head {
+  padding-top: 44px;
+  margin-bottom: 30px;
+}
+
+.page--settings .page__title {
+  font-size: 44px;
+  letter-spacing: -0.85px;
+}
+
+/* ── header tools (right-aligned pill group) ───────────────────────────── */
+.settings-tools {
+  display: flex;
+  align-items: center;
+  gap: 19px;
+  margin-top: 6px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 12px;
+  background: #1c1d20;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  color: #f7f7f8;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.pill:hover {
+  background: #242528;
+  border-color: rgba(255, 255, 255, 0.11);
+}
+
+.pill__icon {
+  display: grid;
+  place-items: center;
+  color: #d5d8dc;
+}
+
+.pill--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: #c9cdd2;
+}
+
+.pill--ghost:hover {
+  background: #1c1d20;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* ── rows ──────────────────────────────────────────────────────────────── */
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  padding-right: 2px;
+  padding-bottom: 14px;
+}
+
+.srow {
+  flex: none;
+  display: grid;
+  grid-template-columns: 416px minmax(0, 1fr);
+  column-gap: 0;
+  align-items: start;
+}
+
+.srow__label {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  color: #e6e8eb;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.srow__label--muted {
+  color: #939a98;
+}
+
+.srow__hint {
+  margin: 9px 0 0;
+  font-size: 18px;
+  line-height: 29px;
+  color: #c3c4cc;
+  letter-spacing: 0.1px;
+  max-width: 400px;
+}
+
+.srow__control {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+/* RAM row: Preallocate toggle + slider + value on one line */
+.srow__control--ram {
+  gap: 0;
+}
+
+.toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 20px;
+  font-weight: 600;
+  color: #f7f4f8;
+  white-space: nowrap;
+  margin-right: 26px;
+}
+
+.srow input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  border-radius: 3px;
+  outline: 0;
+  background:
+    linear-gradient(#ffffff, #ffffff) 0 / var(--fill, 20%) 100% no-repeat,
+    #34363a;
+}
+
+.srow input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #f4f5f6;
+  border: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+.srow__value {
+  width: 52px;
+  margin-left: 22px;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 600;
+  color: #c9cacc;
+  flex: none;
+}
+
+/* Resolution row: number inputs spread across the control column */
+.srow__control--res {
+  justify-content: space-between;
+  gap: 0;
+}
+
+.res-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.srow__control--res input[type="number"] {
+  width: 96px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: #232427;
+  color: #b8bacc;
+  font: inherit;
+  font-size: 19px;
+  text-align: center;
+  outline: 0;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.srow__control--res input[type="number"]::-webkit-outer-spin-button,
+.srow__control--res input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.srow__control--res input[type="number"]:focus {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.srow__times {
+  color: #6f7276;
+  font-size: 15px;
+  flex: none;
+}
+
+/* selects — shared */
+.srow select {
+  height: 44px;
+  min-width: 210px;
+  padding: 0 36px 0 16px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background:
+    linear-gradient(45deg, transparent 50%, #8b8d91 50%) calc(100% - 21px) calc(50% - 2px) / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, #8b8d91 50%) calc(100% - 15px) calc(50% - 2px) / 5px 5px no-repeat,
+    #232427;
+  color: #b2b1c0;
+  font: inherit;
+  font-size: 17px;
+  outline: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.srow select:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* chip (JVM tag under the label) */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  margin: 10px 0 0 38px;
+  border-radius: 8px;
+  background: #1c1d20;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 18px;
+  color: #f0f0f0;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  width: fit-content;
+}
+
+.chip span {
+  display: grid;
+  place-items: center;
+  color: #d5d8dc;
+}
+
+/* switch */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch__track {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 12px;
+  background: #34363a;
+  transition: background 140ms ease;
+  flex: none;
+}
+
+.switch__thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f4f5f6;
+  transition: transform 140ms ease;
+}
+
+.switch input:checked + .switch__track {
+  background: var(--accent);
+}
+
+.switch input:checked + .switch__track .switch__thumb {
+  transform: translateX(18px);
+}
+
+.switch input:focus-visible + .switch__track {
+  outline: 2px solid rgba(217, 68, 86, 0.6);
+  outline-offset: 2px;
+}
+
+.switch__label {
+  font-size: 20px;
+  font-weight: 600;
+  color: #f0f0f0;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+}

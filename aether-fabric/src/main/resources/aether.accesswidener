@@ -1,0 +1,7 @@
+accessWidener v1 named
+
+# 1.8.9 ships every class in the default package, so package-private access between
+# game classes was legal. Remapping splits them (net.minecraft.client.* vs
+# net.minecraft.unmapped.*), which turns those accesses into IllegalAccessError at
+# runtime. Widen the members vanilla code still reaches across those packages.
+accessible field net/minecraft/client/Minecraft running Z

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "aether",
+  "version": "${version}",
+  "name": "Aether",
+  "description": "Aether client for Minecraft 1.8.9 on Fabric (Legacy Fabric / Ornithe), with its own module settings and renderer options.",
+  "authors": [
+    "Aether Team"
+  ],
+  "license": "All rights reserved",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.aether.fabric.AetherFabricClient"
+    ],
+    "oneconfig:config": [
+      "dev.aether.fabric.compat.AetherOneConfigEntrypoint"
+    ]
+  },
+  "mixins": [
+    "aether.mixins.json"
+  ],
+  "accessWidener": "aether.accesswidener",
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "1.8.9",
+    "oneconfig": ">=1.10.4"
+  }
+}
