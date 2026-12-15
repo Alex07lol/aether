@@ -385,3 +385,26 @@ info, health indicator) and the XL resource-pack engine.
 Fix, 2026-12-15: `HitboxRenderer` no longer subtracts `entity.getYOffset()` from the box position. The
 extra shift drew boxes low for entities with a non-zero Y offset. The box now uses the same
 `x - posX`, `y - posY`, `z - posZ` shift as the entity render position.
+
+### hcfopt-ornithe performance set (batch 3), 2026-12-15
+
+luka is GPL-3.0, so these are new Aether implementations of the same ideas; luka's files were read
+only. luka's mixins use MixinExtras @WrapOperation/@WrapMethod, which is not on Aether's compile
+class path, so plain Redirect/Inject hooks are used.
+
+Ported:
+- Item Model Cache (`ItemModelCacheModule`, id `item_model_cache`): `fabric/performance/ItemModelCache.java`
+  keeps up to 8 models per item and damage value, only for items with no model rule or a vanilla
+  `RenderItem` rule; any table change (`rebuildCache`, `register`) drops the kept answers.
+  `ItemModelMesherMixin` serves `getItemModel(ItemStack)` from it.
+- Entity Tick Cull (`EntityTickCullModule`, id `entity_tick_cull`, distance 16-128, default 48):
+  `fabric/performance/EntityTickCull.java`; `WorldTickCullMixin` redirects `Entity.onUpdate()` in
+  `World.updateEntityWithOptionalForce` and runs `cheapTick` for far living entities in client
+  worlds. Players are never skipped.
+- Particle Cull (`ParticleCullModule`, id `particle_cull`, distance 8-64, default 24):
+  `fabric/performance/ParticleCull.java`; `EntityParticleCullMixin` redirects
+  `World.getCollidingBoundingBoxes` in `Entity.moveEntity` and returns an empty list for far
+  particles. This is a simpler take than luka's per-particle block range cache.
+
+NOT ported from hcfopt yet: block check cache, cloud mesh cache, light update queue, and luka's
+full particle collision cache (rik's rig showed the full cache can be slower).

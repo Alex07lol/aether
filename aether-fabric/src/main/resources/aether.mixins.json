@@ -4,7 +4,9 @@
   "compatibilityLevel": "JAVA_8",
   "minVersion": "0.7.11",
   "client": [
+    "EntityParticleCullMixin",
     "EntityRendererMixin",
+    "ItemModelMesherMixin",
     "EffectRendererMixin",
     "AbstractClientPlayerMixin",
     "GuiIngameMixin",
@@ -15,7 +17,8 @@
     "RenderGlobalMixin",
     "RenderItemMixin",
     "RenderManagerMixin",
-    "RenderNameMixin"
+    "RenderNameMixin",
+    "WorldTickCullMixin"
   ],
   "injectors": {
     "defaultRequire": 0

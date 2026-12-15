@@ -55,6 +55,9 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new PerformanceModule());
         AbstractModule.registerModule(new FpsOptimizerModule());
         AbstractModule.registerModule(new EntityCullingModule());
+        AbstractModule.registerModule(new ItemModelCacheModule());
+        AbstractModule.registerModule(new EntityTickCullModule());
+        AbstractModule.registerModule(new ParticleCullModule());
 
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.FPS,
             "hud_fps", "FPS", 1, 2));
