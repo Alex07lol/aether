@@ -316,3 +316,16 @@ with Y flipped. `effect/AetherModuleEffects.java` turns the reader on only while
 no screen is open and the game has focus. When JInput or its native library is missing, the module
 logs one line and does nothing. The Windows JInput native jar was added to the standalone
 install's `lib/` so the feature can load there.
+
+### Old Animations, 2026-12-15
+
+Ported as Aether's own code (luka's 1.8.9 version is GPL-3.0, Gandy has no licence, Leaf's module
+is a stub). `module/impl/graphics/OldAnimationsModule.java` has two switches: Block Hitting
+(default on) and Always Swing (default off). `fabric/effect/OldAnimations.java` holds the rules.
+`mixin/MinecraftMixin.java` hooks three vanilla spots: `clickMouse` (Always Swing), and
+`sendClickBlockToController` plus `rightClickMouse` (Block Hitting: keep swinging while attack is
+held on a block with an item in use, and let a right click use the item while mining). Swings are
+visual only; no packet is sent.
+
+Not ported from luka's set: 1.7 glint, 1.7 item angles first and third person, smooth sneaking,
+1.7 health flashing, and the first-person swing-over-use pose.
