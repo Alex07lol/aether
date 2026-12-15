@@ -10,6 +10,9 @@ import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.network.NetworkPlayerInfo;
 import net.minecraft.client.resources.I18n;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.entity.item.EntityTNTPrimed;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.potion.Potion;
@@ -21,7 +24,7 @@ import org.lwjgl.input.Mouse;
 public final class HudTextModule extends AbstractModule {
     public enum Kind { FPS, COORDINATES, SPEED, MEMORY, CLOCK, DIRECTION, PING, SERVER,
         KEYSTROKES, CPS, POTIONS, ARMOR, DAY, BLOCK, TARGET, MOUSE,
-        SATURATION, POTION_COUNT, ITEMS, STOPWATCH }
+        SATURATION, POTION_COUNT, ITEMS, STOPWATCH, TNT, REACH, TARGET_HEALTH }
 
     private static final DateTimeFormatter CLOCK_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
     private static final String[] DIRECTIONS = {"South", "West", "North", "East"};
@@ -144,6 +147,38 @@ public final class HudTextModule extends AbstractModule {
                 if (stopwatchBase == 0L) stopwatchBase = System.currentTimeMillis();
                 long seconds = (System.currentTimeMillis() - stopwatchBase) / 1000L;
                 return String.format(Locale.ROOT, "Timer  %02d:%02d", seconds / 60L, seconds % 60L);
+            }
+            case TNT: {
+                EntityTNTPrimed nearest = null;
+                double nearestDistance = Double.MAX_VALUE;
+                if (mc.theWorld != null) {
+                    for (Entity entity : mc.theWorld.loadedEntityList) {
+                        if (!(entity instanceof EntityTNTPrimed)) continue;
+                        double distance = entity.getDistanceToEntity(mc.thePlayer);
+                        if (distance < nearestDistance) {
+                            nearestDistance = distance;
+                            nearest = (EntityTNTPrimed) entity;
+                        }
+                    }
+                }
+                if (nearest == null) return "TNT  none";
+                return String.format(Locale.ROOT, "TNT  %.1fs  (%.0fm)",
+                    nearest.fuse / 20.0, nearestDistance);
+            }
+            case REACH: {
+                MovingObjectPosition reachHit = mc.objectMouseOver;
+                if (reachHit == null || reachHit.hitVec == null) return "Reach  --";
+                double distance = mc.thePlayer.getPositionEyes(1.0F).distanceTo(reachHit.hitVec);
+                return String.format(Locale.ROOT, "Reach  %.2f", distance);
+            }
+            case TARGET_HEALTH: {
+                MovingObjectPosition hpTarget = mc.objectMouseOver;
+                if (hpTarget == null || !(hpTarget.entityHit instanceof EntityLivingBase)) {
+                    return "Target HP  --";
+                }
+                EntityLivingBase living = (EntityLivingBase) hpTarget.entityHit;
+                return String.format(Locale.ROOT, "Target HP  %.1f / %.1f",
+                    living.getHealth(), living.getMaxHealth());
             }
             default:
                 return "";

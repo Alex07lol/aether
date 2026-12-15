@@ -96,6 +96,12 @@ public final class AetherFabricClient implements ClientModInitializer {
             "hud_items", "Item Counter", 1, 56));
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.STOPWATCH,
             "hud_stopwatch", "Stopwatch", 1, 59));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.TNT,
+            "hud_tnt", "TNT Countdown", 1, 62));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.REACH,
+            "hud_reach", "Reach Display", 1, 65));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.TARGET_HEALTH,
+            "hud_target_health", "Target Health", 1, 68));
 
         // Register graphics modules
         AbstractModule.registerModule(new FullbrightModule());
@@ -107,6 +113,8 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new OldAnimationsModule());
         AbstractModule.registerModule(new GlintColorModule());
         AbstractModule.registerModule(new LowFireModule());
+        AbstractModule.registerModule(new HitboxModule());
+        AbstractModule.registerModule(new ViewModelModule());
         AbstractModule.registerModule(new NameTagModule());
         AbstractModule.registerModule(new TimeChangerModule());
         AbstractModule.registerModule(new SkyCustomizationModule());

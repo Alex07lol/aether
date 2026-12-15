@@ -3,6 +3,7 @@ package dev.aether.fabric.mixin;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.LowFireModule;
+import dev.aether.module.impl.graphics.ViewModelModule;
 import net.minecraft.client.renderer.ItemRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -30,6 +31,15 @@ public abstract class ItemRendererMixin {
     )
     private float aether$swingOverUse(float swing) {
         return OldAnimations.firstPersonSwing(swing);
+    }
+
+    /** View Model: skip the whole first-person hand draw when Hide Hand is on. */
+    @Inject(method = "renderItemInFirstPerson", at = @At("HEAD"), cancellable = true, require = 1)
+    private void aether$hideHand(float partialTicks, CallbackInfo ci) {
+        AbstractModule viewModel = AbstractModule.getModule(ViewModelModule.ID);
+        if (viewModel != null && viewModel.isEnabled() && viewModel.boolValue("hideHand", false)) {
+            ci.cancel();
+        }
     }
 
     /** Low Fire: skip the fire overlay drawn over the first-person view. */

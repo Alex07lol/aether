@@ -1,5 +1,6 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.effect.HitboxRenderer;
 import dev.aether.module.impl.performance.EntityCullingModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.RenderManager;
@@ -27,5 +28,13 @@ public abstract class RenderManagerMixin {
         if (EntityCullingModule.shouldCull(entity, mc.getRenderViewEntity())) {
             info.setReturnValue(Boolean.FALSE);
         }
+    }
+
+    /** Hitbox: draw the outline box before the entity itself is drawn. */
+    @Inject(method = "doRenderEntity", at = @At("HEAD"), require = 1)
+    private void aether$hitbox(Entity entity, double x, double y, double z, float entityYaw,
+                               float partialTicks, boolean forceSpawn,
+                               CallbackInfoReturnable<Boolean> info) {
+        HitboxRenderer.render(entity, x, y, z);
     }
 }

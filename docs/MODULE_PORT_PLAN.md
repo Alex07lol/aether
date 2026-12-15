@@ -363,3 +363,21 @@ remove window decorations. It needs Win32 window calls.
 Still open from the plan: borderless fullscreen, the luka performance set, the rest of the small
 HUD readouts (TNT countdown, cooldowns, reach), and the graphics toggles (hitbox, clear water/glass,
 view model, chunk fade, motion blur sets, and others).
+
+### Batch 2: graphics toggles and HUD readouts, 2026-12-15
+
+HUD readouts added to `HudTextModule` and registered: TNT Countdown (nearest primed TNT: fuse
+seconds and distance), Reach Display (eye to crosshair hit point), Target Health (health and max
+health of the aimed living entity).
+
+Graphics: Hitbox (`HitboxModule`, id `hitbox`): colour and Players Only settings;
+`HitboxRenderer` draws the outline box and `RenderManagerMixin` calls it at the head of
+`doRenderEntity`. View Model (`ViewModelModule`, id `view_model`): Hide Hand cancels
+`ItemRenderer.renderItemInFirstPerson` from `ItemRendererMixin`. The plan's hand height and
+offset sliders are NOT in yet.
+
+Still open from the plan: borderless fullscreen (needs Win32), the hcfopt performance set, item
+physics, hit colour, clear water and glass, sound tweaks, smooth zoom/FOV, custom sky, hit
+effects, click effect, chunk borders, dropped item tweaks, environment, the remaining HUD entries
+(cooldowns, compass, inventory HUD, minimap, waypoints, pack display, profiler, team HUD, music
+info, health indicator) and the XL resource-pack engine.
