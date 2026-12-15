@@ -1,10 +1,14 @@
 package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.effect.OldAnimations;
+import dev.aether.module.AbstractModule;
+import dev.aether.module.impl.graphics.LowFireModule;
 import net.minecraft.client.renderer.ItemRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Old Animations: while a use item (blocking with a sword, eating, drinking) owns the first-person
@@ -26,5 +30,14 @@ public abstract class ItemRendererMixin {
     )
     private float aether$swingOverUse(float swing) {
         return OldAnimations.firstPersonSwing(swing);
+    }
+
+    /** Low Fire: skip the fire overlay drawn over the first-person view. */
+    @Inject(method = "renderFireInFirstPerson", at = @At("HEAD"), cancellable = true, require = 1)
+    private void aether$hideFire(float partialTicks, CallbackInfo ci) {
+        AbstractModule lowFire = AbstractModule.getModule(LowFireModule.ID);
+        if (lowFire != null && lowFire.isEnabled() && lowFire.boolValue("hideFire", true)) {
+            ci.cancel();
+        }
     }
 }

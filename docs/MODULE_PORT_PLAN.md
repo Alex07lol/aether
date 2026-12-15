@@ -345,3 +345,21 @@ vanilla `textures/misc/enchanted_item_glint.png`, tints each pixel by the chosen
 brightness, and registers a dynamic texture per colour, falling back to vanilla on any error.
 `mixin/RenderItemMixin.java` cancels `renderEffect` for No Glint and swaps `RES_ITEM_GLINT` for the
 tinted texture. Armour glint and the 1.7 glint style are not covered.
+
+### Batch 1 of the remaining ports, 2026-12-15
+
+Added to `HudTextModule` (HUD base from item 2) four new readouts, registered in `AetherFabricClient`:
+Saturation (saturation and food level), Potion Counter (number of active effects), Item Counter
+(arrows and ender pearls in the main inventory), Stopwatch (mm:ss since the module was enabled,
+reset on disable).
+
+Added Low Fire (`LowFireModule`, id `low_fire`): Hide First-Person Fire cancels
+`ItemRenderer.renderFireInFirstPerson` from `ItemRendererMixin`.
+
+Borderless fullscreen (item 6) is NOT ported: luka's 1.8.9 code removes the window frame through
+GLFW/pylon's SDL window by reflection, and Aether runs on vanilla LWJGL 2 `Display`, which cannot
+remove window decorations. It needs Win32 window calls.
+
+Still open from the plan: borderless fullscreen, the luka performance set, the rest of the small
+HUD readouts (TNT countdown, cooldowns, reach), and the graphics toggles (hitbox, clear water/glass,
+view model, chunk fade, motion blur sets, and others).

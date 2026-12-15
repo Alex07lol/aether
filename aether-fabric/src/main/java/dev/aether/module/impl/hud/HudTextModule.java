@@ -10,6 +10,7 @@ import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.network.NetworkPlayerInfo;
 import net.minecraft.client.resources.I18n;
+import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.potion.Potion;
 import net.minecraft.potion.PotionEffect;
@@ -19,7 +20,8 @@ import org.lwjgl.input.Mouse;
 /** A compact, configurable readout for one piece of live client information. */
 public final class HudTextModule extends AbstractModule {
     public enum Kind { FPS, COORDINATES, SPEED, MEMORY, CLOCK, DIRECTION, PING, SERVER,
-        KEYSTROKES, CPS, POTIONS, ARMOR, DAY, BLOCK, TARGET, MOUSE }
+        KEYSTROKES, CPS, POTIONS, ARMOR, DAY, BLOCK, TARGET, MOUSE,
+        SATURATION, POTION_COUNT, ITEMS, STOPWATCH }
 
     private static final DateTimeFormatter CLOCK_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
     private static final String[] DIRECTIONS = {"South", "West", "North", "East"};
@@ -28,6 +30,7 @@ public final class HudTextModule extends AbstractModule {
     private final ArrayDeque<Long> rightClicks = new ArrayDeque<Long>();
     private boolean leftDown;
     private boolean rightDown;
+    private long stopwatchBase;
 
     public HudTextModule(Kind kind, String id, String name, int xPercent, int yPercent) {
         super(ModuleMetadata.builder(id, name).category(ModuleCategory.HUD)
@@ -39,6 +42,11 @@ public final class HudTextModule extends AbstractModule {
             .description("Distance from the top edge, as a screen percentage");
         addColor("color", "Text Color", 0xFFFFFFFF);
         addBool("background", "Background", false);
+    }
+
+    @Override
+    protected void onDisable() {
+        stopwatchBase = 0L;
     }
 
     public String text(Minecraft mc) {
@@ -116,6 +124,27 @@ public final class HudTextModule extends AbstractModule {
             case MOUSE:
                 return "Mouse  " + key("LMB", Mouse.isButtonDown(0)) + "  "
                     + key("RMB", Mouse.isButtonDown(1));
+            case SATURATION:
+                return String.format(Locale.ROOT, "Saturation  %.1f  Food  %d",
+                    mc.thePlayer.getFoodStats().getSaturationLevel(),
+                    mc.thePlayer.getFoodStats().getFoodLevel());
+            case POTION_COUNT:
+                return "Potions  " + mc.thePlayer.getActivePotionEffects().size();
+            case ITEMS: {
+                int arrows = 0;
+                int pearls = 0;
+                for (ItemStack stack : mc.thePlayer.inventory.mainInventory) {
+                    if (stack == null) continue;
+                    if (stack.getItem() == Items.arrow) arrows += stack.stackSize;
+                    else if (stack.getItem() == Items.ender_pearl) pearls += stack.stackSize;
+                }
+                return "Arrows  " + arrows + "  Pearls  " + pearls;
+            }
+            case STOPWATCH: {
+                if (stopwatchBase == 0L) stopwatchBase = System.currentTimeMillis();
+                long seconds = (System.currentTimeMillis() - stopwatchBase) / 1000L;
+                return String.format(Locale.ROOT, "Timer  %02d:%02d", seconds / 60L, seconds % 60L);
+            }
             default:
                 return "";
         }

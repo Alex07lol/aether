@@ -88,6 +88,14 @@ public final class AetherFabricClient implements ClientModInitializer {
             "hud_target", "Target Info", 1, 44));
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.MOUSE,
             "hud_mouse", "Mouse Display", 1, 47));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.SATURATION,
+            "hud_saturation", "Saturation", 1, 50));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.POTION_COUNT,
+            "hud_potion_count", "Potion Counter", 1, 53));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.ITEMS,
+            "hud_items", "Item Counter", 1, 56));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.STOPWATCH,
+            "hud_stopwatch", "Stopwatch", 1, 59));
 
         // Register graphics modules
         AbstractModule.registerModule(new FullbrightModule());
@@ -98,6 +106,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new AnimationModule());
         AbstractModule.registerModule(new OldAnimationsModule());
         AbstractModule.registerModule(new GlintColorModule());
+        AbstractModule.registerModule(new LowFireModule());
         AbstractModule.registerModule(new NameTagModule());
         AbstractModule.registerModule(new TimeChangerModule());
         AbstractModule.registerModule(new SkyCustomizationModule());
