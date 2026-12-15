@@ -14,8 +14,8 @@ import org.lwjgl.input.Keyboard;
  * quads in {@code BlockModelRenderer.renderModelStandardQuads} and
  * {@code renderModelAmbientOcclusionQuads}. Plain glass stays as vanilla: it is drawn on the
  * cutout layer, which does not blend, so vertex alpha cannot make it see-through. Chunk meshes
- * keep the old alpha, so the world renderers reload when the module is turned on or off. Changing
- * the opacity slider takes effect on the next chunk rebuild, or toggle the module.
+ * keep the old alpha, so the world renderers reload when the module is turned on or off, and when
+ * the opacity slider changes while the module is on.
  */
 public class ClearGlassModule extends AbstractModule {
 
@@ -27,7 +27,15 @@ public class ClearGlassModule extends AbstractModule {
             .description("Lowers the alpha of stained glass blocks")
             .build());
         addNumber("opacity", "Stained Glass Opacity %", 50, 0, 100, 5)
-            .description("Alpha of stained glass blocks as a percentage of vanilla; 100 is vanilla");
+            .description("Alpha of stained glass blocks as a percentage of vanilla; 100 is vanilla")
+            .onChange(new Runnable() {
+                @Override
+                public void run() {
+                    if (isEnabled()) {
+                        reloadWorldRenderers();
+                    }
+                }
+            });
         addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 

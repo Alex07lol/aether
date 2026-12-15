@@ -1,8 +1,10 @@
 package dev.aether.module.setting;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * A single persisted module setting.
@@ -21,6 +23,7 @@ public final class Setting<T> {
     private Range range;
     private List<String> choices;
     private String description;
+    private final List<Runnable> changeListeners = new ArrayList<Runnable>();
 
     public Setting(String id, String label, SettingType type, T defaultValue) {
         if (id == null || id.trim().isEmpty()) {
@@ -54,11 +57,34 @@ public final class Setting<T> {
     }
 
     public void setValue(T value) {
-        this.value = normalize(value);
+        T next = normalize(value);
+        boolean changed = !Objects.equals(this.value, next);
+        this.value = next;
+        if (changed) {
+            fireChanged();
+        }
     }
 
     public void reset() {
+        boolean changed = !Objects.equals(this.value, defaultValue);
         this.value = defaultValue;
+        if (changed) {
+            fireChanged();
+        }
+    }
+
+    /** Adds a callback that runs after the value changes. */
+    public Setting<T> onChange(Runnable listener) {
+        if (listener != null) {
+            changeListeners.add(listener);
+        }
+        return this;
+    }
+
+    private void fireChanged() {
+        for (Runnable listener : new ArrayList<Runnable>(changeListeners)) {
+            listener.run();
+        }
     }
 
     /** @return the slider bounds, or {@code null} when the setting is not bounded. */

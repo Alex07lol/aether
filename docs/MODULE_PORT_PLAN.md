@@ -467,3 +467,8 @@ This replaces the earlier overlay/face-hiding versions from batch 4.
   blend, so vertex alpha cannot lower it.
 - Both modules reload world renderers on enable and disable (chunk meshes store the vertex data).
   Changing the opacity slider applies on the next chunk rebuild or after toggling the module.
+
+## 2026-12-15 - Clear Water / Clear Glass slider live reload
+- `Setting` now has `onChange(Runnable)`. It fires when `setValue` or `reset` changes the value.
+- `ClearWaterModule` and `ClearGlassModule` register a change listener on `opacity`. When the module is on, a slider change reloads the world renderers at once, so the new alpha shows without a chunk rebuild or a module toggle.
+- Build check: `./gradlew build` passed. The game was not run.

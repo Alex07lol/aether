@@ -12,8 +12,8 @@ import org.lwjgl.input.Keyboard;
  * <p>
  * {@code BlockFluidRendererMixin} changes the vertex alpha of water quads while
  * {@code BlockFluidRenderer.renderFluid} writes them; lava keeps vanilla alpha. The chunk mesh
- * keeps the old alpha, so the world renderers reload when the module is turned on or off.
- * Changing the opacity slider takes effect on the next chunk rebuild, or toggle the module.
+ * keeps the old alpha, so the world renderers reload when the module is turned on or off, and
+ * when the opacity slider changes while the module is on.
  */
 public class ClearWaterModule extends AbstractModule {
 
@@ -25,7 +25,15 @@ public class ClearWaterModule extends AbstractModule {
             .description("Lowers the alpha of water blocks")
             .build());
         addNumber("opacity", "Water Opacity %", 50, 0, 100, 5)
-            .description("Alpha of water blocks as a percentage of vanilla; 100 is vanilla");
+            .description("Alpha of water blocks as a percentage of vanilla; 100 is vanilla")
+            .onChange(new Runnable() {
+                @Override
+                public void run() {
+                    if (isEnabled()) {
+                        reloadWorldRenderers();
+                    }
+                }
+            });
         addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 
