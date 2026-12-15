@@ -336,3 +336,12 @@ progress while Block Hitting is on and an item is in use. MixinExtras is inside 
 not on Aether's compile class path, so `partialTicks` is captured instead by
 `EntityRendererMixin` at the head of `renderWorldPass` and kept in `OldAnimations`. Still not
 ported: 1.7 glint, 1.7 item angles, smooth sneaking, 1.7 health flashing.
+
+### Glint Color (top 15, item 5), 2026-12-15
+
+Ported as Aether's own code (luka is GPL-3.0, Soar is GPL-3.0). `module/impl/graphics/GlintColorModule.java`
+has `color` (default 0xFF7C5CFF) and `noGlint` (default off). `fabric/effect/GlintTint.java` reads the
+vanilla `textures/misc/enchanted_item_glint.png`, tints each pixel by the chosen colour at its own
+brightness, and registers a dynamic texture per colour, falling back to vanilla on any error.
+`mixin/RenderItemMixin.java` cancels `renderEffect` for No Glint and swaps `RES_ITEM_GLINT` for the
+tinted texture. Armour glint and the 1.7 glint style are not covered.

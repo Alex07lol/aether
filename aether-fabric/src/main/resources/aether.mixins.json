@@ -13,6 +13,7 @@
     "MinecraftMixin",
     "MinecraftSessionAccessor",
     "RenderGlobalMixin",
+    "RenderItemMixin",
     "RenderManagerMixin",
     "RenderNameMixin"
   ],
