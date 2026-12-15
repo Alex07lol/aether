@@ -49,6 +49,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new SnaplookModule());
         AbstractModule.registerModule(new ZoomModule());
         AbstractModule.registerModule(new BlockOverlayModule());
+        AbstractModule.registerModule(new RawInputModule());
 
         // Register performance modules
         AbstractModule.registerModule(new PerformanceModule());

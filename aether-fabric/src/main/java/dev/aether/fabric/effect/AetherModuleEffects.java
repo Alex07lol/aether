@@ -4,6 +4,8 @@ import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.FullbrightModule;
 import dev.aether.module.impl.graphics.ParticlesModule;
 import dev.aether.module.impl.graphics.TimeChangerModule;
+import dev.aether.fabric.input.RawMouseInput;
+import dev.aether.module.impl.movement.RawInputModule;
 import dev.aether.module.impl.movement.SnaplookModule;
 import dev.aether.module.impl.movement.ToggleSneakModule;
 import dev.aether.module.impl.movement.ToggleSprintModule;
@@ -30,6 +32,18 @@ public final class AetherModuleEffects {
         applySneak(mc, allowMovement);
         applySprint(mc, allowMovement);
         if (allowMovement) applySnaplook(mc);
+        applyRawInput(mc, allowMovement);
+    }
+
+    /** Raw Input keeps the vanilla helper whenever a screen is open or the game is not focused. */
+    private static void applyRawInput(Minecraft mc, boolean allowMovement) {
+        AbstractModule raw = setting(RawInputModule.ID);
+        boolean on = allowMovement && raw != null && raw.isEnabled() && !RawMouseInput.isUnavailable();
+        if (on) {
+            RawMouseInput.enable(mc);
+        } else {
+            RawMouseInput.disable(mc);
+        }
     }
 
     /** One-shot: turns the camera to the direction the player is moving, then switches off. */

@@ -305,3 +305,14 @@ blur), `FreelookModule` (needs a camera hook that keeps movement on the old yaw)
 Build note: OneConfig was rebuilt with Loom 1.19.7 on 2026-12-15, and Loom 1.18.4 refuses
 mods built with a newer Loom. The tree now pins `loom_version=1.19.7` and Gradle 9.9.3, and
 `modLocalRuntime` uses the `-remapped` OneConfig jar when present.
+
+### Raw Input, 2026-12-15
+
+Ported as Aether's own code (no GPL copy). `module/impl/movement/RawInputModule.java` holds the
+module and its settings (`sensitivity` 10-300 %, default 100). `fabric/input/RawMouseInput.java`
+polls the mouse through JInput's DirectInput backend on a daemon thread and keeps a running delta;
+`fabric/input/RawMouseHelper.java` replaces `mc.mouseHelper` and hands those deltas to the game,
+with Y flipped. `effect/AetherModuleEffects.java` turns the reader on only while the module is on,
+no screen is open and the game has focus. When JInput or its native library is missing, the module
+logs one line and does nothing. The Windows JInput native jar was added to the standalone
+install's `lib/` so the feature can load there.
