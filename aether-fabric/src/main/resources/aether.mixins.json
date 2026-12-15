@@ -13,6 +13,7 @@
     "EffectRendererMixin",
     "AbstractClientPlayerMixin",
     "GuiIngameMixin",
+    "GuiScreenMixin",
     "ItemRendererMixin",
     "MainMenuMixin",
     "MinecraftMixin",

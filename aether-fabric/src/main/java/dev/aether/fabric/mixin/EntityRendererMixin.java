@@ -4,13 +4,16 @@ import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.graphics.BlurRenderer;
 import dev.aether.fabric.effect.AetherModuleEffects;
 import dev.aether.fabric.effect.ChunkBordersRenderer;
+import dev.aether.fabric.effect.ClickEffect;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.effect.SmoothFov;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.NoHurtCamModule;
 import dev.aether.module.impl.movement.ZoomModule;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.renderer.EntityRenderer;
+import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -108,6 +111,28 @@ public abstract class EntityRendererMixin {
         }
         if (AetherFabricClient.isGlRendering()) {
             BlurRenderer.render(Minecraft.getMinecraft());
+        }
+    }
+
+    /** Click Effect: draw rings on top of an open GUI screen after the screen finishes drawing. */
+    @Inject(
+        method = "updateCameraAndRender",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/GuiScreen;drawScreen(IIF)V",
+            ordinal = 0,
+            shift = At.Shift.AFTER
+        ),
+        require = 1
+    )
+    private void aether$screenClickEffect(float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.currentScreen != null) {
+            // Custom screens can leave a scissor box or their own projection behind; restore the
+            // normal GUI state so the rings land on the pointer and draw above the screen.
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            mc.entityRenderer.setupOverlayRendering();
+            ClickEffect.render(mc, new ScaledResolution(mc));
         }
     }
 }

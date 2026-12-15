@@ -41,17 +41,37 @@ public final class ClickEffect {
         addRing();
     }
 
-    private static void addRing() {
-        AbstractModule module = AbstractModule.getModule(ClickEffectModule.ID);
+    /** Called for each button press handled by an open GUI screen; places the ring at the pointer. */
+    public static void screenClick() {
         Minecraft mc = Minecraft.getMinecraft();
-        if (module == null || !module.isEnabled() || mc == null) {
+        if (mc == null) {
             return;
         }
         ScaledResolution resolution = new ScaledResolution(mc);
-        Ring ring = new Ring();
+        float x = Mouse.getEventX() * resolution.getScaledWidth() / (float) mc.displayWidth;
+        float y = resolution.getScaledHeight()
+            - Mouse.getEventY() * resolution.getScaledHeight() / (float) mc.displayHeight - 1.0F;
+        addRingAt(x, y);
+    }
+
+    private static void addRing() {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null) {
+            return;
+        }
+        ScaledResolution resolution = new ScaledResolution(mc);
         // In game the pointer is grabbed and hidden, so the mouse is the crosshair at the centre.
-        ring.x = resolution.getScaledWidth() / 2.0F;
-        ring.y = resolution.getScaledHeight() / 2.0F;
+        addRingAt(resolution.getScaledWidth() / 2.0F, resolution.getScaledHeight() / 2.0F);
+    }
+
+    private static void addRingAt(float x, float y) {
+        AbstractModule module = AbstractModule.getModule(ClickEffectModule.ID);
+        if (module == null || !module.isEnabled()) {
+            return;
+        }
+        Ring ring = new Ring();
+        ring.x = x;
+        ring.y = y;
         ring.start = System.currentTimeMillis();
         ring.color = module.intValue("color", 0xFFFFFFFF);
         RINGS.add(ring);
