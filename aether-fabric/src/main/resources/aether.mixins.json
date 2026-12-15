@@ -4,7 +4,9 @@
   "compatibilityLevel": "JAVA_8",
   "minVersion": "0.7.11",
   "client": [
+    "ClearGlassMixin",
     "EntityParticleCullMixin",
+    "HitColorMixin",
     "EntityRendererMixin",
     "ItemModelMesherMixin",
     "EffectRendererMixin",

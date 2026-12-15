@@ -2,6 +2,7 @@ package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.module.AbstractModule;
+import dev.aether.module.impl.graphics.ClearWaterModule;
 import dev.aether.module.impl.graphics.LowFireModule;
 import dev.aether.module.impl.graphics.ViewModelModule;
 import net.minecraft.client.renderer.ItemRenderer;
@@ -38,6 +39,15 @@ public abstract class ItemRendererMixin {
     private void aether$hideHand(float partialTicks, CallbackInfo ci) {
         AbstractModule viewModel = AbstractModule.getModule(ViewModelModule.ID);
         if (viewModel != null && viewModel.isEnabled() && viewModel.boolValue("hideHand", false)) {
+            ci.cancel();
+        }
+    }
+
+    /** Clear Water: skip the water overlay drawn over the screen while the eyes are in water. */
+    @Inject(method = "renderWaterOverlayTexture", at = @At("HEAD"), cancellable = true, require = 1)
+    private void aether$clearWater(float partialTicks, CallbackInfo ci) {
+        AbstractModule clearWater = AbstractModule.getModule(ClearWaterModule.ID);
+        if (clearWater != null && clearWater.isEnabled()) {
             ci.cancel();
         }
     }

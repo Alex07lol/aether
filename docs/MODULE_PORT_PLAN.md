@@ -408,3 +408,22 @@ Ported:
 
 NOT ported from hcfopt yet: block check cache, cloud mesh cache, light update queue, and luka's
 full particle collision cache (rik's rig showed the full cache can be slower).
+
+### Batch 4: Hit Color, Clear Water, Clear Glass, 2026-12-15
+
+New Aether code; Soar (GPL-3.0) and luka were read for the hook points only.
+
+- Hit Color (`HitColorModule`, id `hit_color`; color default 0xFFFF0000, alpha 0-100 default 30):
+  `fabric/effect/HitColor.java` reads the settings; `HitColorMixin` on `RendererLivingEntity.setBrightness`
+  replaces the constants (1, 0, 0, 0.3F) with @ModifyConstant (ordinals as in the bytecode). When the
+  module is off each handler returns the original constant. Applies to the hurt flash on living entities;
+  the damage indicator on the HUD is not touched.
+- Clear Water (`ClearWaterModule`, id `clear_water`): `ItemRendererMixin` cancels
+  `ItemRenderer.renderWaterOverlayTexture` while the module is on. This removes the underwater overlay
+  picture (the same hook Soar uses). Water blocks and underwater fog are NOT changed, so it is not
+  the "lower alpha of water" from the plan row.
+- Clear Glass (`ClearGlassModule`, id `clear_glass`): `ClearGlassMixin` hooks
+  `BlockBreakable.shouldSideBeRendered`, answers only for `BlockGlass` and `BlockStainedGlass`, and
+  returns false while the module is on. Result: glass and stained glass faces are hidden (see-through
+  glass). The module reloads world renderers on enable and disable so chunk meshes rebuild. This is
+  not the "lower alpha of stained glass" from the plan row either; Soar does the same as here.

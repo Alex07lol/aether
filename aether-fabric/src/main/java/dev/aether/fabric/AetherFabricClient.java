@@ -118,6 +118,9 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new LowFireModule());
         AbstractModule.registerModule(new HitboxModule());
         AbstractModule.registerModule(new ViewModelModule());
+        AbstractModule.registerModule(new HitColorModule());
+        AbstractModule.registerModule(new ClearWaterModule());
+        AbstractModule.registerModule(new ClearGlassModule());
         AbstractModule.registerModule(new NameTagModule());
         AbstractModule.registerModule(new TimeChangerModule());
         AbstractModule.registerModule(new SkyCustomizationModule());
