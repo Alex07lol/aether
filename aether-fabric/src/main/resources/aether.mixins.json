@@ -16,10 +16,12 @@
     "MainMenuMixin",
     "MinecraftMixin",
     "MinecraftSessionAccessor",
+    "RenderEntityItemMixin",
     "RenderGlobalMixin",
     "RenderItemMixin",
     "RenderManagerMixin",
     "RenderNameMixin",
+    "SoundManagerMixin",
     "WorldTickCullMixin"
   ],
   "injectors": {

@@ -427,3 +427,23 @@ New Aether code; Soar (GPL-3.0) and luka were read for the hook points only.
   returns false while the module is on. Result: glass and stained glass faces are hidden (see-through
   glass). The module reloads world renderers on enable and disable so chunk meshes rebuild. This is
   not the "lower alpha of stained glass" from the plan row either; Soar does the same as here.
+
+### Batch 5: Item Physics and Sound Tweaks, 2026-12-15
+
+New Aether code; Soar and Gandy (item physics) and luka (sound tweaks) were read for hook points
+and ideas only.
+
+- Item Physics (`ItemPhysicsModule`, id `item_physics`, Spin Speed 0-360 deg/s, default 45):
+  `fabric/effect/ItemPhysics.java` gives the spin angle from wall-clock time. `RenderEntityItemMixin`
+  redirects the first `GlStateManager.translate` (lays items at y+0.02 or blocks at y+0.15 instead
+  of the hover bob) and the `GlStateManager.rotate` inside `RenderEntityItem.m_34765557`. Non-block
+  items turn -90 degrees on X to lie flat; both kinds then spin around Y by the module angle.
+  `m_34765557` is the mapped name of the helper in the 1.8.9 named jar. Not ported from Soar/Gandy:
+  the airborne tumble and the 3D/2D model-count offsets.
+- Sound Tweaks (`SoundTweaksModule`, id `sound_tweaks`; Own Steps %, Other Steps %, Explosions %,
+  each 0-200 default 100; Allow Above 100% default off): `fabric/effect/SoundTweaks.java` groups
+  sounds by name (step sounds: own when within 1.5 blocks of the player, else other; explosions:
+  names with explode/explosion/tnt or `random.fuse`). `SoundManagerMixin` redirects
+  `ISound.getVolume()` in `SoundManager.getNormalizedVolume`, so the vanilla category and master
+  volumes still apply after the tweak. This is a 3-group subset of luka's 30-group mixer; the rules
+  file and the per-sound groups are not ported.
