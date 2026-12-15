@@ -40,7 +40,7 @@ public final class HitboxRenderer {
         int red = color >> 16 & 255;
         int green = color >> 8 & 255;
         int blue = color & 255;
-        AxisAlignedBB box = entity.getEntityBoundingBox().offset(x - entity.posX, y - entity.posY - entity.getYOffset(),
+        AxisAlignedBB box = entity.getEntityBoundingBox().offset(x - entity.posX, y - entity.posY,
             z - entity.posZ);
         GlStateManager.disableTexture2D();
         GlStateManager.disableLighting();

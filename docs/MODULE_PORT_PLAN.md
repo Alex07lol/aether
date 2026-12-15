@@ -381,3 +381,7 @@ physics, hit colour, clear water and glass, sound tweaks, smooth zoom/FOV, custo
 effects, click effect, chunk borders, dropped item tweaks, environment, the remaining HUD entries
 (cooldowns, compass, inventory HUD, minimap, waypoints, pack display, profiler, team HUD, music
 info, health indicator) and the XL resource-pack engine.
+
+Fix, 2026-12-15: `HitboxRenderer` no longer subtracts `entity.getYOffset()` from the box position. The
+extra shift drew boxes low for entities with a non-zero Y offset. The box now uses the same
+`x - posX`, `y - posY`, `z - posZ` shift as the entity render position.
