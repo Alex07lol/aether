@@ -7,9 +7,12 @@ import dev.aether.module.ClientModule.ModuleMetadata;
 import org.lwjgl.input.Keyboard;
 
 /**
- * Zoom module - increases the field of view for zoomed viewing.
+ * Zoom module - zoomed viewing with an eased field of view.
  * <p>
- * Ported from the Forge Aether PvP modules. Provides a zoomed viewport effect.
+ * Ported from the Forge Aether PvP modules. {@code EntityRendererMixin} multiplies the field of
+ * view by the Zoom Level while the module is on. With Smooth Zoom on, {@code SmoothFov} eases
+ * the field of view toward the target value, so zoom in, zoom out and sprint or bow changes
+ * glide instead of snapping. The saved FOV setting is never changed.
  */
 public class ZoomModule extends AbstractModule {
 
@@ -23,6 +26,10 @@ public class ZoomModule extends AbstractModule {
 
         addNumber("zoomPercent", "Zoom Level", 30, 10, 80, 5)
             .description("Field of view while zoom is enabled, as a percentage");
+        addBool("smooth", "Smooth Zoom and FOV", true)
+            .description("Ease the field of view instead of snapping it");
+        addNumber("easeMs", "Ease Time (ms)", 150, 20, 500, 10)
+            .description("Time to close most of the field of view change in milliseconds");
         addKeybind("keybind", "Keybind", Keyboard.KEY_N);
     }
 }

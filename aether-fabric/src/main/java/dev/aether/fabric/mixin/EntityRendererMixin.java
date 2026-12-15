@@ -3,7 +3,9 @@ package dev.aether.fabric.mixin;
 import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.graphics.BlurRenderer;
 import dev.aether.fabric.effect.AetherModuleEffects;
+import dev.aether.fabric.effect.ChunkBordersRenderer;
 import dev.aether.fabric.effect.OldAnimations;
+import dev.aether.fabric.effect.SmoothFov;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.NoHurtCamModule;
 import dev.aether.module.impl.movement.ZoomModule;
@@ -26,11 +28,33 @@ public abstract class EntityRendererMixin {
     /** Logged once so a client run shows the hook actually resolved and fired. */
     private static boolean hookLogged;
 
+    /** True after zoom has been on, so turning it off can ease the field of view back. */
+    private static boolean aether$zooming;
+
     /** Keeps the current frame's partial time for the Old Animations first-person swing. */
     @Inject(method = "renderWorldPass", at = @At("HEAD"), require = 1)
     private void aether$capturePartialTicks(int pass, float partialTicks, long finishTimeNano,
                                             CallbackInfo ci) {
         OldAnimations.setPartialTicks(partialTicks);
+    }
+
+    /**
+     * Chunk Borders: draw the chunk grid just before vanilla outlines the block in view, in the
+     * same camera space. The hook still runs when the Block Overlay module replaces that outline.
+     */
+    @Inject(
+        method = "renderWorldPass",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/RenderGlobal;drawSelectionBox(Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/util/MovingObjectPosition;IF)V",
+            ordinal = 0,
+            shift = At.Shift.BEFORE
+        ),
+        require = 0
+    )
+    private void aether$chunkBorders(int pass, float partialTicks, long finishTimeNano,
+                                     CallbackInfo ci) {
+        ChunkBordersRenderer.render(Minecraft.getMinecraft(), partialTicks);
     }
 
     @Inject(method = "hurtCameraEffect", at = @At("HEAD"), cancellable = true, require = 1)
@@ -43,9 +67,27 @@ public abstract class EntityRendererMixin {
     private void aether$zoomFov(float partialTicks, boolean useFovSetting,
                                 CallbackInfoReturnable<Float> info) {
         AbstractModule module = AetherModuleEffects.setting(ZoomModule.ID);
-        if (module != null && module.isEnabled() && Minecraft.getMinecraft().thePlayer != null) {
-            info.setReturnValue(info.getReturnValue() * module.intValue("zoomPercent", 30) / 100.0F);
+        if (module == null) {
+            return;
         }
+        float base = info.getReturnValue();
+        boolean on = module.isEnabled() && Minecraft.getMinecraft().thePlayer != null;
+        if (!on && !aether$zooming) {
+            SmoothFov.snap(base);
+            return;
+        }
+        float zoom = on ? module.intValue("zoomPercent", 30) / 100.0F : 1.0F;
+        int easeMs = module.boolValue("smooth", true) ? module.intValue("easeMs", 150) : 0;
+        float value = SmoothFov.ease(base * zoom, easeMs);
+        if (!on && Math.abs(value - base) < 0.002F) {
+            aether$zooming = false;
+            SmoothFov.snap(base);
+            return;
+        }
+        if (on) {
+            aether$zooming = true;
+        }
+        info.setReturnValue(value);
     }
 
     @Inject(

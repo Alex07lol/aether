@@ -1,9 +1,11 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.effect.ItemTweaks;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.LowFireModule;
 import dev.aether.module.impl.graphics.ViewModelModule;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.ItemRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -39,6 +41,23 @@ public abstract class ItemRendererMixin {
         AbstractModule viewModel = AbstractModule.getModule(ViewModelModule.ID);
         if (viewModel != null && viewModel.isEnabled() && viewModel.boolValue("hideHand", false)) {
             ci.cancel();
+        }
+    }
+
+    /** Dropped Item Tweaks: scale the first-person held item before it is drawn. */
+    @Inject(
+        method = "renderItemInFirstPerson",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/ItemRenderer;renderItem(Lnet/minecraft/entity/EntityLivingBase;Lnet/minecraft/item/ItemStack;Lnet/minecraft/client/renderer/block/model/ItemCameraTransforms$TransformType;)V",
+            shift = At.Shift.BEFORE
+        ),
+        require = 1
+    )
+    private void aether$heldItemSize(float partialTicks, CallbackInfo ci) {
+        float scale = ItemTweaks.heldScale();
+        if (scale != 1.0F) {
+            GlStateManager.scale(scale, scale, scale);
         }
     }
 

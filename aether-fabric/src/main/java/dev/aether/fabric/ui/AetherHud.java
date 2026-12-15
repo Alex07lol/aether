@@ -1,5 +1,6 @@
 package dev.aether.fabric.ui;
 
+import dev.aether.fabric.effect.ClickEffect;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.CustomCrosshairModule;
 import dev.aether.module.impl.hud.HudTextModule;
@@ -32,6 +33,7 @@ public final class AetherHud {
 
         font.drawStringWithShadow("Aether", 4, resolution.getScaledHeight() - 12, ACCENT);
         drawInfo(mc, resolution, font);
+        ClickEffect.render(mc, resolution);
     }
 
     private static void drawInfo(Minecraft mc, ScaledResolution resolution, FontRenderer font) {

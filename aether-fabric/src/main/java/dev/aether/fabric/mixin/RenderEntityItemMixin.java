@@ -1,6 +1,7 @@
 package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.effect.ItemPhysics;
+import dev.aether.fabric.effect.ItemTweaks;
 import net.minecraft.block.Block;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.entity.RenderEntityItem;
@@ -28,12 +29,14 @@ public abstract class RenderEntityItemMixin {
 
     @Unique private EntityItem aether$item;
     @Unique private double aether$baseY;
+    @Unique private float aether$partialTicks;
 
     @Inject(method = "m_34765557", at = @At("HEAD"), require = 1)
     private void aether$capture(EntityItem item, double x, double y, double z, float partialTicks,
                                 IBakedModel model, CallbackInfoReturnable<Integer> cir) {
         aether$item = item;
         aether$baseY = y;
+        aether$partialTicks = partialTicks;
     }
 
     @Redirect(
@@ -45,9 +48,19 @@ public abstract class RenderEntityItemMixin {
         if (ItemPhysics.active() && aether$item != null) {
             boolean block = aether$isBlock(aether$item);
             GlStateManager.translate(x, (float) aether$baseY + (block ? 0.15F : 0.02F), z);
-            return;
+        } else {
+            if (ItemTweaks.holdStill() && aether$item != null) {
+                // Remove the vanilla hover bob: 0.1 * sin((age + partial) / 10 + hoverStart) + 0.1.
+                float bob = (float) (Math.sin((aether$item.getAge() + aether$partialTicks) / 10.0F
+                    + aether$item.hoverStart) * 0.1F + 0.1F);
+                y -= bob;
+            }
+            GlStateManager.translate(x, y, z);
         }
-        GlStateManager.translate(x, y, z);
+        float scale = ItemTweaks.itemScale();
+        if (scale != 1.0F) {
+            GlStateManager.scale(scale, scale, scale);
+        }
     }
 
     @Redirect(
