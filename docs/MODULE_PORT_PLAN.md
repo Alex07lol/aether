@@ -447,3 +447,23 @@ and ideas only.
   `ISound.getVolume()` in `SoundManager.getNormalizedVolume`, so the vanilla category and master
   volumes still apply after the tweak. This is a 3-group subset of luka's 30-group mixer; the rules
   file and the per-sound groups are not ported.
+
+### Clear Water and Clear Glass changed to lower block alpha, 2026-12-15
+
+This replaces the earlier overlay/face-hiding versions from batch 4.
+
+- Clear Water (`ClearWaterModule`, new setting `opacity` = Water Opacity %, 0-100, default 50):
+  `BlockFluidRendererMixin` records at the head of `BlockFluidRenderer.renderFluid` whether the
+  fluid is water (`BlockLiquid` with `Material.water`), and redirects the
+  `WorldRenderer.color(FFFF)` call that writes every fluid vertex: water alpha is multiplied by the
+  opacity factor; lava and module-off keep the vanilla call. Old `ItemRendererMixin` water overlay
+  cancel removed.
+- Clear Glass (`ClearGlassModule`, new setting `opacity` = Stained Glass Opacity %, 0-100,
+  default 50): `BlockModelRendererMixin` records the block at the head of both `renderModel`
+  overloads and redirects `WorldRenderer.addVertexData(int[])` in `renderModelStandardQuads` and
+  `renderModelAmbientOcclusionQuads`. For `BlockStainedGlass` quads it copies the data and scales
+  the top byte (alpha) of the colour int at index 3 of each 7-int vertex. Old `ClearGlassMixin`
+  (face hiding) deleted. Plain glass is not changed: it draws on the cutout layer, which does not
+  blend, so vertex alpha cannot lower it.
+- Both modules reload world renderers on enable and disable (chunk meshes store the vertex data).
+  Changing the opacity slider applies on the next chunk rebuild or after toggling the module.

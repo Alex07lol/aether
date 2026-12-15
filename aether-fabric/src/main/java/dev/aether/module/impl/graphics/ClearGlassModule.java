@@ -8,12 +8,14 @@ import net.minecraft.client.Minecraft;
 import org.lwjgl.input.Keyboard;
 
 /**
- * Clear Glass module - draws glass and stained glass without their faces, so you can see
- * straight through glass blocks.
+ * Clear Glass module - lowers the alpha of stained glass blocks.
  * <p>
- * {@code ClearGlassMixin} returns false from {@code BlockBreakable.shouldSideBeRendered} for
- * glass and stained glass while the module is on. Chunk meshes hold the old glass faces, so the
- * renderers reload when the module is turned on or off.
+ * {@code BlockModelRendererMixin} changes the alpha byte of the vertex colour of stained glass
+ * quads in {@code BlockModelRenderer.renderModelStandardQuads} and
+ * {@code renderModelAmbientOcclusionQuads}. Plain glass stays as vanilla: it is drawn on the
+ * cutout layer, which does not blend, so vertex alpha cannot make it see-through. Chunk meshes
+ * keep the old alpha, so the world renderers reload when the module is turned on or off. Changing
+ * the opacity slider takes effect on the next chunk rebuild, or toggle the module.
  */
 public class ClearGlassModule extends AbstractModule {
 
@@ -22,9 +24,20 @@ public class ClearGlassModule extends AbstractModule {
     public ClearGlassModule() {
         super(ModuleMetadata.builder(ID, "Clear Glass")
             .category(ModuleCategory.GRAPHICS)
-            .description("Hides glass and stained glass block faces")
+            .description("Lowers the alpha of stained glass blocks")
             .build());
+        addNumber("opacity", "Stained Glass Opacity %", 50, 0, 100, 5)
+            .description("Alpha of stained glass blocks as a percentage of vanilla; 100 is vanilla");
         addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
+    }
+
+    /** Multiplier applied to the stained glass vertex alpha; 1 means vanilla. */
+    public static float opacityFactor() {
+        AbstractModule module = AbstractModule.getModule(ID);
+        if (module == null || !module.isEnabled()) {
+            return 1.0F;
+        }
+        return module.intValue("opacity", 50) / 100.0F;
     }
 
     @Override
