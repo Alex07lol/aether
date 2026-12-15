@@ -8,6 +8,7 @@
     "EffectRendererMixin",
     "AbstractClientPlayerMixin",
     "GuiIngameMixin",
+    "ItemRendererMixin",
     "MainMenuMixin",
     "MinecraftMixin",
     "MinecraftSessionAccessor",

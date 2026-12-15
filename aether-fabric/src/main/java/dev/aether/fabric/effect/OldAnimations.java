@@ -21,6 +21,9 @@ public final class OldAnimations {
     /** Vanilla arm swing length for a player without Haste (EntityLivingBase.getArmSwingAnimationEnd). */
     private static final int ARM_SWING_END = 6;
 
+    /** Frame time fraction, stored by EntityRendererMixin at the head of renderWorldPass. */
+    private static volatile float partialTicks;
+
     private OldAnimations() {
     }
 
@@ -81,6 +84,27 @@ public final class OldAnimations {
         if (block.getMaterial() != Material.air) {
             swing(mc.thePlayer);
         }
+    }
+
+    /** Called once per world render pass; the same value vanilla hands the item renderer. */
+    public static void setPartialTicks(float value) {
+        partialTicks = value;
+    }
+
+    /**
+     * Swing argument for ItemRenderer.transformFirstPersonItem. While an item is in use the
+     * vanilla call passes 0 and only the use pose shows; Block Hitting puts the arm swing over
+     * that pose instead, the way 1.7 did when you hit with a raised sword.
+     */
+    public static float firstPersonSwing(float original) {
+        if (!blockHitting()) {
+            return original;
+        }
+        EntityPlayerSP player = Minecraft.getMinecraft().thePlayer;
+        if (player == null || player.getItemInUseCount() <= 0) {
+            return original;
+        }
+        return player.getSwingProgress(partialTicks);
     }
 
     /**

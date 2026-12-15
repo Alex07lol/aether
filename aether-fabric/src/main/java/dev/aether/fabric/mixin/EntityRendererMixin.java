@@ -3,6 +3,7 @@ package dev.aether.fabric.mixin;
 import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.graphics.BlurRenderer;
 import dev.aether.fabric.effect.AetherModuleEffects;
+import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.NoHurtCamModule;
 import dev.aether.module.impl.movement.ZoomModule;
@@ -24,6 +25,13 @@ public abstract class EntityRendererMixin {
 
     /** Logged once so a client run shows the hook actually resolved and fired. */
     private static boolean hookLogged;
+
+    /** Keeps the current frame's partial time for the Old Animations first-person swing. */
+    @Inject(method = "renderWorldPass", at = @At("HEAD"), require = 1)
+    private void aether$capturePartialTicks(int pass, float partialTicks, long finishTimeNano,
+                                            CallbackInfo ci) {
+        OldAnimations.setPartialTicks(partialTicks);
+    }
 
     @Inject(method = "hurtCameraEffect", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$noHurtCamera(float partialTicks, CallbackInfo ci) {

@@ -329,3 +329,10 @@ visual only; no packet is sent.
 
 Not ported from luka's set: 1.7 glint, 1.7 item angles first and third person, smooth sneaking,
 1.7 health flashing, and the first-person swing-over-use pose.
+
+Update, 2026-12-15: the first-person swing-over-use pose is in. `mixin/ItemRendererMixin.java`
+replaces the swing argument of `transformFirstPersonItem` (index 1) with the player's real swing
+progress while Block Hitting is on and an item is in use. MixinExtras is inside Fabric Loader but
+not on Aether's compile class path, so `partialTicks` is captured instead by
+`EntityRendererMixin` at the head of `renderWorldPass` and kept in `OldAnimations`. Still not
+ported: 1.7 glint, 1.7 item angles, smooth sneaking, 1.7 health flashing.
