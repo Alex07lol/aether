@@ -273,3 +273,35 @@ and the `hcfopt` and `motionblur` file lists.
 Not checked: line-by-line behaviour of the larger engines (`Cera` shaders, `hcfopt` mixins,
 `SubFrame`, the Mako Rust crates). Every effort size above is a guess from file count and file size,
 not from a build or a test. Check one item end to end before trusting its size.
+
+## 7. Status update, 2026-12-15
+
+The copy of `aether-fabric/` first pushed on 2026-12-12 was older than the working tree. The
+current tree (49 Java files) was pushed on 2026-12-15. It already wires most modules, so the
+counts in section 1 were wrong:
+
+| Module | Hook |
+| --- | --- |
+| Fullbright, Particles, Time Changer | `effect/AetherModuleEffects.java` (gamma, particle setting, world time) |
+| Toggle Sprint, Toggle Sneak, Snaplook | `effect/AetherModuleEffects.java` (sprint state, forced key, snap yaw) |
+| No Hurt Cam, Zoom | `mixin/EntityRendererMixin.java` |
+| Custom Crosshair, HUD text widgets | `mixin/GuiIngameMixin.java`, `ui/AetherHud.java` |
+| Name Tag | `mixin/RenderNameMixin.java` |
+| Particles (new particles off) | `mixin/EffectRendererMixin.java` |
+| Motion Blur | `mixin/EntityRendererMixin.java`, `graphics/BlurRenderer.java` |
+| Entity Culling, FPS Optimizer | `mixin/RenderManagerMixin.java`, `performance/EntityCullingModule.java` |
+| Performance (render distance) | `performance/PerformanceModule.java` |
+| Cape, HUD text (16 readouts) | `cosmetic/CapeManager.java`, `module/impl/hud/HudTextModule.java` |
+| Block Overlay | `mixin/RenderGlobalMixin.java` (coloured outline, replaces vanilla box) |
+| Sky Customization | `mixin/RenderGlobalMixin.java` (stars toggle only) |
+
+The HUD widget base asked for in the top 15 is `module/impl/hud/HudTextModule.java` plus
+`ui/AetherHud.java`: position in screen percent, optional background, colour.
+
+Still unwired: `AnimationModule` (no clear meaning), `UiBlurModule` (needs a menu framebuffer
+blur), `FreelookModule` (needs a camera hook that keeps movement on the old yaw), and the
+`sun`/`moon` switches of `SkyCustomizationModule` (drawn inside `RenderGlobal.renderSky`).
+
+Build note: OneConfig was rebuilt with Loom 1.19.7 on 2026-12-15, and Loom 1.18.4 refuses
+mods built with a newer Loom. The tree now pins `loom_version=1.19.7` and Gradle 9.9.3, and
+`modLocalRuntime` uses the `-remapped` OneConfig jar when present.
