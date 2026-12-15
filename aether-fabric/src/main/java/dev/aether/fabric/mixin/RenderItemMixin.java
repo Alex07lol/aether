@@ -4,6 +4,7 @@ import dev.aether.fabric.effect.GlintTint;
 import net.minecraft.client.renderer.entity.RenderItem;
 import net.minecraft.client.resources.model.IBakedModel;
 import net.minecraft.util.ResourceLocation;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -29,7 +30,8 @@ public abstract class RenderItemMixin {
         method = "renderEffect",
         require = 1,
         at = @At(
-            value = "GETSTATIC",
+            value = "FIELD",
+            opcode = Opcodes.GETSTATIC,
             target = "Lnet/minecraft/client/renderer/entity/RenderItem;RES_ITEM_GLINT:Lnet/minecraft/util/ResourceLocation;"
         )
     )

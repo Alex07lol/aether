@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Clear Water: {@code BlockFluidRenderer.renderFluid} writes each fluid vertex with
@@ -28,7 +28,7 @@ public abstract class BlockFluidRendererMixin {
 
     @Inject(method = "renderFluid", at = @At("HEAD"), require = 1)
     private void aether$captureFluid(IBlockAccess world, IBlockState state, BlockPos pos,
-                                     WorldRenderer renderer, CallbackInfo ci) {
+                                     WorldRenderer renderer, CallbackInfoReturnable<Boolean> cir) {
         aether$water = state != null && state.getBlock() instanceof BlockLiquid
             && state.getBlock().getMaterial() == Material.water;
     }

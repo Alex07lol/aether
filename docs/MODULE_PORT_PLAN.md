@@ -480,3 +480,8 @@ This replaces the earlier overlay/face-hiding versions from batch 4.
 - Dropped item tweaks (G3): `ItemTweaksModule` (`item_tweaks`, `size` 25-300 %, `holdStill`, `heldSize` 25-200 %). New `fabric/effect/ItemTweaks.java`. `RenderEntityItemMixin` scales dropped items and removes the hover bob when Hold Items Still is on (the spin stays with Item Physics); `ItemRendererMixin` scales the first-person held item before `renderItem`.
 - New modules registered in `AetherFabricClient`. No new mixin files; hooks were added to existing mixins. New code was written for Aether; Soar and luka were read for hook points and ideas only.
 - Build check: `./gradlew build` passed (3 baseline warnings). The game was not run, so none of the visuals were seen in game. The chunk border hook and the held item hook use `require = 0` / mapped targets and may need a runtime log check.
+
+## 2026-12-15 - Fix RenderItemMixin and BlockFluidRendererMixin apply failures
+- `RenderItemMixin`: the glint texture redirect used `@At("GETSTATIC")`, which Mixin 0.8.7 rejects. It now uses `@At(value = "FIELD", opcode = Opcodes.GETSTATIC, target = ...)`. Both the No Glint cancel and the glint texture swap now apply.
+- `BlockFluidRendererMixin`: `renderFluid` returns a boolean, so the HEAD capture must take `CallbackInfoReturnable<Boolean>` instead of `CallbackInfo`. The water capture and the alpha redirect now apply.
+- Verified in a run of the standalone OpenGL client: both mixins log `Mixing ... from aether.mixins.json` with no warnings, and the exported classes contain `aether$noGlint`, `aether$glintTexture`, `aether$captureFluid` and `aether$waterAlpha`. Build check: `./gradlew build` passed. The game was not played, so the visual result was not seen.
