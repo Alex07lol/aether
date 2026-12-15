@@ -14,40 +14,60 @@ import org.lwjgl.input.Mouse;
  * Draws the Click Effect rings. One ring is started for each mouse button press; it grows from
  * the pointer and fades over the module's duration. Dots on the ring are drawn with
  * {@link Gui#drawRect}, so no texture or shader is needed.
+ * <p>
+ * Clicks are reported by the mouse click hooks in {@code MinecraftMixin}, not polled from the
+ * button state: a short click can press and release between two frames, and polling would miss it.
  */
 public final class ClickEffect {
 
     private static final int DOTS = 32;
     private static final List<Ring> RINGS = new ArrayList<Ring>();
-    private static boolean prevLeft;
-    private static boolean prevRight;
+    private static boolean rightHeld;
 
     private ClickEffect() {
     }
 
-    /** Polls the mouse buttons and draws active rings in screen space. */
-    public static void render(Minecraft mc, ScaledResolution resolution) {
-        boolean left = Mouse.isButtonDown(0);
-        boolean right = Mouse.isButtonDown(1);
-        boolean pressed = (left && !prevLeft) || (right && !prevRight);
-        prevLeft = left;
-        prevRight = right;
+    /** Called by the left-click hook; adds a ring unless the module is off. */
+    public static void leftClick() {
+        addRing();
+    }
 
+    /** Called by the right-click hook; skips the repeated use calls while the button is held. */
+    public static void rightClick() {
+        if (rightHeld) {
+            return;
+        }
+        rightHeld = true;
+        addRing();
+    }
+
+    private static void addRing() {
+        AbstractModule module = AbstractModule.getModule(ClickEffectModule.ID);
+        Minecraft mc = Minecraft.getMinecraft();
+        if (module == null || !module.isEnabled() || mc == null) {
+            return;
+        }
+        ScaledResolution resolution = new ScaledResolution(mc);
+        Ring ring = new Ring();
+        // In game the pointer is grabbed and hidden, so the mouse is the crosshair at the centre.
+        ring.x = resolution.getScaledWidth() / 2.0F;
+        ring.y = resolution.getScaledHeight() / 2.0F;
+        ring.start = System.currentTimeMillis();
+        ring.color = module.intValue("color", 0xFFFFFFFF);
+        RINGS.add(ring);
+    }
+
+    /** Draws active rings in screen space and drops rings that have finished. */
+    public static void render(Minecraft mc, ScaledResolution resolution) {
+        if (!Mouse.isButtonDown(1)) {
+            rightHeld = false;
+        }
         AbstractModule module = AbstractModule.getModule(ClickEffectModule.ID);
         if (module == null || !module.isEnabled()) {
             RINGS.clear();
             return;
         }
         long now = System.currentTimeMillis();
-        if (pressed && mc.displayWidth > 0 && mc.displayHeight > 0) {
-            Ring ring = new Ring();
-            ring.x = Mouse.getX() * (float) resolution.getScaledWidth() / mc.displayWidth;
-            ring.y = resolution.getScaledHeight()
-                - Mouse.getY() * (float) resolution.getScaledHeight() / mc.displayHeight - 1;
-            ring.start = now;
-            ring.color = module.intValue("color", 0xFFFFFFFF);
-            RINGS.add(ring);
-        }
         int duration = Math.max(1, module.intValue("duration", 300));
         float maxRadius = module.intValue("radius", 14);
         for (Iterator<Ring> it = RINGS.iterator(); it.hasNext(); ) {

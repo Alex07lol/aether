@@ -2,6 +2,7 @@ package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.Bench;
+import dev.aether.fabric.effect.ClickEffect;
 import dev.aether.fabric.effect.OldAnimations;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.PlayerControllerMP;
@@ -38,6 +39,13 @@ public abstract class MinecraftMixin {
     @Inject(method = "clickMouse", at = @At("HEAD"), require = 1)
     private void aether$oldAnimationsClick(CallbackInfo ci) {
         OldAnimations.onClickMouse((Minecraft) (Object) this);
+        ClickEffect.leftClick();
+    }
+
+    /** Click Effect: show a ring on right click (and on the first call of a held use). */
+    @Inject(method = "rightClickMouse", at = @At("HEAD"), require = 1)
+    private void aether$clickEffectRight(CallbackInfo ci) {
+        ClickEffect.rightClick();
     }
 
     /** Old Animations: keep swinging while attack is held on a block with an item in use. */

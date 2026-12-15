@@ -39,14 +39,15 @@ public abstract class EntityRendererMixin {
     }
 
     /**
-     * Chunk Borders: draw the chunk grid just before vanilla outlines the block in view, in the
-     * same camera space. The hook still runs when the Block Overlay module replaces that outline.
+     * Chunk Borders: draw the chunk grid just before the block damage overlay, after the world
+     * and entities are drawn. That call runs every frame; the earlier selection box call runs
+     * only under water or while a block is in view, so it is not a safe hook point.
      */
     @Inject(
         method = "renderWorldPass",
         at = @At(
             value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/RenderGlobal;drawSelectionBox(Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/util/MovingObjectPosition;IF)V",
+            target = "Lnet/minecraft/client/renderer/RenderGlobal;drawBlockDamageTexture(Lnet/minecraft/client/renderer/Tessellator;Lnet/minecraft/client/renderer/WorldRenderer;Lnet/minecraft/entity/Entity;F)V",
             ordinal = 0,
             shift = At.Shift.BEFORE
         ),

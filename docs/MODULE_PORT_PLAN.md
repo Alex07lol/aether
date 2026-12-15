@@ -485,3 +485,10 @@ This replaces the earlier overlay/face-hiding versions from batch 4.
 - `RenderItemMixin`: the glint texture redirect used `@At("GETSTATIC")`, which Mixin 0.8.7 rejects. It now uses `@At(value = "FIELD", opcode = Opcodes.GETSTATIC, target = ...)`. Both the No Glint cancel and the glint texture swap now apply.
 - `BlockFluidRendererMixin`: `renderFluid` returns a boolean, so the HEAD capture must take `CallbackInfoReturnable<Boolean>` instead of `CallbackInfo`. The water capture and the alpha redirect now apply.
 - Verified in a run of the standalone OpenGL client: both mixins log `Mixing ... from aether.mixins.json` with no warnings, and the exported classes contain `aether$noGlint`, `aether$glintTexture`, `aether$captureFluid` and `aether$waterAlpha`. Build check: `./gradlew build` passed. The game was not played, so the visual result was not seen.
+
+## 2026-12-15 - World check fixes: chunk borders hook and click effect input
+- Ran the standalone OpenGL client in `aether-autoworld` (temporary world probe, removed after the check) and took screenshots with each module on.
+- Chunk borders did not draw: the hook was on the first `RenderGlobal.drawSelectionBox` call in `renderWorldPass`, which only runs under water or with a block target. Moved the hook to the unconditional `drawBlockDamageTexture` call just after. Borders now show in screenshots.
+- Click effect did not show for short clicks: it polled `Mouse.isButtonDown`, which can miss a press and release between ticks, and read the mouse position, which is 0,0 while grabbed in game. `ClickEffect` now gets one call per click from `MinecraftMixin` (`clickMouse` and `rightClickMouse`, with the held right-click repeat skipped) and draws the ring around the crosshair at screen centre. Ring growth and fade seen in screenshots.
+- Checked in game: smooth zoom/FOV frames ease in over the ease time; chunk borders draw; held item size shrinks the sword; dropped items are bigger with Item Tweaks on. Item Physics spin hook already applied.
+- Build check: `./gradlew build` passed. Temporary probe files and test world/config changes were removed or restored.
