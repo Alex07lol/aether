@@ -21,6 +21,8 @@ public class ZoomModule extends AbstractModule {
             .description("Zoom in on the game world")
             .build());
 
+        addNumber("zoomPercent", "Zoom Level", 30, 10, 80, 5)
+            .description("Field of view while zoom is enabled, as a percentage");
         addKeybind("keybind", "Keybind", Keyboard.KEY_N);
     }
 }

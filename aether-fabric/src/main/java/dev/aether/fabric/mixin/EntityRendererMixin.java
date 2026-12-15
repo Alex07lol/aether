@@ -2,12 +2,17 @@ package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.graphics.BlurRenderer;
+import dev.aether.fabric.effect.AetherModuleEffects;
+import dev.aether.module.AbstractModule;
+import dev.aether.module.impl.graphics.NoHurtCamModule;
+import dev.aether.module.impl.movement.ZoomModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.EntityRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * The real 1.8.9 render hook: after the world and the first-person hand have been drawn, and
@@ -19,6 +24,21 @@ public abstract class EntityRendererMixin {
 
     /** Logged once so a client run shows the hook actually resolved and fired. */
     private static boolean hookLogged;
+
+    @Inject(method = "hurtCameraEffect", at = @At("HEAD"), cancellable = true, require = 1)
+    private void aether$noHurtCamera(float partialTicks, CallbackInfo ci) {
+        AbstractModule module = AetherModuleEffects.setting(NoHurtCamModule.ID);
+        if (module != null && module.isEnabled() && module.boolValue("enabled", true)) ci.cancel();
+    }
+
+    @Inject(method = "getFOVModifier", at = @At("RETURN"), cancellable = true, require = 1)
+    private void aether$zoomFov(float partialTicks, boolean useFovSetting,
+                                CallbackInfoReturnable<Float> info) {
+        AbstractModule module = AetherModuleEffects.setting(ZoomModule.ID);
+        if (module != null && module.isEnabled() && Minecraft.getMinecraft().thePlayer != null) {
+            info.setReturnValue(info.getReturnValue() * module.intValue("zoomPercent", 30) / 100.0F);
+        }
+    }
 
     @Inject(
         method = "updateCameraAndRender",

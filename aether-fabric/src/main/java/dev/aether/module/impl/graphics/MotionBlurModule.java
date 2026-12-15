@@ -21,6 +21,6 @@ public class MotionBlurModule extends AbstractModule {
             .build());
 
         addNumber("strength", "Strength", 50).range(0, 100, 1);
-        addKeybind("keybind", "Keybind", Keyboard.KEY_B);
+        addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 }

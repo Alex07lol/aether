@@ -2,11 +2,13 @@ package dev.aether.fabric;
 
 import dev.aether.fabric.graphics.BlurSettings;
 import dev.aether.fabric.compat.AetherOneConfigEntrypoint;
+import dev.aether.fabric.effect.AetherModuleEffects;
 import dev.aether.fabric.ui.KeyState;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.*;
 import dev.aether.module.impl.movement.*;
 import dev.aether.module.impl.performance.*;
+import dev.aether.module.impl.hud.HudTextModule;
 import org.lwjgl.input.Keyboard;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
@@ -53,6 +55,39 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new FpsOptimizerModule());
         AbstractModule.registerModule(new EntityCullingModule());
 
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.FPS,
+            "hud_fps", "FPS", 1, 2));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.COORDINATES,
+            "hud_coordinates", "Coordinates", 1, 5));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.SPEED,
+            "hud_speed", "Speed", 1, 8));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.MEMORY,
+            "hud_memory", "Memory", 1, 11));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.CLOCK,
+            "hud_clock", "Clock", 1, 14));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.DIRECTION,
+            "hud_direction", "Direction", 1, 17));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.PING,
+            "hud_ping", "Ping", 1, 20));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.SERVER,
+            "hud_server", "Server Address", 1, 23));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.KEYSTROKES,
+            "hud_keystrokes", "Keystrokes", 1, 26));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.CPS,
+            "hud_cps", "CPS Counter", 1, 29));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.POTIONS,
+            "hud_potions", "Potion Effects", 1, 32));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.ARMOR,
+            "hud_armor", "Armor Status", 1, 35));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.DAY,
+            "hud_day", "Day Counter", 1, 38));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.BLOCK,
+            "hud_block", "Block Info", 1, 41));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.TARGET,
+            "hud_target", "Target Info", 1, 44));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.MOUSE,
+            "hud_mouse", "Mouse Display", 1, 47));
+
         // Register graphics modules
         AbstractModule.registerModule(new FullbrightModule());
         AbstractModule.registerModule(new CustomCrosshairModule());
@@ -94,10 +129,12 @@ public final class AetherFabricClient implements ClientModInitializer {
         if (mc.currentScreen != null) {
             // Keys belong to the open screen; forget held keys so nothing fires on the way out.
             KeyState.clear();
+            AetherModuleEffects.tick(mc, false);
             return;
         }
         if (KeyState.pressed(MODULE_SCREEN_KEY)) {
             AetherOneConfigEntrypoint.open();
+            AetherModuleEffects.tick(mc, false);
             return;
         }
         for (AbstractModule module : AbstractModule.modules()) {
@@ -106,6 +143,7 @@ public final class AetherFabricClient implements ClientModInitializer {
                 module.toggle();
             }
         }
+        AetherModuleEffects.tick(mc, true);
     }
 
     /**

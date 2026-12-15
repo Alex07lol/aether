@@ -23,6 +23,14 @@ public class CustomCrosshairModule extends AbstractModule {
 
         addBool("enabled", "Enabled", true)
             .description("Toggle custom crosshair");
+        addNumber("size", "Arm Length", 5, 2, 12, 1)
+            .description("Length of each crosshair arm");
+        addNumber("gap", "Center Gap", 3, 0, 10, 1)
+            .description("Space between the crosshair arms");
+        addNumber("thickness", "Thickness", 1, 1, 4, 1)
+            .description("Crosshair line thickness");
+        addColor("color", "Color", 0xFFFFFFFF)
+            .description("Crosshair color");
         addKeybind("keybind", "Keybind", Keyboard.KEY_G);
     }
 }

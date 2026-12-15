@@ -1,5 +1,6 @@
 package dev.aether.fabric.ui;
 
+import dev.aether.fabric.account.AetherAccounts;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
@@ -12,6 +13,7 @@ import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
+import java.awt.font.TextAttribute;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -45,7 +47,9 @@ public final class AetherMainMenuScreen extends GuiScreen {
     private static final int DESIGN_H = 484;
     /** Art is authored at twice the design size, then filtered down for clean edges. */
     private static final int SS = 2;
-    /** Transparent margin around every panel texture, holding its drop shadow. */
+    /** Text is rasterized above screen resolution, then downsampled by the GPU. */
+    private static final int TEXT_SS = 4;
+    /** Transparent margin around the rounded panel artwork. */
     private static final int PAD = 4;
 
     private static final int WHITE = 0xFFF2F4F2;
@@ -65,6 +69,20 @@ public final class AetherMainMenuScreen extends GuiScreen {
     private int iconGearTex = -1;
     private int iconPersonTex = -1;
     private int iconCloseTex = -1;
+    private int accountLabelTex = -1;
+    private int accountPanelTex = -1;
+    private int accountInputTex = -1;
+    private int accountRowTex = -1;
+    private int accountRowHoverTex = -1;
+    private String accountLabelName;
+    private String offlineName = "";
+    private boolean editingOffline;
+    private boolean accountOpen;
+    private String accountMessage = "";
+    private int accountX;
+    private int accountY;
+    private List<String> recentAccounts = new ArrayList<String>();
+    private final Map<String, Integer> accountTextCache = new HashMap<String, Integer>();
 
     /* Panel art: normal and hover variants for the three control sizes. */
     private int barTex;
@@ -85,6 +103,9 @@ public final class AetherMainMenuScreen extends GuiScreen {
     public void initGui() {
         ensureArt();
         layout();
+        AetherAccounts.captureLauncherSession(mc);
+        offlineName = AetherAccounts.currentName(mc);
+        recentAccounts = AetherAccounts.recent(mc);
     }
 
     @Override
@@ -93,6 +114,7 @@ public final class AetherMainMenuScreen extends GuiScreen {
         ox = (width - DESIGN_W * k) / 2.0F;
         oy = (height - DESIGN_H * k) / 2.0F;
         layout();
+        refreshAccountLabel();
 
         drawBackdrop();
         drawTex(crestTex, 372, 116);
@@ -100,6 +122,7 @@ public final class AetherMainMenuScreen extends GuiScreen {
         drawButtons(mouseX, mouseY);
         drawIconRow(mouseX, mouseY);
         drawCornerButtons(mouseX, mouseY);
+        if (accountOpen) drawAccountMenu(mouseX, mouseY);
         drawFooter();
     }
 
@@ -122,6 +145,13 @@ public final class AetherMainMenuScreen extends GuiScreen {
         iconGearTex = -1;
         iconPersonTex = -1;
         iconCloseTex = -1;
+        accountLabelTex = -1;
+        accountPanelTex = -1;
+        accountInputTex = -1;
+        accountRowTex = -1;
+        accountRowHoverTex = -1;
+        accountLabelName = null;
+        accountTextCache.clear();
         barTex = 0;
         barHoverTex = 0;
         iconTex = 0;
@@ -176,6 +206,16 @@ public final class AetherMainMenuScreen extends GuiScreen {
                     mc.shutdown();
                 }
             });
+        int accountButtonX = width - Math.round(151 * k);
+        addScreen(accountButtonX, Math.round(13 * k), S(110), S(23), Kind.ACCOUNT,
+            barTex, barHoverTex, accountLabelTex, new Runnable() {
+                public void run() {
+                    accountOpen = !accountOpen;
+                    accountMessage = "";
+                }
+            });
+        accountX = accountButtonX + S(110) - S(200);
+        accountY = Math.round(43 * k);
     }
 
     private void add(int designX, int designY, int designW, int designH, Kind kind,
@@ -198,11 +238,11 @@ public final class AetherMainMenuScreen extends GuiScreen {
         backdropTex = upload(resourceImage("/assets/aether/menu/mountain-night.png", this::sceneImage));
         crestTex = upload(resourceImage("/assets/aether/menu/aether-emblem.png", this::crestImage));
         texSizes.put(crestTex, new float[] {116.0F, 78.0F});
-        wordTex = upload(textImage("AETHER", 10.0F, 2.6F, 0xFFF2F4F2, Font.BOLD, 0x66000000));
-        labelSingleTex = upload(textImage("SINGLEPLAYER", 6.0F, 2.1F, 0xFFDCDFDC, Font.BOLD, 0x66000000));
-        labelMultiTex = upload(textImage("MULTIPLAYER", 6.0F, 2.1F, 0xFFDCDFDC, Font.BOLD, 0x66000000));
-        footerLeftTex = upload(textImage("Aether Client (0.1.0/master)", 6.0F, 0.6F, 0xFFB6BDB6, Font.PLAIN, 0x55000000));
-        footerRightTex = upload(textImage("Copyright Mojang AB. Do not distribute!", 6.0F, 0.6F, 0xFFB6BDB6, Font.PLAIN, 0x55000000));
+        wordTex = uploadText(textImage("AETHER", 10.0F, 1.6F, 0xFFF2F4F2, Font.BOLD, 0));
+        labelSingleTex = uploadText(textImage("Singleplayer", 8.0F, 0.3F, 0xFFEAF3FF, Font.PLAIN, 0));
+        labelMultiTex = uploadText(textImage("Multiplayer", 8.0F, 0.3F, 0xFFEAF3FF, Font.PLAIN, 0));
+        footerLeftTex = uploadText(textImage("Aether Client (0.1.0/master)", 6.0F, 0.2F, 0xFFB6BDB6, Font.PLAIN, 0));
+        footerRightTex = uploadText(textImage("Copyright Mojang AB. Do not distribute!", 6.0F, 0.2F, 0xFFB6BDB6, Font.PLAIN, 0));
         iconModsTex = upload(iconImage(Kind.MODS));
         iconPacksTex = upload(iconImage(Kind.PACKS));
         iconGearTex = upload(iconImage(Kind.GEAR));
@@ -215,6 +255,23 @@ public final class AetherMainMenuScreen extends GuiScreen {
         iconHoverTex = upload(panelImage(21, 21, 7.0F, true));
         cornerTex = upload(panelImage(23, 23, 8.0F, false));
         cornerHoverTex = upload(panelImage(23, 23, 8.0F, true));
+        accountPanelTex = upload(panelImage(200, 216, 10.0F, false));
+        accountInputTex = upload(panelImage(180, 22, 6.0F, false));
+        accountRowTex = upload(panelImage(184, 21, 7.0F, false));
+        accountRowHoverTex = upload(panelImage(184, 21, 7.0F, true));
+        refreshAccountLabel();
+    }
+
+    private void refreshAccountLabel() {
+        String current = AetherAccounts.currentName(mc);
+        if (current.equals(accountLabelName)) return;
+        if (accountLabelTex > 0) {
+            TextureUtil.deleteTexture(accountLabelTex);
+            texSizes.remove(accountLabelTex);
+        }
+        accountLabelName = current;
+        accountLabelTex = uploadText(textImage(current + "  v", 7.0F, 0.1F,
+            0xFFEAF3FF, Font.PLAIN, 0));
     }
 
     private static BufferedImage resourceImage(String path, Supplier<BufferedImage> fallback) {
@@ -331,7 +388,7 @@ public final class AetherMainMenuScreen extends GuiScreen {
         }
     }
 
-    /** A rounded panel with drop shadow, vertical gradient and a hairline top highlight. */
+    /** A rounded glass panel with a vertical gradient and a hairline top highlight. */
     private BufferedImage panelImage(int w, int h, float radius, boolean hover) {
         BufferedImage image = new BufferedImage((w + PAD * 2) * SS, (h + PAD * 2) * SS,
             BufferedImage.TYPE_INT_ARGB);
@@ -340,13 +397,6 @@ public final class AetherMainMenuScreen extends GuiScreen {
         g.translate(PAD, PAD);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-
-        // Soft shadow: four expanding translucent copies.
-        for (int i = 3; i >= 0; i--) {
-            g.setColor(new Color(0, 0, 0, hover ? 34 + i * 5 : 26 + i * 5));
-            g.fill(new RoundRectangle2D.Float(-i, -i + 1.5F, w + i * 2, h + i * 2,
-                radius + i, radius + i));
-        }
 
         // Body gradient.
         Color top = hover ? new Color(19, 91, 153, 230) : new Color(8, 39, 76, 220);
@@ -414,18 +464,16 @@ public final class AetherMainMenuScreen extends GuiScreen {
     /** A letter-spaced text run in a desktop UI font, with an optional soft drop shadow. */
     private BufferedImage textImage(String text, float capHeight, float tracking,
                                     int argb, int style, int shadowArgb) {
-        int pixelSize = Math.round(capHeight / 0.70F * SS);
+        int pixelSize = Math.round(capHeight / 0.70F * TEXT_SS);
         Font font = uiFont(style, pixelSize);
+        java.util.Map<TextAttribute, Object> attributes = new java.util.HashMap<TextAttribute, Object>();
+        attributes.put(TextAttribute.TRACKING, tracking * TEXT_SS / pixelSize);
+        font = font.deriveFont(attributes);
         BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         Graphics2D probeG = probe.createGraphics();
         probeG.setFont(font);
         FontMetrics metrics = probeG.getFontMetrics();
-        int trackingPx = Math.round(tracking * SS);
-        int runWidth = 0;
-        for (int i = 0; i < text.length(); i++) {
-            runWidth += metrics.charWidth(text.charAt(i)) + trackingPx;
-        }
-        runWidth = Math.max(1, runWidth - trackingPx);
+        int runWidth = Math.max(1, metrics.stringWidth(text));
         int height = metrics.getHeight();
         probeG.dispose();
 
@@ -435,19 +483,32 @@ public final class AetherMainMenuScreen extends GuiScreen {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         g.setFont(font);
-        for (int pass = 0; pass < (shadowArgb != 0 ? 2 : 1); pass++) {
-            g.setColor(new Color(pass == 0 ? shadowArgb : argb, true));
-            int dx = pass == 0 ? 4 : 3;
-            int dy = pass == 0 ? 5 : 3;
-            float cursor = dx;
-            for (int i = 0; i < text.length(); i++) {
-                char ch = text.charAt(i);
-                g.drawString(String.valueOf(ch), cursor, dy + metrics.getAscent());
-                cursor += metrics.charWidth(ch) + trackingPx;
+        if (shadowArgb != 0) {
+            g.setColor(new Color(shadowArgb, true));
+            g.drawString(text, 4, 5 + metrics.getAscent());
+        }
+        g.setColor(new Color(argb, true));
+        g.drawString(text, 3, 3 + metrics.getAscent());
+        g.dispose();
+        return cropToInk(image);
+    }
+
+    private static BufferedImage cropToInk(BufferedImage image) {
+        int left = image.getWidth(), top = image.getHeight(), right = -1, bottom = -1;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) >>> 24) < 16) continue;
+                left = Math.min(left, x);
+                top = Math.min(top, y);
+                right = Math.max(right, x);
+                bottom = Math.max(bottom, y);
             }
         }
-        g.dispose();
-        return image;
+        if (right < left) return image;
+        int x = Math.max(0, left - 2), y = Math.max(0, top - 2);
+        return image.getSubimage(x, y,
+            Math.min(image.getWidth() - x, right - x + 3),
+            Math.min(image.getHeight() - y, bottom - y + 3));
     }
 
     private BufferedImage iconImage(Kind kind) {
@@ -467,8 +528,9 @@ public final class AetherMainMenuScreen extends GuiScreen {
             shoulders.quadTo(c, 10.5F, 17.5F, 16.5F);
             g.draw(shoulders);
         } else if (kind == Kind.CLOSE) {
-            g.draw(new java.awt.geom.Line2D.Float(5.5F, 5.5F, 16.5F, 16.5F));
-            g.draw(new java.awt.geom.Line2D.Float(16.5F, 5.5F, 5.5F, 16.5F));
+            g.setStroke(new BasicStroke(1.4F, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new java.awt.geom.Line2D.Float(7.5F, 7.5F, 14.5F, 14.5F));
+            g.draw(new java.awt.geom.Line2D.Float(14.5F, 7.5F, 7.5F, 14.5F));
         } else if (kind == Kind.MODS) {
             float s = 4.6F;
             g.fill(new RoundRectangle2D.Float(4.0F, 4.0F, s, s, 1.4F, 1.4F));
@@ -489,10 +551,8 @@ public final class AetherMainMenuScreen extends GuiScreen {
 
     private static Font uiFont(int style, int size) {
         Font font = new Font("Segoe UI", style, size);
-        if (!"Segoe UI".equals(font.getFamily())) {
-            font = new Font("Arial", style, size);
-        }
-        return font;
+        if (font.getFamily().startsWith("Segoe UI")) return font;
+        return new Font("SansSerif", style, size);
     }
 
     /* ── draw ───────────────────────────────────────────────────────────── */
@@ -527,7 +587,7 @@ public final class AetherMainMenuScreen extends GuiScreen {
 
     private void drawIconRow(int mouseX, int mouseY) {
         for (Button button : buttons) {
-            if (button.kind == Kind.BAR) {
+            if (button.kind != Kind.MODS && button.kind != Kind.PACKS && button.kind != Kind.GEAR) {
                 continue;
             }
             boolean hover = button.contains(mouseX, mouseY);
@@ -538,7 +598,8 @@ public final class AetherMainMenuScreen extends GuiScreen {
 
     private void drawCornerButtons(int mouseX, int mouseY) {
         for (Button button : buttons) {
-            if (button.kind != Kind.PERSON && button.kind != Kind.CLOSE) {
+            if (button.kind != Kind.PERSON && button.kind != Kind.CLOSE
+                && button.kind != Kind.ACCOUNT) {
                 continue;
             }
             boolean hover = button.contains(mouseX, mouseY);
@@ -556,6 +617,83 @@ public final class AetherMainMenuScreen extends GuiScreen {
             Math.round(texDesignWidth(footerLeftTex) * k),
             Math.round(texDesignHeight(footerLeftTex) * k));
         drawTexRect(footerRightTex, width - left - rightW, y, rightW, rightH);
+    }
+
+    private void drawAccountMenu(int mouseX, int mouseY) {
+        int x = accountX;
+        int y = accountY;
+        drawTexRect(accountPanelTex, x - S(PAD), y - S(PAD), S(208), S(224));
+        drawAccountText("CURRENT  " + AetherAccounts.currentName(mc),
+            x + S(11), y + S(12), 0xFFEAF3FF);
+        drawAccountText("Offline username", x + S(11), y + S(31), 0xFF92B9D9);
+        drawTexRect(accountInputTex, x + S(7), y + S(38), S(188), S(30));
+        drawAccountText(offlineName + (editingOffline ? "|" : ""),
+            x + S(13), y + S(46), 0xFFEAF3FF);
+        accountRow(x, y + S(69), "Use offline account", mouseX, mouseY, true);
+        accountRow(x, y + S(96), "Microsoft sign in", mouseX, mouseY, false);
+        accountRow(x, y + S(123), "Launcher: " + AetherAccounts.launcherName(mc),
+            mouseX, mouseY, !AetherAccounts.isLauncherSession(mc));
+        drawAccountText("RECENT OFFLINE", x + S(11), y + S(151), 0xFF92B9D9);
+        if (!accountMessage.isEmpty()) {
+            drawAccountText(accountMessage, x + S(11), y + S(177), 0xFF8AD4FF);
+        } else if (recentAccounts.isEmpty()) {
+            drawAccountText("No recent accounts", x + S(11), y + S(177), 0xFF92B9D9);
+        } else {
+            for (int i = 0; i < Math.min(2, recentAccounts.size()); i++) {
+                accountRow(x, y + S(166 + i * 22), recentAccounts.get(i), mouseX, mouseY, true);
+            }
+        }
+    }
+
+    private void accountRow(int x, int y, String label, int mouseX, int mouseY, boolean active) {
+        int left = x + S(8);
+        int right = x + S(192);
+        int bottom = y + S(21);
+        boolean hover = mouseX >= left && mouseX < right && mouseY >= y && mouseY < bottom;
+        drawTexRect(active && hover ? accountRowHoverTex : accountRowTex,
+            left - S(PAD), y - S(PAD), S(192), S(29));
+        drawAccountText(label, left + S(8), y + S(6),
+            active ? 0xFFEAF3FF : 0xFF92B9D9);
+    }
+
+    private void drawAccountText(String label, int x, int y, int color) {
+        String key = color + ":" + label;
+        Integer tex = accountTextCache.get(key);
+        if (tex == null) {
+            if (accountTextCache.size() > 32) {
+                for (Integer old : accountTextCache.values()) {
+                    TextureUtil.deleteTexture(old);
+                    texSizes.remove(old);
+                }
+                accountTextCache.clear();
+            }
+            tex = uploadText(textImage(label, 7.0F, 0.1F, color, Font.PLAIN, 0));
+            accountTextCache.put(key, tex);
+        }
+        drawTexRect(tex, x, y, Math.round(texDesignWidth(tex) * k),
+            Math.round(texDesignHeight(tex) * k));
+    }
+
+    private void switchOffline(String name) {
+        if (AetherAccounts.switchOffline(mc, name)) {
+            offlineName = name;
+            editingOffline = false;
+            accountOpen = false;
+            accountMessage = "";
+            recentAccounts = AetherAccounts.recent(mc);
+            refreshAccountLabel();
+        } else {
+            accountMessage = "3-16 letters/numbers/_";
+        }
+    }
+
+    private void restoreLauncherSession() {
+        if (!AetherAccounts.restoreLauncherSession(mc)) return;
+        offlineName = AetherAccounts.currentName(mc);
+        editingOffline = false;
+        accountOpen = false;
+        accountMessage = "";
+        refreshAccountLabel();
     }
 
     private void drawPanel(Button button, boolean hover) {
@@ -623,6 +761,13 @@ public final class AetherMainMenuScreen extends GuiScreen {
         return id;
     }
 
+    private int uploadText(BufferedImage image) {
+        int id = upload(image);
+        texSizes.put(id, new float[] {image.getWidth() / (float) TEXT_SS,
+            image.getHeight() / (float) TEXT_SS});
+        return id;
+    }
+
     private float texDesignWidth(int tex) {
         float[] size = texSizes.get(tex);
         return size == null ? 0.0F : size[0];
@@ -661,6 +806,26 @@ public final class AetherMainMenuScreen extends GuiScreen {
         if (mouseButton != 0) {
             return;
         }
+        if (accountOpen) {
+            editingOffline = mouseX >= accountX + S(8) && mouseX < accountX + S(192)
+                && mouseY >= accountY + S(38) && mouseY < accountY + S(68);
+            if (mouseX >= accountX && mouseX < accountX + S(200)
+                && mouseY >= accountY && mouseY < accountY + S(216)) {
+                int relativeY = mouseY - accountY;
+                if (relativeY >= S(69) && relativeY < S(90)) {
+                    switchOffline(offlineName);
+                } else if (relativeY >= S(96) && relativeY < S(117)) {
+                    accountMessage = "Microsoft app ID required";
+                } else if (relativeY >= S(123) && relativeY < S(144)) {
+                    restoreLauncherSession();
+                } else if (relativeY >= S(166) && relativeY < S(210) && accountMessage.isEmpty()) {
+                    int index = relativeY < S(188) ? 0 : 1;
+                    if (index < recentAccounts.size()) switchOffline(recentAccounts.get(index));
+                }
+                return;
+            }
+            accountOpen = false;
+        }
         for (Button button : buttons) {
             if (button.contains(mouseX, mouseY)) {
                 button.action.run();
@@ -671,6 +836,21 @@ public final class AetherMainMenuScreen extends GuiScreen {
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) {
+        if (accountOpen) {
+            if (keyCode == Keyboard.KEY_ESCAPE) accountOpen = false;
+            else if (editingOffline && (keyCode == Keyboard.KEY_RETURN
+                || keyCode == Keyboard.KEY_NUMPADENTER))
+                switchOffline(offlineName);
+            else if (editingOffline && isCtrlKeyDown() && keyCode == Keyboard.KEY_A)
+                offlineName = "";
+            else if (editingOffline && isCtrlKeyDown() && keyCode == Keyboard.KEY_V)
+                appendOfflineName(getClipboardString());
+            else if (editingOffline && keyCode == Keyboard.KEY_BACK && !offlineName.isEmpty())
+                offlineName = offlineName.substring(0, offlineName.length() - 1);
+            else if (editingOffline && !isCtrlKeyDown())
+                appendOfflineName(String.valueOf(typedChar));
+            return;
+        }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             return;
         }
@@ -679,9 +859,17 @@ public final class AetherMainMenuScreen extends GuiScreen {
         }
     }
 
+    private void appendOfflineName(String input) {
+        if (input == null) return;
+        for (int i = 0; i < input.length() && offlineName.length() < 16; i++) {
+            char ch = input.charAt(i);
+            if (ch <= 127 && (Character.isLetterOrDigit(ch) || ch == '_')) offlineName += ch;
+        }
+    }
+
     /* ── data ───────────────────────────────────────────────────────────── */
 
-    private enum Kind { BAR, MODS, PACKS, GEAR, PERSON, CLOSE }
+    private enum Kind { BAR, MODS, PACKS, GEAR, PERSON, CLOSE, ACCOUNT }
 
     private static final class Button {
         final Kind kind;

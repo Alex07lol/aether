@@ -1,0 +1,139 @@
+package dev.aether.module.impl.hud;
+
+import dev.aether.module.AbstractModule;
+import dev.aether.module.ClientModule.ModuleCategory;
+import dev.aether.module.ClientModule.ModuleMetadata;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
+import java.util.Locale;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.network.NetworkPlayerInfo;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.item.ItemStack;
+import net.minecraft.potion.Potion;
+import net.minecraft.potion.PotionEffect;
+import net.minecraft.util.MovingObjectPosition;
+import org.lwjgl.input.Mouse;
+
+/** A compact, configurable readout for one piece of live client information. */
+public final class HudTextModule extends AbstractModule {
+    public enum Kind { FPS, COORDINATES, SPEED, MEMORY, CLOCK, DIRECTION, PING, SERVER,
+        KEYSTROKES, CPS, POTIONS, ARMOR, DAY, BLOCK, TARGET, MOUSE }
+
+    private static final DateTimeFormatter CLOCK_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final String[] DIRECTIONS = {"South", "West", "North", "East"};
+    private final Kind kind;
+    private final ArrayDeque<Long> leftClicks = new ArrayDeque<Long>();
+    private final ArrayDeque<Long> rightClicks = new ArrayDeque<Long>();
+    private boolean leftDown;
+    private boolean rightDown;
+
+    public HudTextModule(Kind kind, String id, String name, int xPercent, int yPercent) {
+        super(ModuleMetadata.builder(id, name).category(ModuleCategory.HUD)
+            .description("Show " + name.toLowerCase(Locale.ROOT) + " on the game HUD").build());
+        this.kind = kind;
+        addNumber("xPercent", "Horizontal Position", xPercent, 0, 100, 1)
+            .description("Distance from the left edge, as a screen percentage");
+        addNumber("yPercent", "Vertical Position", yPercent, 0, 100, 1)
+            .description("Distance from the top edge, as a screen percentage");
+        addColor("color", "Text Color", 0xFFFFFFFF);
+        addBool("background", "Background", false);
+    }
+
+    public String text(Minecraft mc) {
+        if (mc == null || mc.thePlayer == null) return "";
+        switch (kind) {
+            case FPS:
+                return "FPS  " + Minecraft.getDebugFPS();
+            case COORDINATES:
+                return String.format(Locale.ROOT, "XYZ  %.0f / %.0f / %.0f",
+                    mc.thePlayer.posX, mc.thePlayer.posY, mc.thePlayer.posZ);
+            case SPEED:
+                double dx = mc.thePlayer.posX - mc.thePlayer.lastTickPosX;
+                double dz = mc.thePlayer.posZ - mc.thePlayer.lastTickPosZ;
+                return String.format(Locale.ROOT, "Speed  %.1f b/s",
+                    Math.sqrt(dx * dx + dz * dz) * 20.0);
+            case MEMORY:
+                Runtime runtime = Runtime.getRuntime();
+                long used = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L);
+                return "Memory  " + used + " / " + runtime.maxMemory() / (1024L * 1024L) + " MB";
+            case CLOCK:
+                return "Time  " + LocalTime.now().format(CLOCK_FORMAT);
+            case DIRECTION:
+                int index = (int) Math.floor(mc.thePlayer.rotationYaw / 90.0F + 0.5F) & 3;
+                return "Facing  " + DIRECTIONS[index];
+            case PING:
+                if (mc.isSingleplayer()) return "Ping  local";
+                NetworkPlayerInfo info = mc.thePlayer.sendQueue.getPlayerInfo(mc.thePlayer.getUniqueID());
+                return info == null ? "Ping  --" : "Ping  " + info.getResponseTime() + " ms";
+            case SERVER:
+                return mc.getCurrentServerData() == null ? "Server  Singleplayer"
+                    : "Server  " + mc.getCurrentServerData().serverIP;
+            case KEYSTROKES:
+                return "Keys  " + key("W", mc.gameSettings.keyBindForward.isKeyDown()) + " "
+                    + key("A", mc.gameSettings.keyBindLeft.isKeyDown()) + " "
+                    + key("S", mc.gameSettings.keyBindBack.isKeyDown()) + " "
+                    + key("D", mc.gameSettings.keyBindRight.isKeyDown()) + "  "
+                    + key("SPACE", mc.gameSettings.keyBindJump.isKeyDown());
+            case CPS:
+                sampleClicks();
+                return "CPS  " + leftClicks.size() + " L  /  " + rightClicks.size() + " R";
+            case POTIONS:
+                StringBuilder effects = new StringBuilder("Effects");
+                int shown = 0;
+                for (Object raw : mc.thePlayer.getActivePotionEffects()) {
+                    PotionEffect effect = (PotionEffect) raw;
+                    Potion potion = Potion.potionTypes[effect.getPotionID()];
+                    if (potion == null) continue;
+                    if (shown++ == 3) break;
+                    effects.append("  ").append(I18n.format(potion.getName()))
+                        .append(" ").append(Potion.getDurationString(effect));
+                }
+                return shown == 0 ? "Effects  none" : effects.toString();
+            case ARMOR:
+                StringBuilder armor = new StringBuilder("Armor");
+                for (int slot = 3; slot >= 0; slot--) {
+                    ItemStack piece = mc.thePlayer.inventory.armorInventory[slot];
+                    if (piece == null) continue;
+                    armor.append("  ").append(piece.getDisplayName());
+                    if (piece.isItemStackDamageable()) {
+                        armor.append(" ").append(Math.max(0, piece.getMaxDamage() - piece.getItemDamage()));
+                    }
+                }
+                return armor.length() == 5 ? "Armor  none" : armor.toString();
+            case DAY:
+                return "Day  " + (mc.theWorld.getWorldTime() / 24000L + 1L);
+            case BLOCK:
+                MovingObjectPosition hit = mc.objectMouseOver;
+                return hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK
+                    ? "Block  " + mc.theWorld.getBlockState(hit.getBlockPos()).getBlock().getLocalizedName()
+                    : "Block  --";
+            case TARGET:
+                MovingObjectPosition target = mc.objectMouseOver;
+                return target != null && target.entityHit != null
+                    ? "Target  " + target.entityHit.getName() : "Target  --";
+            case MOUSE:
+                return "Mouse  " + key("LMB", Mouse.isButtonDown(0)) + "  "
+                    + key("RMB", Mouse.isButtonDown(1));
+            default:
+                return "";
+        }
+    }
+
+    private static String key(String label, boolean pressed) {
+        return pressed ? "[" + label + "]" : label;
+    }
+
+    private void sampleClicks() {
+        if (!Mouse.isCreated()) return;
+        long now = System.currentTimeMillis();
+        boolean left = Mouse.isButtonDown(0), right = Mouse.isButtonDown(1);
+        if (left && !leftDown) leftClicks.addLast(now);
+        if (right && !rightDown) rightClicks.addLast(now);
+        leftDown = left;
+        rightDown = right;
+        while (!leftClicks.isEmpty() && now - leftClicks.peekFirst() >= 1000L) leftClicks.removeFirst();
+        while (!rightClicks.isEmpty() && now - rightClicks.peekFirst() >= 1000L) rightClicks.removeFirst();
+    }
+}

@@ -47,7 +47,12 @@ public class EntityCullingModule extends AbstractModule {
      */
     public static boolean shouldCull(Entity entity, Entity viewer) {
         AbstractModule module = AbstractModule.getModule(ID);
-        if (module == null || !module.isEnabled() || !module.boolValue("frustumCulling", true)) {
+        AbstractModule optimizer = AbstractModule.getModule(FpsOptimizerModule.ID);
+        boolean direct = module != null && module.isEnabled()
+            && module.boolValue("frustumCulling", true);
+        boolean optimized = optimizer != null && optimizer.isEnabled()
+            && optimizer.boolValue("entityCulling", true);
+        if (!direct && !optimized) {
             return false;
         }
         if (entity == null || viewer == null || entity == viewer) {

@@ -70,7 +70,11 @@ dependencies {
     // Compile the OneConfig adapter against the exact local fork used by the distribution.
     compileOnly fileTree(dir: "${rootDir}/../oneconfig/modules", include: '*/build/libs/*-1.10.4.jar')
     compileOnly files("${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4.jar")
-    modLocalRuntime files("${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4.jar")
+    // The raw local build is named; Loom needs the -remapped (intermediary) jar when it exists.
+    def oneConfigRemapped = file("${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4-remapped.jar")
+    modLocalRuntime files(oneConfigRemapped.exists()
+        ? oneConfigRemapped
+        : "${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4.jar")
     // PolyCompose is staged into the standalone install. Loom 1.18 cannot remap the
     // PolyCompose binary built with Loom 1.19, so dev runs use the standalone install.
     runtimeOnly fileTree(dir: "${rootDir}/../oneconfig/modules", include: '*/build/libs/*-1.10.4.jar')

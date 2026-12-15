@@ -18,11 +18,11 @@ public class NameTagModule extends AbstractModule {
     public NameTagModule() {
         super(ModuleMetadata.builder(ID, "Name Tag")
             .category(ModuleCategory.GRAPHICS)
-            .description("Control name tag rendering")
+            .description("Hide overhead name tags without changing the HUD")
             .build());
 
-        addBool("show", "Show Name Tags", true)
-            .description("Toggle name tag visibility");
-        addKeybind("keybind", "Keybind", Keyboard.KEY_N);
+        addBool("show", "Show Name Tags", false)
+            .description("Show overhead name tags while this module is enabled");
+        addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 }

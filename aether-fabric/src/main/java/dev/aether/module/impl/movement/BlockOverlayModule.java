@@ -7,9 +7,10 @@ import dev.aether.module.ClientModule.ModuleMetadata;
 import org.lwjgl.input.Keyboard;
 
 /**
- * Block overlay module - shows block outlines or information overlay.
+ * Block overlay module - draws a coloured outline around the block in view.
  * <p>
- * Ported from the Forge Aether PvP modules. Useful for PvP and block placement.
+ * Ported from the Forge Aether PvP modules. {@code RenderGlobalMixin} replaces vanilla's
+ * {@code drawSelectionBox} with this module's colour and line width while it is on.
  */
 public class BlockOverlayModule extends AbstractModule {
 
@@ -18,9 +19,12 @@ public class BlockOverlayModule extends AbstractModule {
     public BlockOverlayModule() {
         super(ModuleMetadata.builder(ID, "Block Overlay")
             .category(ModuleCategory.PVP)
-            .description("Block outline and information display")
+            .description("Coloured outline around the block you are looking at")
             .build());
-
-        addKeybind("keybind", "Keybind", Keyboard.KEY_M);
+        addColor("color", "Outline Color", 0x8852BEEB)
+            .description("Outline colour, with alpha");
+        addNumber("thickness", "Thickness", 2, 1, 8, 1)
+            .description("Outline line width (1-8)");
+        addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 }
