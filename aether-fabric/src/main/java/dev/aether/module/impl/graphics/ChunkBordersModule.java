@@ -10,8 +10,8 @@ import org.lwjgl.input.Keyboard;
  * Chunk Borders module - draws the edges of nearby chunks in the world.
  * <p>
  * {@code ChunkBordersRenderer} draws vertical lines on the 16-block chunk grid and a flat
- * 16-block grid at the player's feet level. It is called from the world render hook in
- * {@code EntityRendererMixin}. Useful for building and for finding chunk boundaries.
+ * 16-block grid at the player's feet level. Vertical Lines and Feet Grid turn each part on or
+ * off. It is called from the world render hook in {@code EntityRendererMixin}.
  */
 public class ChunkBordersModule extends AbstractModule {
 
@@ -26,6 +26,12 @@ public class ChunkBordersModule extends AbstractModule {
             .description("Colour of the chunk border lines, with alpha");
         addNumber("radius", "Chunks Around You", 2, 1, 4, 1)
             .description("How many chunks out from you the borders are drawn (1-4)");
+        addNumber("lineWidth", "Line Width", 2, 1, 5, 1)
+            .description("Chunk border line width (1-5)");
+        addBool("vertical", "Vertical Lines", true)
+            .description("Draw the vertical chunk edges");
+        addBool("feetGrid", "Feet Grid", true)
+            .description("Draw the flat chunk grid at your feet level");
         addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 }

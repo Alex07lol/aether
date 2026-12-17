@@ -1,0 +1,101 @@
+# Module comparison and settings audit
+
+Comparison of every Aether Fabric module with the reference clients used by the port plan:
+Soar v4.0, Leaf, luka, Mako, Gandy 2.0, and the old Aether Forge tree. The reference code was
+read for settings, hook points and behaviour ideas only. No code was copied from the reference
+clients.
+
+Written 2026-12-17. Settings below are the state after the settings batch in this commit.
+
+## 1. What changed in this batch
+
+| Module | New settings | Wiring |
+| --- | --- | --- |
+| Hit Effects (new) | `sparks`, `sparkColor`, `sparkCount`, `blood`, `bloodColor`, `bloodCount`, `killEffect`, `killStyle`, `killCount`, `sound` | `PlayerControllerMPMixin.attackEntity` calls `HitEffects.onAttack`; `AetherModuleEffects.tick` calls `HitEffects.tick` to watch targets and play the kill effect. |
+| Custom Crosshair | `shape` (Cross/Dot/Circle), `showDot`, `outline`, `outlineColor`, `hideThirdPerson` | `AetherHud.drawCrosshair` draws the chosen shape, centre dot, outline and third-person rule. |
+| Hitbox | `lineWidth`, `eyeHeight`, `lookVector`, `lookColor` | `HitboxRenderer.render` applies the line width, draws an eye-height box and draws a look-vector line; `RenderManagerMixin` passes `partialTicks`. |
+| Chunk Borders | `lineWidth`, `vertical`, `feetGrid` | `ChunkBordersRenderer` applies the width and draws only the enabled parts. |
+| Glint Color | `strength` (0-300 %) | `GlintTint` scales every tint channel by strength and caches per colour and strength. |
+| Sound Tweaks | `players`, `mobs`, `blocks`, `weather`, `music`, `records`, `portals`, `ui`, `notes` | `SoundTweaks.adjust` classifies sound paths into the new groups. |
+| Block Overlay | `outline`, `fill`, `fillColor` | `RenderGlobalMixin` draws the fill faces and the outline independently. |
+| View Model | `handX`, `handY`, `handZ`, `handScale` | `ItemRendererMixin` translates and scales the held item before `renderItem`. |
+| Sky Customization | `sun`, `moon`, `clouds` (Vanilla/Off/Fast/Fancy) | `RenderGlobalMixin` redirects the sun and moon texture binds to a transparent texture; `AetherModuleEffects` sets and restores `gameSettings.clouds`. |
+| Fullbright | `brightness` (0-100 %) | `AetherModuleEffects.applyFullbright` maps brightness to gamma 0-16 and restores the original gamma. |
+| Name Tag | `scale`, `hideSneaking` | `RenderNameMixin` cancels sneaking player labels and redirects the label scale. |
+| Freelook | `sensitivity`, `invertX`, `invertY` (module now registered) | New `FreelookState`; `MouseHelperMixin` captures the frame delta; `EntityMixin` freezes the local player; `EntityRendererMixin.orientCamera` swaps the camera rotation for the frame. |
+| Animation | `speed` is now live | New `EntityLivingBaseMixin` changes the arm swing step in `updateArmSwingProgress`. |
+
+## 2. Module by module
+
+### Graphics
+
+| Module | Reference settings or behaviour | Aether settings after this batch | Status |
+| --- | --- | --- | --- |
+| Animation | Forge `AnimationModule`: `block_animation`, `eat_drink_animation`, `bow_animation`, `rod_animation`; Soar/Leaf 1.7 animation toggles | `speed` 1-5 | Wired to arm swing speed. The Forge 1.7 pose toggles are still in Old Animations and are not duplicated here. |
+| Cape | Aether Forge cape preview and cape modules | `selected` | Wired in the cape renderer. |
+| Chunk Borders | Soar `ChunkBordersMod`; Mako `chunk_borders` has colour, radius, inner lines, nearby chunks; Forge has no width toggle | `color`, `radius`, `lineWidth`, `vertical`, `feetGrid` | Wired. Mako inner 2-block wall lines and nearby-chunk corner colours are still missing. |
+| Clear Glass | luka clear glass / Gandy | `opacity` | Wired in `BlockModelRendererMixin`. |
+| Clear Water | luka clear water | `opacity` | Wired in `BlockFluidRendererMixin`. |
+| Click Effect | Soar `ClickEffectMod` | `color`, `radius`, `duration` | Wired for world clicks and GUI clicks. |
+| Custom Crosshair | Forge `CustomCrosshairModule`: shape, size, gap, thickness, colour, show dot; Soar `CrosshairMod`; Mako crosshair | `shape`, `size`, `gap`, `thickness`, `color`, `showDot`, `outline`, `outlineColor`, `hideThirdPerson` | Wired in `AetherHud`. |
+| Fullbright | Forge `FullbrightModule`: `brightness`; luka fullbright | `brightness` 0-100 % | Wired in `AetherModuleEffects`. |
+| Glint Color | Mako `glint.rs`: colour, strength, speed, shiny potions; luka `NoGlintModule`: hand/world toggles | `color`, `strength`, `noGlint` | Strength and no-glint are wired. Glint speed and shiny potions are still missing. |
+| Hit Color | Aether Forge | `color`, `alpha` | Wired in `HitColorMixin`. |
+| Hit Effects (new) | luka `HitSparks`, Soar `BloodParticlesMod`, Leaf `KillEffect`, Mako `hit_particles.rs` | `sparks`, `sparkColor`, `sparkCount`, `blood`, `bloodColor`, `bloodCount`, `killEffect`, `killStyle`, `killCount`, `sound` | Wired on attack and on kill. Mako crit/sharpness multipliers and `always_show` are not in this port. |
+| Hitbox | Soar `HitboxMod`: bounding box, eye height, look vector, line width, colours | `color`, `playersOnly`, `lineWidth`, `eyeHeight`, `lookVector`, `lookColor` | Wired in `HitboxRenderer`. |
+| Item Physics | Aether Forge / luka dropped item tweaks | `speed` | Wired in `RenderEntityItemMixin`. |
+| Low Fire | luka low fire / Gandy | `hideFire` | Wired in `ItemRendererMixin`. |
+| Motion Blur | luka motionblur-ornithe; Forge `MotionBlurModule` had decay and strength | `strength` | Wired in `BlurRenderer`. Decay is not exposed. |
+| Name Tag | Forge `NameTagModule`: scale, background, colours, armour, hide sneaking | `show`, `scale`, `hideSneaking` | Wired in `RenderNameMixin`. Background, text colour, background colour and armour value are still missing. |
+| No Hurt Cam | Forge `NoHurtCamModule`: `shake_amount` | keybind | Wired as a full cancel. Partial shake amount is missing. |
+| Old Animations | luka `OldAnimationsModule`: block hitting, health flashing, 1.7 glint/item angles/smooth sneaking; Soar `OldAnimationsMod`: armor damage, block hit, health, rod, bow, sneak | `blockHitting`, `alwaysSwing` | Wired. 1.7 glint, item angles, health flash, smooth sneaking and bow/rod poses are missing. |
+| Particles | Forge `ParticlesModule`: particle amount, criticals, sharpness; Mako `hit_particles.rs`: crit/sharpness multipliers, always show, size | `reduced`, `disabled` | Wired through `particleSetting`. Critical/sharpness mode and count controls are missing. |
+| Sky Customization | Forge `SkyCustomizationModule`: clouds, hide fog, sky colour, fog colour, custom sky; Mako environment | `stars`, `sun`, `moon`, `clouds` | Wired. Hide fog, sky colour, fog colour and resource-pack sky layers are still missing. |
+| Sound Tweaks | Soar `SoundModifierMod`: categories such as note, mobs, portal, records, step, TNT; luka `SoundGroups`: players, mobs, bow, blasts, steps, digging, liquids, fire, weather, portals, containers, redstone, menu, anvils, eating, potions, pickups, broken, XP, fireworks, minecarts, notes, creatures, music, records | `ownSteps`, `otherSteps`, `explosions`, `players`, `mobs`, `blocks`, `weather`, `music`, `records`, `portals`, `ui`, `notes`, `allowLouder` | Wired in `SoundManagerMixin`. Finer groups (bow, fire, liquids, redstone, pickups, XP, fireworks, minecarts) are still missing. |
+| Time Changer | Forge `TimeChangerModule`: offset; Mako time/weather | `time` | Wired in `AetherModuleEffects`. |
+| UI Blur | Forge `UiBlurModule`: amount 0-100 | `enabled`, `radius` | Not wired. This needs a GUI framebuffer blur pass; the Forge module was also only registered. |
+| View Model | Soar `SmallHeldItemsMod`: X/Y/Z; Mako view model size | `hideHand`, `handX`, `handY`, `handZ`, `handScale` | Wired in `ItemRendererMixin`. |
+| Cape / cosmetics | Aether Forge cosmetics set | Cape module only | Cosmetics modules from Forge are not in Fabric. |
+
+### Movement / PvP
+
+| Module | Reference settings or behaviour | Aether settings after this batch | Status |
+| --- | --- | --- | --- |
+| Block Overlay | Forge `BlockOverlayModule`: outline, fill, thickness, outline colour, fill colour; luka `BlockOverlayModule`; Soar `BlockOverlayMod` | `outline`, `color`, `thickness`, `fill`, `fillColor` | Wired in `RenderGlobalMixin`. Depth and hide-with-HUD settings are still missing. |
+| Freelook | Forge `FreelookModule`: activation Hold/Toggle, sensitivity, invert X, invert Y; Soar `FreelookMod`: invert/mode; luka view/key style | `sensitivity`, `invertX`, `invertY` | Wired; the module is now registered. Hold/Toggle activation is still missing because the module keybind toggles the module directly. |
+| Raw Input | luka raw input | `sensitivity` | Wired in `RawMouseInput`. |
+| Snaplook | Aether Forge `SnaplookModule`: activation Hold/Toggle | keybind | Wired as a one-shot turn. Hold/Toggle activation is still missing. |
+| Toggle Sneak | Forge `ToggleSneakModule`: behaviour Toggled/Held/Vanilla, mode Modern/Legacy, show status, colours; luka toggle sneak | keybind | Wired as auto-sneak while enabled. Behaviour, mode and status HUD are still missing. |
+| Toggle Sprint | Forge `ToggleSprintModule`: behaviour, mode, show status, colours; luka toggle sprint | keybind | Wired as auto-sprint while moving forward. Behaviour, mode and status HUD are still missing. |
+| Zoom | Forge `ZoomModule`: scroll-to-zoom, min/max zoom, scroll step; Soar `ZoomMod`: scroll, smooth, zoom speed, factor | `zoomPercent`, `smooth`, `easeMs` | Wired in `EntityRendererMixin`. Scroll-to-zoom is still missing. |
+
+### Performance
+
+| Module | Reference settings or behaviour | Aether settings after this batch | Status |
+| --- | --- | --- | --- |
+| Entity Culling | luka hcfopt / Aether Forge | `frustumCulling` | Wired in `RenderManagerMixin`. |
+| Entity Tick Cull | luka hcfopt | `distance` | Wired in `WorldTickCullMixin`. |
+| FPS Optimizer | Aether Forge / luka DynamicFps | `entityCulling` | Wired. Dynamic FPS on lost focus is still missing. |
+| Item Model Cache | luka bakeplus / Aether Forge | none | Wired in `ItemModelMesherMixin`. |
+| Particle Cull | luka hcfopt | `distance` | Wired in `EntityParticleCullMixin`. |
+| Performance | Aether Forge `PerformanceModule`: fast graphics, VBO, fast lighting, memory cleanup | `renderDistance`, `renderDistanceTier` | Render distance is wired. Fast graphics, VBO, fast lighting and memory cleanup are still missing. |
+
+### HUD and interface
+
+| Module | Reference settings or behaviour | Aether settings after this batch | Status |
+| --- | --- | --- | --- |
+| HUD text kinds (22) | Forge HUD modules have position, colour, background, mode and per-kind settings | `xPercent`, `yPercent`, `color`, `background` | Wired in `AetherHud.drawInfo`. Per-kind modes and extra settings from Forge are still missing. |
+| Interface Visibility (scoreboard, boss bar) | Gandy/Soar interface toggles | keybind | Wired in `GuiIngameMixin`. |
+
+### Other Forge modules not yet in Fabric
+
+The old Forge tree also has cosmetics (Cape Preview, Halo, Hat, Particle Trail, Player Preview,
+Wings, Ribbon Trail), Weather Changer, Screenshot, Armor Status and several HUD widgets. These
+are candidates for later ports, not part of this settings batch.
+
+## 3. Check
+
+- `./gradlew build --console=plain` passed.
+- The standalone `dist/AetherClient` client started with the new jar and logged no mixin
+  apply errors.
+- The new in-game visual behaviour was not checked frame by frame in this pass.

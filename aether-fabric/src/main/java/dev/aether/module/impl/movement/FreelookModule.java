@@ -7,10 +7,13 @@ import dev.aether.module.ClientModule.ModuleMetadata;
 import org.lwjgl.input.Keyboard;
 
 /**
- * Freelook module - allows the player to look around independently of movement direction.
+ * Freelook module - lets you look around without turning your player.
  * <p>
- * Ported from the Forge Aether PvP modules. Enables camera freelook while maintaining
- * player movement orientation.
+ * While the module is on, the camera moves to third person and follows the mouse, while the
+ * player's body rotation stays frozen. Sensitivity scales the camera speed against vanilla's
+ * mouse sensitivity; Invert X and Invert Y flip each axis. The camera state lives in
+ * {@code FreelookState}; the hooks are in {@code MouseHelperMixin}, {@code EntityMixin} and
+ * {@code EntityRendererMixin}.
  */
 public class FreelookModule extends AbstractModule {
 
@@ -19,9 +22,15 @@ public class FreelookModule extends AbstractModule {
     public FreelookModule() {
         super(ModuleMetadata.builder(ID, "Freelook")
             .category(ModuleCategory.PVP)
-            .description("Independent camera and movement direction")
+            .description("Look around without turning your player")
             .build());
 
+        addNumber("sensitivity", "Sensitivity %", 100, 10, 300, 10)
+            .description("Camera speed as a percentage of vanilla mouse sensitivity");
+        addBool("invertX", "Invert X", false)
+            .description("Flip the horizontal camera direction");
+        addBool("invertY", "Invert Y", false)
+            .description("Flip the vertical camera direction");
         addKeybind("keybind", "Keybind", Keyboard.KEY_V);
     }
 }

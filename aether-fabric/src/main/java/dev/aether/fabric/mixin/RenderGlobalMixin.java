@@ -7,24 +7,34 @@ import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderGlobal;
+import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.WorldRenderer;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
 import net.minecraft.util.MovingObjectPosition;
+import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.awt.image.BufferedImage;
+
 /**
- * World-render hooks for two graphics modules: the block overlay colour and the star toggle.
+ * World-render hooks for the block overlay, the star toggle and the sun/moon toggle.
  */
 @Mixin(RenderGlobal.class)
 public abstract class RenderGlobalMixin {
 
-    /** Replaces the vanilla black outline of the block in view with the module's colour and width. */
+    private static ResourceLocation aether$transparent;
+
+    /** Replaces the vanilla black outline of the block in view with the module's outline and fill. */
     @Inject(method = "drawSelectionBox", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$blockOverlay(EntityPlayer player, MovingObjectPosition target, int pass,
                                      float partialTicks, CallbackInfo ci) {
@@ -38,25 +48,123 @@ public abstract class RenderGlobalMixin {
         if (pos == null) {
             return;
         }
+        boolean outline = module.boolValue("outline", true);
+        boolean fill = module.boolValue("fill", false);
+        if (!outline && !fill) {
+            ci.cancel();
+            return;
+        }
         IBlockState state = mc.theWorld.getBlockState(pos);
         Block block = state.getBlock();
         block.setBlockBoundsBasedOnState(mc.theWorld, pos);
         AxisAlignedBB box = block.getSelectedBoundingBox(mc.theWorld, pos).expand(0.002D, 0.002D, 0.002D);
-        int color = module.intValue("color", 0x8852BEEB);
-        GL11.glLineWidth(module.intValue("thickness", 2));
-        RenderGlobal.drawOutlinedBoundingBox(box,
-            color >> 16 & 255, color >> 8 & 255, color & 255, color >>> 24 & 255);
-        GL11.glLineWidth(1.0F);
+        if (fill) {
+            drawFill(box, module.intValue("fillColor", 0x4452BEEB));
+        }
+        if (outline) {
+            int color = module.intValue("color", 0x8852BEEB);
+            GL11.glLineWidth(module.intValue("thickness", 2));
+            RenderGlobal.drawOutlinedBoundingBox(box,
+                color >> 16 & 255, color >> 8 & 255, color & 255, color >>> 24 & 255);
+            GL11.glLineWidth(1.0F);
+        }
         ci.cancel();
+    }
+
+    private static void drawFill(AxisAlignedBB box, int color) {
+        int r = color >> 16 & 255;
+        int g = color >> 8 & 255;
+        int b = color & 255;
+        int a = color >>> 24 & 255;
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDepthMask(false);
+        Tessellator tessellator = Tessellator.getInstance();
+        WorldRenderer renderer = tessellator.getWorldRenderer();
+        renderer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_COLOR);
+        // Bottom and top.
+        quad(renderer, box.minX, box.minY, box.minZ, box.maxX, box.minY, box.minZ,
+            box.maxX, box.minY, box.maxZ, box.minX, box.minY, box.maxZ, r, g, b, a);
+        quad(renderer, box.minX, box.maxY, box.minZ, box.minX, box.maxY, box.maxZ,
+            box.maxX, box.maxY, box.maxZ, box.maxX, box.maxY, box.minZ, r, g, b, a);
+        // North and south.
+        quad(renderer, box.minX, box.minY, box.minZ, box.minX, box.maxY, box.minZ,
+            box.maxX, box.maxY, box.minZ, box.maxX, box.minY, box.minZ, r, g, b, a);
+        quad(renderer, box.maxX, box.minY, box.maxZ, box.maxX, box.maxY, box.maxZ,
+            box.minX, box.maxY, box.maxZ, box.minX, box.minY, box.maxZ, r, g, b, a);
+        // West and east.
+        quad(renderer, box.minX, box.minY, box.maxZ, box.minX, box.maxY, box.maxZ,
+            box.minX, box.maxY, box.minZ, box.minX, box.minY, box.minZ, r, g, b, a);
+        quad(renderer, box.maxX, box.minY, box.minZ, box.maxX, box.maxY, box.minZ,
+            box.maxX, box.maxY, box.maxZ, box.maxX, box.minY, box.maxZ, r, g, b, a);
+        tessellator.draw();
+        GL11.glDepthMask(true);
+        GL11.glEnable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+    }
+
+    private static void quad(WorldRenderer renderer, double x1, double y1, double z1,
+                             double x2, double y2, double z2, double x3, double y3, double z3,
+                             double x4, double y4, double z4, int r, int g, int b, int a) {
+        renderer.pos(x1, y1, z1).color(r, g, b, a).endVertex();
+        renderer.pos(x2, y2, z2).color(r, g, b, a).endVertex();
+        renderer.pos(x3, y3, z3).color(r, g, b, a).endVertex();
+        renderer.pos(x4, y4, z4).color(r, g, b, a).endVertex();
     }
 
     /** Skips the star field when the sky module turns stars off. */
     @Inject(method = "renderStars", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$stars(WorldRenderer renderer, CallbackInfo ci) {
         AbstractModule module = AbstractModule.getModule(SkyCustomizationModule.ID);
-        if (module != null && module.isEnabled() && module.boolValue("enabled", true)
+        if (module != null && module.isEnabled()
             && !module.boolValue("stars", true)) {
             ci.cancel();
         }
+    }
+
+    /** Hides the sun by binding a transparent texture in place of the sun texture. */
+    @Redirect(
+        method = "renderSky(FI)V",
+        at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/texture/TextureManager;bindTexture(Lnet/minecraft/util/ResourceLocation;)V",
+            ordinal = 0),
+        require = 0
+    )
+    private void aether$sun(TextureManager manager, ResourceLocation location) {
+        AbstractModule module = AbstractModule.getModule(SkyCustomizationModule.ID);
+        if (module != null && module.isEnabled() && !module.boolValue("sun", true)) {
+            manager.bindTexture(aether$transparent());
+        } else {
+            manager.bindTexture(location);
+        }
+    }
+
+    /** Hides the moon by binding a transparent texture in place of the moon texture. */
+    @Redirect(
+        method = "renderSky(FI)V",
+        at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/texture/TextureManager;bindTexture(Lnet/minecraft/util/ResourceLocation;)V",
+            ordinal = 1),
+        require = 0
+    )
+    private void aether$moon(TextureManager manager, ResourceLocation location) {
+        AbstractModule module = AbstractModule.getModule(SkyCustomizationModule.ID);
+        if (module != null && module.isEnabled() && !module.boolValue("moon", true)) {
+            manager.bindTexture(aether$transparent());
+        } else {
+            manager.bindTexture(location);
+        }
+    }
+
+    private static ResourceLocation aether$transparent() {
+        if (aether$transparent == null) {
+            BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+            aether$transparent = Minecraft.getMinecraft().getTextureManager()
+                .getDynamicTextureLocation("aether_transparent", new DynamicTexture(image));
+        }
+        return aether$transparent;
     }
 }

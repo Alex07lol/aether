@@ -9,7 +9,9 @@ import org.lwjgl.input.Keyboard;
 /**
  * Name Tag module - controls name tag rendering.
  * <p>
- * Ported from the Forge Aether GraphicsModules. Shows/hides name tags.
+ * Show Name Tags turns overhead labels on or off while the module is enabled. Scale changes the
+ * label size and Hide While Sneaking hides the label of sneaking players. Both are applied in
+ * {@code RenderNameMixin}.
  */
 public class NameTagModule extends AbstractModule {
 
@@ -18,11 +20,15 @@ public class NameTagModule extends AbstractModule {
     public NameTagModule() {
         super(ModuleMetadata.builder(ID, "Name Tag")
             .category(ModuleCategory.GRAPHICS)
-            .description("Hide overhead name tags without changing the HUD")
+            .description("Control overhead name tags")
             .build());
 
         addBool("show", "Show Name Tags", false)
             .description("Show overhead name tags while this module is enabled");
+        addNumber("scale", "Scale %", 100, 50, 150, 5)
+            .description("Size of overhead name tags, in percent");
+        addBool("hideSneaking", "Hide While Sneaking", true)
+            .description("Hide the name tag of a sneaking player");
         addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 }

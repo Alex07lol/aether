@@ -3,6 +3,7 @@ package dev.aether.fabric.effect;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.FullbrightModule;
 import dev.aether.module.impl.graphics.ParticlesModule;
+import dev.aether.module.impl.graphics.SkyCustomizationModule;
 import dev.aether.module.impl.graphics.TimeChangerModule;
 import dev.aether.fabric.input.RawMouseInput;
 import dev.aether.module.impl.movement.RawInputModule;
@@ -17,6 +18,7 @@ import org.lwjgl.input.Keyboard;
 public final class AetherModuleEffects {
     private static Float originalGamma;
     private static Integer originalParticles;
+    private static Integer originalClouds;
     private static int forcedSneakKey = Keyboard.KEY_NONE;
     private static boolean forcedSprint;
 
@@ -26,6 +28,7 @@ public final class AetherModuleEffects {
         if (mc == null || mc.gameSettings == null) return;
         applyFullbright(mc);
         applyParticles(mc);
+        applySkyClouds(mc);
         if (mc.theWorld != null && enabled(TimeChangerModule.ID)) {
             mc.theWorld.setWorldTime(setting(TimeChangerModule.ID).intValue("time", 0));
         }
@@ -33,6 +36,8 @@ public final class AetherModuleEffects {
         applySprint(mc, allowMovement);
         if (allowMovement) applySnaplook(mc);
         applyRawInput(mc, allowMovement);
+        HitEffects.tick(mc);
+        FreelookState.sync(mc);
     }
 
     /** Raw Input keeps the vanilla helper whenever a screen is open or the game is not focused. */
@@ -65,10 +70,12 @@ public final class AetherModuleEffects {
     }
 
     private static void applyFullbright(Minecraft mc) {
-        if (enabled(FullbrightModule.ID)
-            && setting(FullbrightModule.ID).boolValue("enabled", true)) {
+        AbstractModule module = setting(FullbrightModule.ID);
+        if (module != null && module.isEnabled()) {
             if (originalGamma == null) originalGamma = mc.gameSettings.gammaSetting;
-            mc.gameSettings.gammaSetting = 16.0F;
+            int brightness = Math.max(0, Math.min(100, module.intValue("brightness", 100)));
+            mc.gameSettings.gammaSetting = brightness <= 0 ? originalGamma
+                : 1.0F + (brightness / 100.0F) * 15.0F;
         } else if (originalGamma != null) {
             mc.gameSettings.gammaSetting = originalGamma;
             originalGamma = null;
@@ -77,14 +84,38 @@ public final class AetherModuleEffects {
 
     private static void applyParticles(Minecraft mc) {
         AbstractModule module = setting(ParticlesModule.ID);
-        if (module != null && module.isEnabled()
-            && (module.boolValue("disabled", false) || module.boolValue("reduced", true))) {
+        boolean disabled = module != null && module.isEnabled() && module.boolValue("disabled", false);
+        boolean reduced = module != null && module.isEnabled() && module.boolValue("reduced", true);
+        if (disabled || reduced) {
             if (originalParticles == null) originalParticles = mc.gameSettings.particleSetting;
-            mc.gameSettings.particleSetting = 2;
+            mc.gameSettings.particleSetting = disabled ? 2 : 1;
         } else if (originalParticles != null) {
             mc.gameSettings.particleSetting = originalParticles;
             originalParticles = null;
         }
+    }
+
+    /** Sky Customization: cloud style override, restored when the module is off or on Vanilla. */
+    private static void applySkyClouds(Minecraft mc) {
+        AbstractModule module = setting(SkyCustomizationModule.ID);
+        String clouds = module != null && module.isEnabled()
+            ? module.stringValue("clouds", "Vanilla") : "Vanilla";
+        int wanted;
+        if ("Off".equalsIgnoreCase(clouds)) {
+            wanted = 0;
+        } else if ("Fast".equalsIgnoreCase(clouds)) {
+            wanted = 1;
+        } else if ("Fancy".equalsIgnoreCase(clouds)) {
+            wanted = 2;
+        } else {
+            if (originalClouds != null) {
+                mc.gameSettings.clouds = originalClouds;
+                originalClouds = null;
+            }
+            return;
+        }
+        if (originalClouds == null) originalClouds = mc.gameSettings.clouds;
+        mc.gameSettings.clouds = wanted;
     }
 
     private static void applySneak(Minecraft mc, boolean allowMovement) {

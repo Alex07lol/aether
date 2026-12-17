@@ -104,6 +104,12 @@ public abstract class AbstractModule implements ClientModule {
         return value instanceof Boolean ? ((Boolean) value).booleanValue() : fallback;
     }
 
+    /** Reads a text or choice setting, falling back to {@code fallback} when it is missing. */
+    public String stringValue(String id, String fallback) {
+        Object value = rawValue(id);
+        return value instanceof String ? (String) value : fallback;
+    }
+
     private Object rawValue(String id) {
         for (Setting<?> setting : settings) {
             if (setting.id().equals(id)) {

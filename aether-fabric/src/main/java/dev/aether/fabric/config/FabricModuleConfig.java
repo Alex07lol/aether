@@ -14,14 +14,23 @@ import java.util.Properties;
 
 /** Persists Fabric module states and settings in the game directory. */
 public final class FabricModuleConfig {
+    private static final long SAVE_DELAY_NANOS = 300_000_000L;
     private static Path file;
     private static boolean loading;
+    private static boolean dirty;
+    private static long saveAfter;
+    private static boolean shutdownHookInstalled;
 
     private FabricModuleConfig() {}
 
     public static void load(File gameDirectory) {
         if (gameDirectory == null) return;
         file = gameDirectory.toPath().resolve("config").resolve("aether-fabric.properties");
+        if (!shutdownHookInstalled) {
+            Runtime.getRuntime().addShutdownHook(new Thread(FabricModuleConfig::flush,
+                "Aether config save"));
+            shutdownHookInstalled = true;
+        }
         if (!Files.isRegularFile(file)) return;
         Properties values = new Properties();
         try (InputStream input = Files.newInputStream(file)) {
@@ -75,8 +84,20 @@ public final class FabricModuleConfig {
         }
     }
 
-    public static void changed() {
+    public static synchronized void changed() {
         if (loading || file == null) return;
+        dirty = true;
+        saveAfter = System.nanoTime() + SAVE_DELAY_NANOS;
+    }
+
+    /** Called once per client tick; many slider updates become one atomic file write. */
+    public static synchronized void tick() {
+        if (dirty && System.nanoTime() - saveAfter >= 0L) flush();
+    }
+
+    /** Also runs during JVM shutdown so a quick exit does not discard a recent change. */
+    public static synchronized void flush() {
+        if (!dirty || file == null) return;
         Properties values = new Properties();
         for (AbstractModule module : AbstractModule.modules()) {
             String prefix = module.metadata().id() + ".";
@@ -104,6 +125,7 @@ public final class FabricModuleConfig {
             } finally {
                 Files.deleteIfExists(temporary);
             }
+            dirty = false;
         } catch (IOException error) {
             System.err.println("[Aether] Could not save module settings: " + error.getMessage());
         }

@@ -6,6 +6,8 @@
   "client": [
     "BlockFluidRendererMixin",
     "BlockModelRendererMixin",
+    "EntityLivingBaseMixin",
+    "EntityMixin",
     "EntityParticleCullMixin",
     "HitColorMixin",
     "EntityRendererMixin",
@@ -18,6 +20,8 @@
     "MainMenuMixin",
     "MinecraftMixin",
     "MinecraftSessionAccessor",
+    "MouseHelperMixin",
+    "PlayerControllerMPMixin",
     "RenderEntityItemMixin",
     "RenderGlobalMixin",
     "RenderItemMixin",

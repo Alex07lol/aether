@@ -44,7 +44,7 @@ public abstract class ItemRendererMixin {
         }
     }
 
-    /** Dropped Item Tweaks: scale the first-person held item before it is drawn. */
+    /** View Model and Dropped Item Tweaks: move and scale the first-person held item before it is drawn. */
     @Inject(
         method = "renderItemInFirstPerson",
         at = @At(
@@ -55,7 +55,17 @@ public abstract class ItemRendererMixin {
         require = 1
     )
     private void aether$heldItemSize(float partialTicks, CallbackInfo ci) {
+        AbstractModule viewModel = AbstractModule.getModule(ViewModelModule.ID);
         float scale = ItemTweaks.heldScale();
+        if (viewModel != null && viewModel.isEnabled()) {
+            float x = viewModel.intValue("handX", 0) / 100.0F;
+            float y = viewModel.intValue("handY", 0) / 100.0F;
+            float z = viewModel.intValue("handZ", 0) / 100.0F;
+            if (x != 0.0F || y != 0.0F || z != 0.0F) {
+                GlStateManager.translate(x, y, z);
+            }
+            scale *= viewModel.intValue("handScale", 100) / 100.0F;
+        }
         if (scale != 1.0F) {
             GlStateManager.scale(scale, scale, scale);
         }

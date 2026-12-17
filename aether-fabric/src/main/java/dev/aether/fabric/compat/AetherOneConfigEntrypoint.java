@@ -87,7 +87,11 @@ public final class AetherOneConfigEntrypoint implements ConfigEntrypoint {
                 return false;
             });
             controls.put("enabled", enabled);
-            for (Setting<?> setting : module.settings()) addSetting(tree, setting);
+            for (Setting<?> setting : module.settings()) {
+                // "enabled" is reserved for the card toggle. A legacy module option with the
+                // same id would replace its property and make clicking the card appear inert.
+                if (!"enabled".equals(setting.id())) addSetting(tree, setting);
+            }
             return tree;
         }
 
@@ -200,6 +204,7 @@ public final class AetherOneConfigEntrypoint implements ConfigEntrypoint {
             try {
                 ((Property<Boolean>) controls.get("enabled")).set(module.isEnabled());
                 for (Setting<?> setting : module.settings()) {
+                    if ("enabled".equals(setting.id())) continue;
                     Property control = controls.get(setting.id());
                     if (control == null) continue;
                     switch (setting.type()) {

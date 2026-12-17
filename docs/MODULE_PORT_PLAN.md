@@ -497,3 +497,16 @@ This replaces the earlier overlay/face-hiding versions from batch 4.
 - Click effect now draws rings for clicks inside open GUI screens (for example the inventory and the OneConfig module menu). New `GuiScreenMixin` calls `ClickEffect.screenClick()` on each mouse button press in `GuiScreen.handleMouseInput`; the ring is placed at the real pointer position from the mouse event, scaled to the GUI size.
 - `EntityRendererMixin` adds a hook after `GuiScreen.drawScreen` in `updateCameraAndRender` that draws the rings over the screen. It disables the scissor test and calls `setupOverlayRendering()` first, because OneConfig's Compose screen leaves its own projection/scissor behind and the ring did not show without the reset.
 - Checked in the standalone OpenGL client with a temporary world probe (removed after the check): right-click in the inventory screen and left-click in the OneConfig module menu each added one ring. Screenshots show the rings on top of both screens at the mouse event position (the inventory ring sat on the hovered "Survival Inventory" button and its tooltip). Build check: `./gradlew build` passed. Temporary probe, test world and config changes were removed or restored.
+
+## 2026-12-17 - Settings audit across all modules
+
+Compared all Fabric modules with the Soar, Leaf, luka, Mako, Gandy and old Forge trees. The full
+table is in `docs/MODULE_COMPARISON.md`. Added and wired: Hit Effects module (`HitEffectsModule`,
+`HitEffects`, `PlayerControllerMPMixin`, tick kill watch); Sky Customization sun/moon/clouds;
+Custom Crosshair shape/dot/outline/third-person; Hitbox line width/eye height/look vector;
+Chunk Borders line width/vertical/feet grid; Glint Color strength; Sound Tweaks player/mob/block/
+weather/music/records/portal/menu/note groups; Block Overlay outline/fill; View Model hand X/Y/Z
+and scale; Fullbright brightness; Name Tag scale/hide sneaking; Freelook sensitivity/invert axes
+with new `FreelookState`, `MouseHelperMixin`, `EntityMixin` and orientCamera hooks; Animation speed
+via `EntityLivingBaseMixin`. Build passed and the standalone client started with no mixin errors.
+Still not wired: UI Blur (needs a GUI blur pass).

@@ -4,15 +4,18 @@ import dev.aether.fabric.graphics.BlurSettings;
 import dev.aether.fabric.compat.AetherOneConfigEntrypoint;
 import dev.aether.fabric.effect.AetherModuleEffects;
 import dev.aether.fabric.ui.KeyState;
+import dev.aether.fabric.ui.AetherMainMenuScreen;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.*;
 import dev.aether.module.impl.movement.*;
 import dev.aether.module.impl.performance.*;
 import dev.aether.module.impl.hud.HudTextModule;
+import dev.aether.module.impl.interface_.InterfaceVisibilityModule;
 import org.lwjgl.input.Keyboard;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiMainMenu;
 
 /** 
  * Client entry point for Aether on Minecraft 1.8.9 Fabric (Legacy Fabric / Ornithe). 
@@ -45,9 +48,9 @@ public final class AetherFabricClient implements ClientModInitializer {
         // Register movement modules
         AbstractModule.registerModule(new ToggleSprintModule());
         AbstractModule.registerModule(new ToggleSneakModule());
-        AbstractModule.registerModule(new FreelookModule());
         AbstractModule.registerModule(new SnaplookModule());
         AbstractModule.registerModule(new ZoomModule());
+        AbstractModule.registerModule(new FreelookModule());
         AbstractModule.registerModule(new BlockOverlayModule());
         AbstractModule.registerModule(new RawInputModule());
 
@@ -103,18 +106,18 @@ public final class AetherFabricClient implements ClientModInitializer {
             "hud_tnt", "TNT Countdown", 1, 62));
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.REACH,
             "hud_reach", "Reach Display", 1, 65));
-        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.TARGET_HEALTH,
-            "hud_target_health", "Target Health", 1, 68));
+
+        AbstractModule.registerModule(InterfaceVisibilityModule.scoreboard());
+        AbstractModule.registerModule(InterfaceVisibilityModule.bossbar());
 
         // Register graphics modules
         AbstractModule.registerModule(new FullbrightModule());
         AbstractModule.registerModule(new CustomCrosshairModule());
         AbstractModule.registerModule(new NoHurtCamModule());
         AbstractModule.registerModule(new ParticlesModule());
-        AbstractModule.registerModule(new UiBlurModule());
-        AbstractModule.registerModule(new AnimationModule());
         AbstractModule.registerModule(new OldAnimationsModule());
         AbstractModule.registerModule(new GlintColorModule());
+        AbstractModule.registerModule(new HitEffectsModule());
         AbstractModule.registerModule(new LowFireModule());
         AbstractModule.registerModule(new HitboxModule());
         AbstractModule.registerModule(new ViewModelModule());
@@ -133,12 +136,11 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(cape);
         cape.enable();
 
-        dev.aether.fabric.config.FabricModuleConfig.load(Minecraft.getMinecraft().mcDataDir);
-
         if (glRendering) {
-            // Motion blur starts on, matching the module's default; the strength slider drives the level.
+            // Set the OpenGL default before loading preferences so a saved off state wins.
             motionBlur.enable();
         }
+        dev.aether.fabric.config.FabricModuleConfig.load(Minecraft.getMinecraft().mcDataDir);
         syncSettings();
         System.out.println("[Aether] client initialised: renderer="
             + (glRendering ? "OpenGL" : "Vulkan (Astatine)")
@@ -156,7 +158,14 @@ public final class AetherFabricClient implements ClientModInitializer {
      * and then publishes the resulting settings to the renderer.
      */
     public static void onClientTick(Minecraft mc) {
+        dev.aether.fabric.config.FabricModuleConfig.tick();
         syncSettings();
+        // OneConfig can restore the previous vanilla title screen directly, bypassing the
+        // displayGuiScreen mixin that normally replaces it during startup and disconnects.
+        if (mc.currentScreen instanceof GuiMainMenu) {
+            mc.displayGuiScreen(new AetherMainMenuScreen());
+            return;
+        }
         if (mc.currentScreen != null) {
             // Keys belong to the open screen; forget held keys so nothing fires on the way out.
             KeyState.clear();
@@ -205,7 +214,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         BlurSettings.level = level;
         BlurSettings.mode = BlurSettings.MODE_CAPPED;
         BlurSettings.referenceFps = 240;
-        BlurSettings.enabled = module.isEnabled() && level > 0;
+        BlurSettings.enabled = glRendering && module.isEnabled() && level > 0;
     }
 
     private static final class AlphaMathLevel {

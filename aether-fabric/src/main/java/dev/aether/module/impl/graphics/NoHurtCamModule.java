@@ -21,8 +21,6 @@ public class NoHurtCamModule extends AbstractModule {
             .description("Prevents hurt camera effect")
             .build());
 
-        addBool("enabled", "Enabled", true)
-            .description("Disable hurt camera bobbing");
         addKeybind("keybind", "Keybind", Keyboard.KEY_H);
     }
 }

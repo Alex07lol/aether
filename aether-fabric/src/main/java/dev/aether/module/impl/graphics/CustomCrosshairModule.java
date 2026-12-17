@@ -9,7 +9,9 @@ import org.lwjgl.input.Keyboard;
 /**
  * Custom Crosshair module - replaces the default crosshair with a custom one.
  * <p>
- * Ported from the Forge Aether GraphicsModules. Allows crosshair customization.
+ * Shape picks Cross, Dot or Circle; Show Dot adds a centre dot to the Cross and Circle shapes.
+ * Outline draws a one-pixel border around every bar in the outline colour. Hide In Third Person
+ * keeps the custom crosshair out of third-person view.
  */
 public class CustomCrosshairModule extends AbstractModule {
 
@@ -21,16 +23,24 @@ public class CustomCrosshairModule extends AbstractModule {
             .description("Custom crosshair design")
             .build());
 
-        addBool("enabled", "Enabled", true)
-            .description("Toggle custom crosshair");
-        addNumber("size", "Arm Length", 5, 2, 12, 1)
+        addChoice("shape", "Shape", "Cross", "Cross", "Dot", "Circle")
+            .description("Crosshair shape");
+        addNumber("size", "Arm Length", 8, 1, 24, 1)
             .description("Length of each crosshair arm");
-        addNumber("gap", "Center Gap", 3, 0, 10, 1)
+        addNumber("gap", "Center Gap", 4, 0, 12, 1)
             .description("Space between the crosshair arms");
-        addNumber("thickness", "Thickness", 1, 1, 4, 1)
+        addNumber("thickness", "Thickness", 1, 1, 8, 1)
             .description("Crosshair line thickness");
         addColor("color", "Color", 0xFFFFFFFF)
             .description("Crosshair color");
+        addBool("showDot", "Show Dot", false)
+            .description("Draw a dot in the centre of the crosshair");
+        addBool("outline", "Outline", false)
+            .description("Draw a one-pixel outline around the crosshair");
+        addColor("outlineColor", "Outline Color", 0xFF000000)
+            .description("Colour of the crosshair outline");
+        addBool("hideThirdPerson", "Hide In Third Person", true)
+            .description("Do not draw the custom crosshair in third-person view");
         addKeybind("keybind", "Keybind", Keyboard.KEY_G);
     }
 }

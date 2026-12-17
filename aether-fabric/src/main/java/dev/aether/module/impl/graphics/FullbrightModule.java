@@ -9,8 +9,7 @@ import org.lwjgl.input.Keyboard;
 /**
  * Fullbright module - makes all areas bright regardless of lighting.
  * <p>
- * Ported from the Forge Aether GraphicsModules. Removes darkness from caves,
- * night, and other low-light areas.
+ * Brightness scales the gamma lift from 0 to 100 percent; 100 is the full bright gamma of 16.
  */
 public class FullbrightModule extends AbstractModule {
 
@@ -22,8 +21,8 @@ public class FullbrightModule extends AbstractModule {
             .description("Makes all areas bright")
             .build());
 
-        addBool("enabled", "Enabled", true)
-            .description("Toggle fullbright mode");
+        addNumber("brightness", "Brightness %", 100, 0, 100, 5)
+            .description("Strength of the gamma lift, in percent; 100 is full bright");
         addKeybind("keybind", "Keybind", Keyboard.KEY_F);
     }
 }

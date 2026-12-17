@@ -24,6 +24,11 @@ public final class ChunkBordersRenderer {
         if (module == null || !module.isEnabled() || mc.thePlayer == null) {
             return;
         }
+        boolean vertical = module.boolValue("vertical", true);
+        boolean feetGrid = module.boolValue("feetGrid", true);
+        if (!vertical && !feetGrid) {
+            return;
+        }
         EntityPlayer player = mc.thePlayer;
         double px = player.lastTickPosX + (player.posX - player.lastTickPosX) * partialTicks;
         double py = player.lastTickPosY + (player.posY - player.lastTickPosY) * partialTicks;
@@ -42,35 +47,39 @@ public final class ChunkBordersRenderer {
         GL11.glEnable(GL11.GL_BLEND);
         GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glDisable(GL11.GL_LIGHTING);
-        GL11.glLineWidth(1.5F);
+        GL11.glLineWidth(Math.max(1, Math.min(5, module.intValue("lineWidth", 2))));
         Tessellator tessellator = Tessellator.getInstance();
         WorldRenderer renderer = tessellator.getWorldRenderer();
         renderer.begin(GL11.GL_LINES, DefaultVertexFormats.POSITION_COLOR);
 
-        // Vertical chunk edges on the 16-block grid.
-        double bottom = -py;
-        double top = 256.0D - py;
-        for (int cx = pcx - radius; cx <= pcx + radius + 1; cx++) {
-            for (int cz = pcz - radius; cz <= pcz + radius + 1; cz++) {
-                double x = cx * 16.0D - px;
-                double z = cz * 16.0D - pz;
-                vertex(renderer, x, bottom, z, r, g, b, a);
-                vertex(renderer, x, top, z, r, g, b, a);
+        if (vertical) {
+            // Vertical chunk edges on the 16-block grid.
+            double bottom = -py;
+            double top = 256.0D - py;
+            for (int cx = pcx - radius; cx <= pcx + radius + 1; cx++) {
+                for (int cz = pcz - radius; cz <= pcz + radius + 1; cz++) {
+                    double x = cx * 16.0D - px;
+                    double z = cz * 16.0D - pz;
+                    vertex(renderer, x, bottom, z, r, g, b, a);
+                    vertex(renderer, x, top, z, r, g, b, a);
+                }
             }
         }
 
-        // Flat 16-block grid at the player's feet level.
-        double y = Math.floor(player.posY) + 0.01D - py;
-        for (int cx = pcx - radius; cx <= pcx + radius; cx++) {
-            for (int cz = pcz - radius; cz <= pcz + radius; cz++) {
-                double x0 = cx * 16.0D - px;
-                double z0 = cz * 16.0D - pz;
-                double x1 = x0 + 16.0D;
-                double z1 = z0 + 16.0D;
-                line(renderer, x0, y, z0, x1, y, z0, r, g, b, a);
-                line(renderer, x1, y, z0, x1, y, z1, r, g, b, a);
-                line(renderer, x1, y, z1, x0, y, z1, r, g, b, a);
-                line(renderer, x0, y, z1, x0, y, z0, r, g, b, a);
+        if (feetGrid) {
+            // Flat 16-block grid at the player's feet level.
+            double y = Math.floor(player.posY) + 0.01D - py;
+            for (int cx = pcx - radius; cx <= pcx + radius; cx++) {
+                for (int cz = pcz - radius; cz <= pcz + radius; cz++) {
+                    double x0 = cx * 16.0D - px;
+                    double z0 = cz * 16.0D - pz;
+                    double x1 = x0 + 16.0D;
+                    double z1 = z0 + 16.0D;
+                    line(renderer, x0, y, z0, x1, y, z0, r, g, b, a);
+                    line(renderer, x1, y, z0, x1, y, z1, r, g, b, a);
+                    line(renderer, x1, y, z1, x0, y, z1, r, g, b, a);
+                    line(renderer, x0, y, z1, x0, y, z0, r, g, b, a);
+                }
             }
         }
         tessellator.draw();

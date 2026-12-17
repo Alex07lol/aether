@@ -58,18 +58,52 @@ public final class AetherHud {
 
     private static void drawCrosshair(Minecraft mc, ScaledResolution resolution) {
         AbstractModule crosshair = AbstractModule.getModule(CustomCrosshairModule.ID);
-        if (crosshair == null || !crosshair.isEnabled()
-            || !crosshair.boolValue("enabled", true) || mc.gameSettings.thirdPersonView != 0) return;
+        if (crosshair == null || !crosshair.isEnabled()) return;
+        if (crosshair.boolValue("hideThirdPerson", true) && mc.gameSettings.thirdPersonView != 0) return;
         int cx = resolution.getScaledWidth() / 2;
         int cy = resolution.getScaledHeight() / 2;
-        int size = crosshair.intValue("size", 5);
-        int gap = crosshair.intValue("gap", 3);
+        int size = crosshair.intValue("size", 8);
+        int gap = crosshair.intValue("gap", 4);
         int thickness = crosshair.intValue("thickness", 1);
         int color = crosshair.intValue("color", 0xFFFFFFFF);
+        boolean outline = crosshair.boolValue("outline", false);
+        int outlineColor = crosshair.intValue("outlineColor", 0xFF000000);
+        String shape = crosshair.stringValue("shape", "Cross");
         int half = thickness / 2;
-        Gui.drawRect(cx - half, cy - gap - size, cx - half + thickness, cy - gap, color);
-        Gui.drawRect(cx - half, cy + gap, cx - half + thickness, cy + gap + size, color);
-        Gui.drawRect(cx - gap - size, cy - half, cx - gap, cy - half + thickness, color);
-        Gui.drawRect(cx + gap, cy - half, cx + gap + size, cy - half + thickness, color);
+        int remainder = thickness % 2;
+        if ("Dot".equalsIgnoreCase(shape)) {
+            drawCrosshairDot(cx, cy, thickness, color, outline, outlineColor);
+            return;
+        }
+        if ("Circle".equalsIgnoreCase(shape)) {
+            drawCrosshairRect(cx - size, cy - size, cx + size + 1, cy - size + thickness, color, outline, outlineColor);
+            drawCrosshairRect(cx - size, cy + size - thickness + 1, cx + size + 1, cy + size + 1, color, outline, outlineColor);
+            drawCrosshairRect(cx - size, cy - size, cx - size + thickness, cy + size + 1, color, outline, outlineColor);
+            drawCrosshairRect(cx + size - thickness + 1, cy - size, cx + size + 1, cy + size + 1, color, outline, outlineColor);
+        } else {
+            drawCrosshairRect(cx - size - gap, cy - half, cx - gap, cy + half + remainder, color, outline, outlineColor);
+            drawCrosshairRect(cx + gap, cy - half, cx + size + gap, cy + half + remainder, color, outline, outlineColor);
+            drawCrosshairRect(cx - half, cy - size - gap, cx + half + remainder, cy - gap, color, outline, outlineColor);
+            drawCrosshairRect(cx - half, cy + gap, cx + half + remainder, cy + size + gap, color, outline, outlineColor);
+        }
+        if (crosshair.boolValue("showDot", false)) {
+            drawCrosshairDot(cx, cy, thickness, color, outline, outlineColor);
+        }
+    }
+
+    private static void drawCrosshairDot(int cx, int cy, int thickness, int color,
+                                         boolean outline, int outlineColor) {
+        int half = thickness / 2;
+        int remainder = thickness % 2;
+        drawCrosshairRect(cx - half, cy - half, cx + half + remainder, cy + half + remainder,
+            color, outline, outlineColor);
+    }
+
+    private static void drawCrosshairRect(int x1, int y1, int x2, int y2, int color,
+                                          boolean outline, int outlineColor) {
+        if (outline) {
+            Gui.drawRect(x1 - 1, y1 - 1, x2 + 1, y2 + 1, outlineColor);
+        }
+        Gui.drawRect(x1, y1, x2, y2, color);
     }
 }

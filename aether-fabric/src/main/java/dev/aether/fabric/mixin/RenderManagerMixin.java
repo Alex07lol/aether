@@ -35,6 +35,6 @@ public abstract class RenderManagerMixin {
     private void aether$hitbox(Entity entity, double x, double y, double z, float entityYaw,
                                float partialTicks, boolean forceSpawn,
                                CallbackInfoReturnable<Boolean> info) {
-        HitboxRenderer.render(entity, x, y, z);
+        HitboxRenderer.render(entity, x, y, z, partialTicks);
     }
 }

@@ -5,6 +5,7 @@ import dev.aether.fabric.graphics.BlurRenderer;
 import dev.aether.fabric.effect.AetherModuleEffects;
 import dev.aether.fabric.effect.ChunkBordersRenderer;
 import dev.aether.fabric.effect.ClickEffect;
+import dev.aether.fabric.effect.FreelookState;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.effect.SmoothFov;
 import dev.aether.module.AbstractModule;
@@ -13,6 +14,7 @@ import dev.aether.module.impl.movement.ZoomModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.renderer.EntityRenderer;
+import net.minecraft.entity.Entity;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -33,6 +35,13 @@ public abstract class EntityRendererMixin {
 
     /** True after zoom has been on, so turning it off can ease the field of view back. */
     private static boolean aether$zooming;
+
+    /** Saved player rotation while the Freelook camera replaces it for one orientCamera call. */
+    private float aether$savedYaw;
+    private float aether$savedPitch;
+    private float aether$savedPrevYaw;
+    private float aether$savedPrevPitch;
+    private boolean aether$freelookSwapped;
 
     /** Keeps the current frame's partial time for the Old Animations first-person swing. */
     @Inject(method = "renderWorldPass", at = @At("HEAD"), require = 1)
@@ -64,7 +73,7 @@ public abstract class EntityRendererMixin {
     @Inject(method = "hurtCameraEffect", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$noHurtCamera(float partialTicks, CallbackInfo ci) {
         AbstractModule module = AetherModuleEffects.setting(NoHurtCamModule.ID);
-        if (module != null && module.isEnabled() && module.boolValue("enabled", true)) ci.cancel();
+        if (module != null && module.isEnabled()) ci.cancel();
     }
 
     @Inject(method = "getFOVModifier", at = @At("RETURN"), cancellable = true, require = 1)
@@ -112,6 +121,52 @@ public abstract class EntityRendererMixin {
         if (AetherFabricClient.isGlRendering()) {
             BlurRenderer.render(Minecraft.getMinecraft());
         }
+    }
+
+    /**
+     * Freelook: swap the camera's view rotation to the freelook yaw and pitch for the duration of
+     * vanilla's orientCamera call, then restore the player's rotation so the body stays still.
+     */
+    @Inject(method = "orientCamera", at = @At("HEAD"), require = 0)
+    private void aether$freelookCameraStart(float partialTicks, CallbackInfo ci) {
+        aether$freelookSwapped = false;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || !FreelookState.isActive()) {
+            return;
+        }
+        if (!FreelookState.update(mc)) {
+            return;
+        }
+        Entity view = mc.getRenderViewEntity();
+        if (view == null) {
+            return;
+        }
+        aether$savedYaw = view.rotationYaw;
+        aether$savedPitch = view.rotationPitch;
+        aether$savedPrevYaw = view.prevRotationYaw;
+        aether$savedPrevPitch = view.prevRotationPitch;
+        view.rotationYaw = FreelookState.cameraYaw() - 180.0F;
+        view.prevRotationYaw = view.rotationYaw;
+        view.rotationPitch = FreelookState.cameraPitch();
+        view.prevRotationPitch = view.rotationPitch;
+        aether$freelookSwapped = true;
+    }
+
+    @Inject(method = "orientCamera", at = @At("RETURN"), require = 0)
+    private void aether$freelookCameraEnd(float partialTicks, CallbackInfo ci) {
+        if (!aether$freelookSwapped) {
+            return;
+        }
+        aether$freelookSwapped = false;
+        Minecraft mc = Minecraft.getMinecraft();
+        Entity view = mc == null ? null : mc.getRenderViewEntity();
+        if (view == null) {
+            return;
+        }
+        view.rotationYaw = aether$savedYaw;
+        view.rotationPitch = aether$savedPitch;
+        view.prevRotationYaw = aether$savedPrevYaw;
+        view.prevRotationPitch = aether$savedPrevPitch;
     }
 
     /** Click Effect: draw rings on top of an open GUI screen after the screen finishes drawing. */
