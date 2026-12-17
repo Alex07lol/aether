@@ -528,3 +528,11 @@ wired Name Tag background, text colour, background colour and armour value throu
 `bowAnimation`, `rodAnimation` and `healthFlashing` through `ItemRendererMixin`,
 `GuiIngameMixin` and `OldAnimations`. Updated `docs/MODULE_COMPARISON.md` section 5. Build passed
 and the standalone client started with no mixin errors.
+
+## 2026-12-17 - Removed vanilla duplicates
+
+Removed the Particles module, the Performance module, Sky Customization `clouds`, FPS Optimizer
+`fastGraphics`/`useVbo`/`fastLighting`, and the Sound Tweaks `players`/`mobs`/`blocks`/`weather`/
+`music`/`records` groups. These repeated vanilla video and sound options. Removed
+`EffectRendererMixin` and documented the removal in `docs/MODULE_COMPARISON.md` section 6.
+Build passed and the standalone client started with no mixin errors.

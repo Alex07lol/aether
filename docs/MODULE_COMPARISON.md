@@ -142,3 +142,16 @@ no speed or shiny potions. Hit Effects has no critical or sharpness multipliers.
 and Toggle Sneak have no Hold/Toggled/Vanilla behaviour choice. Freelook and Snaplook have no
 Hold/Toggle activation choice. No Hurt Cam has no partial shake amount. Motion Blur has no decay
 slider.
+
+## 6. Removed vanilla duplicates (2026-12-17)
+
+Modules and settings that only repeated built-in Minecraft 1.8.9 options were removed:
+
+- **Particles module** (`reduced`, `disabled`): removed. Vanilla has the Particles video setting (All / Decreased / Minimal). The `EffectRendererMixin` particle block and the `particleSetting` override were removed with it.
+- **Performance module** (`renderDistance`, `renderDistanceTier`): removed. Vanilla has the Render Distance slider. The `PerformanceModule.apply` call in `AetherFabricClient.syncSettings` was removed.
+- **Sky Customization `clouds`**: removed. Vanilla has the Clouds video setting. The `applySkyClouds` override and its saved value were removed; stars, sun and moon stay.
+- **FPS Optimizer `fastGraphics`, `useVbo`, `fastLighting`**: removed. These mirrored the vanilla Graphics, Use VBO and Smooth Lighting options. Entity Culling and Memory Cleanup stay.
+- **Sound Tweaks `players`, `mobs`, `blocks`, `weather`, `music`, `records`**: removed. Vanilla sound options already control player, mob, block, weather, music and jukebox volumes. Finer groups (steps, explosions, containers, portals, menu, notes, bow, fire, liquids, anvils, pickups, experience, fireworks, minecarts) stay.
+
+Fullbright, Hitbox, Chunk Borders, Name Tag and similar modules were kept because they add
+controls or visuals that the vanilla options do not give.

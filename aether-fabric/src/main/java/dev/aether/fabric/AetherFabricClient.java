@@ -55,7 +55,6 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new RawInputModule());
 
         // Register performance modules
-        AbstractModule.registerModule(new PerformanceModule());
         AbstractModule.registerModule(new FpsOptimizerModule());
         AbstractModule.registerModule(new EntityCullingModule());
         AbstractModule.registerModule(new ItemModelCacheModule());
@@ -114,7 +113,6 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new FullbrightModule());
         AbstractModule.registerModule(new CustomCrosshairModule());
         AbstractModule.registerModule(new NoHurtCamModule());
-        AbstractModule.registerModule(new ParticlesModule());
         AbstractModule.registerModule(new OldAnimationsModule());
         AbstractModule.registerModule(new GlintColorModule());
         AbstractModule.registerModule(new HitEffectsModule());
@@ -202,8 +200,7 @@ public final class AetherFabricClient implements ClientModInitializer {
             System.out.println("[Aether][fps] " + Minecraft.getDebugFPS());
         }
         dev.aether.fabric.debug.UiProbe.tick();
-        // Render distance from the performance module; entity culling is applied by RenderManagerMixin.
-        dev.aether.module.impl.performance.PerformanceModule.apply(Minecraft.getMinecraft());
+        // Entity culling is applied by RenderManagerMixin.
         MotionBlurModule module = motionBlur;
         if (module == null) {
             return;

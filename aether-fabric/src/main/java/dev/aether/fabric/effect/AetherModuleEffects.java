@@ -2,8 +2,6 @@ package dev.aether.fabric.effect;
 
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.FullbrightModule;
-import dev.aether.module.impl.graphics.ParticlesModule;
-import dev.aether.module.impl.graphics.SkyCustomizationModule;
 import dev.aether.module.impl.graphics.TimeChangerModule;
 import dev.aether.module.impl.performance.FpsOptimizerModule;
 import dev.aether.fabric.input.RawMouseInput;
@@ -18,11 +16,6 @@ import org.lwjgl.input.Keyboard;
 /** Applies simple module effects to the live game, preserving the player's original options. */
 public final class AetherModuleEffects {
     private static Float originalGamma;
-    private static Integer originalParticles;
-    private static Integer originalClouds;
-    private static Boolean originalFancyGraphics;
-    private static Boolean originalUseVbo;
-    private static Integer originalAmbientOcclusion;
     private static long nextMemoryCleanup;
     private static int forcedSneakKey = Keyboard.KEY_NONE;
     private static boolean forcedSprint;
@@ -32,9 +25,7 @@ public final class AetherModuleEffects {
     public static void tick(Minecraft mc, boolean allowMovement) {
         if (mc == null || mc.gameSettings == null) return;
         applyFullbright(mc);
-        applyParticles(mc);
         applyFpsOptimizer(mc);
-        applySkyClouds(mc);
         if (mc.theWorld != null && enabled(TimeChangerModule.ID)) {
             mc.theWorld.setWorldTime(setting(TimeChangerModule.ID).intValue("time", 0));
         }
@@ -88,46 +79,10 @@ public final class AetherModuleEffects {
         }
     }
 
-    private static void applyParticles(Minecraft mc) {
-        AbstractModule module = setting(ParticlesModule.ID);
-        boolean disabled = module != null && module.isEnabled() && module.boolValue("disabled", false);
-        boolean reduced = module != null && module.isEnabled() && module.boolValue("reduced", true);
-        if (disabled || reduced) {
-            if (originalParticles == null) originalParticles = mc.gameSettings.particleSetting;
-            mc.gameSettings.particleSetting = disabled ? 2 : 1;
-        } else if (originalParticles != null) {
-            mc.gameSettings.particleSetting = originalParticles;
-            originalParticles = null;
-        }
-    }
-
-    /** FPS Optimizer: applies video options while on and restores each one when switched off. */
+    /** FPS Optimizer: memory cleanup; video options stay under the player's vanilla controls. */
     private static void applyFpsOptimizer(Minecraft mc) {
         AbstractModule module = setting(FpsOptimizerModule.ID);
         boolean on = module != null && module.isEnabled();
-        if (on && module.boolValue("fastGraphics", false)) {
-            if (originalFancyGraphics == null) originalFancyGraphics = mc.gameSettings.fancyGraphics;
-            mc.gameSettings.fancyGraphics = false;
-        } else if (originalFancyGraphics != null) {
-            mc.gameSettings.fancyGraphics = originalFancyGraphics;
-            originalFancyGraphics = null;
-        }
-        if (on && module.boolValue("useVbo", false)) {
-            if (originalUseVbo == null) originalUseVbo = mc.gameSettings.useVbo;
-            mc.gameSettings.useVbo = true;
-        } else if (originalUseVbo != null) {
-            mc.gameSettings.useVbo = originalUseVbo;
-            originalUseVbo = null;
-        }
-        if (on && module.boolValue("fastLighting", false)) {
-            if (originalAmbientOcclusion == null) {
-                originalAmbientOcclusion = mc.gameSettings.ambientOcclusion;
-            }
-            mc.gameSettings.ambientOcclusion = 0;
-        } else if (originalAmbientOcclusion != null) {
-            mc.gameSettings.ambientOcclusion = originalAmbientOcclusion;
-            originalAmbientOcclusion = null;
-        }
         if (on && module.boolValue("memoryCleanup", false)) {
             long now = System.currentTimeMillis();
             if (now >= nextMemoryCleanup) {
@@ -139,29 +94,6 @@ public final class AetherModuleEffects {
                 }
             }
         }
-    }
-
-    /** Sky Customization: cloud style override, restored when the module is off or on Vanilla. */
-    private static void applySkyClouds(Minecraft mc) {
-        AbstractModule module = setting(SkyCustomizationModule.ID);
-        String clouds = module != null && module.isEnabled()
-            ? module.stringValue("clouds", "Vanilla") : "Vanilla";
-        int wanted;
-        if ("Off".equalsIgnoreCase(clouds)) {
-            wanted = 0;
-        } else if ("Fast".equalsIgnoreCase(clouds)) {
-            wanted = 1;
-        } else if ("Fancy".equalsIgnoreCase(clouds)) {
-            wanted = 2;
-        } else {
-            if (originalClouds != null) {
-                mc.gameSettings.clouds = originalClouds;
-                originalClouds = null;
-            }
-            return;
-        }
-        if (originalClouds == null) originalClouds = mc.gameSettings.clouds;
-        mc.gameSettings.clouds = wanted;
     }
 
     private static void applySneak(Minecraft mc, boolean allowMovement) {
@@ -180,28 +112,28 @@ public final class AetherModuleEffects {
     }
 
     private static void applySprint(Minecraft mc, boolean allowMovement) {
-        boolean sprint = allowMovement && mc.thePlayer != null
-            && enabled(ToggleSprintModule.ID)
-            && mc.thePlayer.movementInput != null
-            && mc.thePlayer.movementInput.moveForward > 0.0F
-            && !mc.thePlayer.isSneaking()
-            && !mc.thePlayer.isCollidedHorizontally
-            && mc.thePlayer.getFoodStats().getFoodLevel() > 6;
-        if (sprint) {
-            mc.thePlayer.setSprinting(true);
-            forcedSprint = true;
-        } else if (forcedSprint) {
-            if (mc.thePlayer != null) mc.thePlayer.setSprinting(false);
+        AbstractModule module = setting(ToggleSprintModule.ID);
+        boolean on = allowMovement && module != null && module.isEnabled()
+            && mc.thePlayer != null && mc.thePlayer.onGround;
+        if (forcedSprint && !on) {
+            KeyBinding.setKeyBindState(mc.gameSettings.keyBindSprint.getKeyCode(),
+                Keyboard.isCreated()
+                    && Keyboard.isKeyDown(mc.gameSettings.keyBindSprint.getKeyCode()));
             forcedSprint = false;
+        }
+        if (on) {
+            KeyBinding.setKeyBindState(mc.gameSettings.keyBindSprint.getKeyCode(), true);
+            forcedSprint = true;
         }
     }
 
-    public static boolean enabled(String id) {
-        AbstractModule module = setting(id);
-        return module != null && module.isEnabled();
+    public static AbstractModule setting(String id) {
+        AbstractModule module = AbstractModule.getModule(id);
+        return module != null && module.isEnabled() ? module : null;
     }
 
-    public static AbstractModule setting(String id) {
-        return AbstractModule.getModule(id);
+    private static boolean enabled(String id) {
+        AbstractModule module = AbstractModule.getModule(id);
+        return module != null && module.isEnabled();
     }
 }

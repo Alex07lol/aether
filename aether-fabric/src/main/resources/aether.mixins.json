@@ -12,7 +12,6 @@
     "HitColorMixin",
     "EntityRendererMixin",
     "ItemModelMesherMixin",
-    "EffectRendererMixin",
     "AbstractClientPlayerMixin",
     "GuiIngameMixin",
     "GuiScreenMixin",

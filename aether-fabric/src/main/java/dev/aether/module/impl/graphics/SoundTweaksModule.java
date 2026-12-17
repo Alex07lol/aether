@@ -12,9 +12,9 @@ import org.lwjgl.input.Keyboard;
  * <p>
  * Each slider is a percentage of the vanilla volume. 100 % leaves the sound as vanilla. Steps
  * are split into your own and other players' steps; explosions include the fuse hiss before
- * TNT or a creeper goes off. The other sliders cover player sounds, eating, mobs, blocks,
- * containers, weather, music, jukebox records, portals, menu clicks, note blocks, bows,
- * liquids, fire, anvils, item pickups, experience, fireworks and minecarts.
+ * TNT or a creeper goes off. The remaining sliders cover containers, portals, menu clicks, note
+ * blocks, bows, fire, liquids, anvils, item pickups, experience, fireworks and minecarts. Player,
+ * mob, block, weather, music and jukebox groups stay in the vanilla sound options.
  */
 public class SoundTweaksModule extends AbstractModule {
 
@@ -31,20 +31,8 @@ public class SoundTweaksModule extends AbstractModule {
             .description("Volume of step sounds not at your position, in percent");
         addNumber("explosions", "Explosions %", 100, 0, 200, 5)
             .description("Volume of explosions and fuse hisses, in percent");
-        addNumber("players", "Player Sounds %", 100, 0, 200, 5)
-            .description("Volume of player hurt, death and attack sounds, in percent");
-        addNumber("mobs", "Mob Sounds %", 100, 0, 200, 5)
-            .description("Volume of mob sounds, in percent");
-        addNumber("blocks", "Block Sounds %", 100, 0, 200, 5)
-            .description("Volume of block break and place sounds, in percent");
         addNumber("containers", "Chests and Doors %", 100, 0, 200, 5)
             .description("Volume of chest, door and trapdoor sounds, in percent");
-        addNumber("weather", "Weather %", 100, 0, 200, 5)
-            .description("Volume of rain and thunder sounds, in percent");
-        addNumber("music", "Music %", 100, 0, 200, 5)
-            .description("Volume of background music, in percent");
-        addNumber("records", "Jukebox Records %", 100, 0, 200, 5)
-            .description("Volume of jukebox record music, in percent");
         addNumber("portals", "Portals %", 100, 0, 200, 5)
             .description("Volume of portal sounds, in percent");
         addNumber("ui", "Menu Sounds %", 100, 0, 200, 5)

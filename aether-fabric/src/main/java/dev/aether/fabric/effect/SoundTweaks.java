@@ -15,7 +15,8 @@ import java.util.Locale;
  * The sound name decides the group: "step" in the path is a step (own when its position is
  * within 1.5 blocks of the player, otherwise other); "explode", "explosion", "tnt" or
  * "random.fuse" is an explosion or fuse. The remaining groups are matched by their vanilla
- * sound name prefixes. Every other sound stays at vanilla volume.
+ * sound name prefixes. Player, mob, block, weather, music and jukebox sounds stay at vanilla
+ * volume because the vanilla sound options already control them.
  */
 public final class SoundTweaks {
 
@@ -44,18 +45,6 @@ public final class SoundTweaks {
         } else if (path.contains("step")) {
             percent = isOwnStep(sound) ? module.intValue("ownSteps", 100)
                 : module.intValue("otherSteps", 100);
-        } else if (path.startsWith("game.player.") || path.contains("attack.player")) {
-            percent = module.intValue("players", 100);
-        } else if (path.equals("random.burp") || path.equals("random.eat") || path.equals("random.drink")) {
-            percent = module.intValue("players", 100);
-        } else if (path.startsWith("mob.")) {
-            percent = module.intValue("mobs", 100);
-        } else if (path.startsWith("ambient.weather.")) {
-            percent = module.intValue("weather", 100);
-        } else if (path.startsWith("music.")) {
-            percent = module.intValue("music", 100);
-        } else if (path.startsWith("records.") || path.startsWith("music_disc.")) {
-            percent = module.intValue("records", 100);
         } else if (path.startsWith("portal.")) {
             percent = module.intValue("portals", 100);
         } else if (path.startsWith("gui.") || path.equals("random.click")) {
@@ -82,8 +71,6 @@ public final class SoundTweaks {
             percent = module.intValue("pickups", 100);
         } else if (path.startsWith("minecart.")) {
             percent = module.intValue("minecarts", 100);
-        } else if (path.startsWith("dig.") || path.startsWith("random.break")) {
-            percent = module.intValue("blocks", 100);
         } else {
             return vanilla;
         }

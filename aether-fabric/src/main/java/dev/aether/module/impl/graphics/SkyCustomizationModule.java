@@ -8,11 +8,11 @@ import net.minecraft.client.Minecraft;
 import org.lwjgl.input.Keyboard;
 
 /**
- * Sky Customization module - controls the stars, sun, moon and clouds.
+ * Sky Customization module - controls the stars, sun and moon.
  * <p>
  * Stars are skipped in {@code RenderGlobalMixin.renderStars}; the sun and moon are hidden by
- * binding a transparent texture in {@code RenderGlobal.renderSky}; the cloud style is applied
- * to the game's cloud setting while the module is on.
+ * binding a transparent texture in {@code RenderGlobal.renderSky}. Cloud style stays in the
+ * vanilla video settings.
  */
 public class SkyCustomizationModule extends AbstractModule {
 
@@ -21,7 +21,7 @@ public class SkyCustomizationModule extends AbstractModule {
     public SkyCustomizationModule() {
         super(ModuleMetadata.builder(ID, "Sky Customization")
             .category(ModuleCategory.GRAPHICS)
-            .description("Show or hide the stars, sun, moon and clouds")
+            .description("Show or hide the stars, sun and moon")
             .build());
         addBool("stars", "Show Stars", true)
             .description("Toggle star rendering")
@@ -30,8 +30,6 @@ public class SkyCustomizationModule extends AbstractModule {
             .description("Toggle the sun");
         addBool("moon", "Show Moon", true)
             .description("Toggle the moon");
-        addChoice("clouds", "Clouds", "Vanilla", "Vanilla", "Off", "Fast", "Fancy")
-            .description("Cloud style while the module is on; Vanilla leaves your video setting alone");
         addKeybind("keybind", "Keybind", Keyboard.KEY_O);
     }
 
