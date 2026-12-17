@@ -5,6 +5,7 @@ import dev.aether.module.impl.graphics.OldAnimationsModule;
 import net.minecraft.block.Block;
 import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.AbstractClientPlayer;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.item.EnumAction;
 import net.minecraft.item.ItemBlock;
@@ -37,6 +38,60 @@ public final class OldAnimations {
     public static boolean blockHitting() {
         AbstractModule module = active();
         return module != null && module.boolValue("blockHitting", true);
+    }
+
+    /** True when the 1.7 bow draw curve is on. */
+    public static boolean bowAnimation() {
+        AbstractModule module = active();
+        return module != null && module.boolValue("bowAnimation", true);
+    }
+
+    /** True when the 1.7 held rod pose is on. */
+    public static boolean rodAnimation() {
+        AbstractModule module = active();
+        return module != null && module.boolValue("rodAnimation", false);
+    }
+
+    /** True when the 1.7 heart flashing is on. */
+    public static boolean healthFlashing() {
+        AbstractModule module = active();
+        return module != null && module.boolValue("healthFlashing", true);
+    }
+
+    /** True while the damage cooldown should blink the hearts. */
+    public static boolean shouldBlink(net.minecraft.entity.player.EntityPlayer player) {
+        if (!healthFlashing() || player == null) {
+            return false;
+        }
+        int timer = player.hurtResistantTime;
+        return timer >= 10 && (timer / 3) % 2 == 1;
+    }
+
+    /**
+     * Partial tick that makes vanilla's bow easing reach the 1.7 squared easing instead.
+     * Vanilla computes the draw fraction as (elapsed - 1 + partialTicks) / 20 and then eases it
+     * with (f^2 + 2f) / 3. 1.7 used f^2. Solving (f'^2 + 2f') / 3 = f^2 gives
+     * f' = -1 + sqrt(1 + 3f^2); the returned partial tick makes vanilla read that f'.
+     */
+    public static float legacyBowPartialTicks(AbstractClientPlayer player, float partialTicks) {
+        if (player == null || !player.isUsingItem()) {
+            return partialTicks;
+        }
+        float elapsed = player.getItemInUseDuration();
+        float fraction = clamp01((elapsed - 1.0F + partialTicks) / 20.0F);
+        if (fraction <= 0.0F || fraction >= 1.0F) {
+            return partialTicks;
+        }
+        float eased = fraction * fraction;
+        float wanted = (float) (-1.0D + Math.sqrt(1.0D + 3.0D * eased));
+        return partialTicks + 20.0F * (wanted - fraction);
+    }
+
+    private static float clamp01(float value) {
+        if (value < 0.0F) {
+            return 0.0F;
+        }
+        return value > 1.0F ? 1.0F : value;
     }
 
     /**

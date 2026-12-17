@@ -2,7 +2,9 @@ package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.graphics.BlurRenderer;
+import dev.aether.fabric.graphics.UiBlurRenderer;
 import dev.aether.fabric.effect.AetherModuleEffects;
+import dev.aether.fabric.effect.NameTagRenderer;
 import dev.aether.fabric.effect.ChunkBordersRenderer;
 import dev.aether.fabric.effect.ClickEffect;
 import dev.aether.fabric.effect.FreelookState;
@@ -48,6 +50,21 @@ public abstract class EntityRendererMixin {
     private void aether$capturePartialTicks(int pass, float partialTicks, long finishTimeNano,
                                             CallbackInfo ci) {
         OldAnimations.setPartialTicks(partialTicks);
+    }
+
+    /** Name Tag: draw custom overhead labels after entities and before the block damage overlay. */
+    @Inject(
+        method = "renderWorldPass",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/RenderGlobal;drawBlockDamageTexture(Lnet/minecraft/client/renderer/Tessellator;Lnet/minecraft/client/renderer/WorldRenderer;Lnet/minecraft/entity/Entity;F)V",
+            ordinal = 0,
+            shift = At.Shift.BEFORE
+        ),
+        require = 0
+    )
+    private void aether$nameTags(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        NameTagRenderer.render(Minecraft.getMinecraft(), partialTicks);
     }
 
     /**
@@ -119,7 +136,9 @@ public abstract class EntityRendererMixin {
             System.out.println("[Aether] EntityRendererMixin hook fired (updateCameraAndRender, before GUI)");
         }
         if (AetherFabricClient.isGlRendering()) {
-            BlurRenderer.render(Minecraft.getMinecraft());
+            Minecraft mc = Minecraft.getMinecraft();
+            BlurRenderer.render(mc);
+            UiBlurRenderer.render(mc);
         }
     }
 

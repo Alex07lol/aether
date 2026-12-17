@@ -519,3 +519,12 @@ status HUD with background and colours; Block Overlay Through Walls; Chunk Borde
 with inner colour; and Sound Tweaks Bow, Fire, Water/Lava, Chests/Doors, Anvils, Item Pickups,
 Experience, Fireworks and Minecarts groups. Updated `docs/MODULE_COMPARISON.md` section 4. Build
 passed and the standalone client started with no mixin errors.
+
+## 2026-12-17 - UI Blur, Name Tag and Old Animations extras
+
+Wired UI Blur with a new `UiBlurRenderer` (two-pass framebuffer blur, `amount` and `radius`);
+wired Name Tag background, text colour, background colour and armour value through new
+`NameTagRenderer`, with vanilla labels suppressed while the module is on; added Old Animations
+`bowAnimation`, `rodAnimation` and `healthFlashing` through `ItemRendererMixin`,
+`GuiIngameMixin` and `OldAnimations`. Updated `docs/MODULE_COMPARISON.md` section 5. Build passed
+and the standalone client started with no mixin errors.

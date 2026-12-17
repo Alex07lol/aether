@@ -7,9 +7,11 @@ import dev.aether.module.ClientModule.ModuleMetadata;
 import org.lwjgl.input.Keyboard;
 
 /**
- * UI Blur module - applies blur to the game's UI elements.
+ * UI Blur module - blurs the game view behind an open GUI screen.
  * <p>
- * Ported from the Forge Aether GraphicsModules. Makes the UI more readable.
+ * {@code UiBlurRenderer} copies the finished world frame in the game framebuffer, runs a
+ * two-pass blur over it and draws the result back before the screen is drawn. Blur Amount
+ * scales the strength from 0 (off) to 100 percent; Blur Radius sets the spread of the blur.
  */
 public class UiBlurModule extends AbstractModule {
 
@@ -18,13 +20,13 @@ public class UiBlurModule extends AbstractModule {
     public UiBlurModule() {
         super(ModuleMetadata.builder(ID, "UI Blur")
             .category(ModuleCategory.GRAPHICS)
-            .description("Blur UI elements")
+            .description("Blur the world behind open GUI screens")
             .build());
 
-        addBool("enabled", "Enabled", false)
-            .description("Apply blur to GUI elements");
-        addNumber("radius", "Blur Radius", 5, 0, 20, 1)
-            .description("Blur effect strength (0-20)");
+        addNumber("amount", "Blur Amount %", 52, 0, 100, 4)
+            .description("Strength of the blur, in percent; 0 turns the blur off");
+        addNumber("radius", "Blur Radius", 5, 1, 20, 1)
+            .description("Spread of the blur in pixels (1-20)");
         addKeybind("keybind", "Keybind", Keyboard.KEY_K);
     }
 }

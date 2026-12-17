@@ -121,3 +121,24 @@ mode. Sky Customization has no hide-fog, sky colour or fog colour. Glint Color h
 shiny potions. Hit Effects has no critical or sharpness multipliers. Toggle Sprint and Toggle
 Sneak have no Hold/Toggled/Vanilla behaviour choice. Freelook and Snaplook have no Hold/Toggle
 activation choice. No Hurt Cam has no partial shake amount. Motion Blur has no decay slider.
+
+## 5. UI Blur, Name Tag and Old Animations extras (2026-12-17)
+
+Third pass, starting with the next missing settings from section 4:
+
+| Module | New or changed settings | Wiring |
+| --- | --- | --- |
+| UI Blur | `amount` (0-100 %, default 52), `radius` (1-20, default 5); the old unused `enabled` setting is removed because the module switch is the on/off control | New `fabric/graphics/UiBlurRenderer`. It runs at the before-GUI hook in `EntityRendererMixin` when a screen is open and the module is on. It copies the game framebuffer to a texture, runs a two-pass 5-tap gaussian blur with `GL20` shaders and draws the result back. `amount` scales the blur spread and `radius` sets the spread in pixels. GL state is saved and restored; a shader or framebuffer error disables the pass instead of crashing. |
+| Name Tag | `showBackground`, `textColor`, `backgroundColor`, `showArmor` (also existing `show`, `scale`, `hideSneaking`) | New `fabric/effect/NameTagRenderer` draws every label with the module's scale, background box, text colour, background colour and optional armour value. `RenderNameMixin` cancels the vanilla label while the module is on, and `EntityRendererMixin` calls the renderer after entities and before the block damage overlay. |
+| Old Animations | `bowAnimation` (1.7 Bow Draw, default on), `rodAnimation` (1.7 Rod Pose, default off), `healthFlashing` (default on) | `ItemRendererMixin` redirects the bow transform call and compensates the partial tick so vanilla's pose follows the 1.7 squared draw curve. It also pushes a closer first-person fishing rod pose around `renderItem`. `GuiIngameMixin` redirects the health read in `renderPlayerStats` so the hearts blink during the damage cooldown. Rules live in `fabric/effect/OldAnimations`. |
+
+The `UiBlurModule` description and the `NameTagModule` and `OldAnimationsModule` help text were
+updated to match the new settings.
+
+Remaining gaps after this pass: Name Tag has no team colour support. Old Animations still lacks
+the 1.7 enchantment glint, third-person item angles and smooth sneaking. Particles has no critical
+or sharpness mode. Sky Customization has no hide-fog, sky colour or fog colour. Glint Color has
+no speed or shiny potions. Hit Effects has no critical or sharpness multipliers. Toggle Sprint
+and Toggle Sneak have no Hold/Toggled/Vanilla behaviour choice. Freelook and Snaplook have no
+Hold/Toggle activation choice. No Hurt Cam has no partial shake amount. Motion Blur has no decay
+slider.

@@ -5,22 +5,38 @@ import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.LowFireModule;
 import dev.aether.module.impl.graphics.ViewModelModule;
+import net.minecraft.client.entity.AbstractClientPlayer;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.ItemRenderer;
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.item.ItemFishingRod;
+import net.minecraft.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Old Animations: while a use item (blocking with a sword, eating, drinking) owns the first-person
  * hand pose, vanilla passes a swing progress of 0 to {@code transformFirstPersonItem}, so the arm
  * swing that Block Hitting starts never shows. This replaces that swing argument with the
- * player's real swing progress while Block Hitting is on and an item is in use.
+ * player's real swing progress while Block Hitting is on and an item is in use. It also carries
+ * the 1.7 bow draw curve and the 1.7 held fishing rod pose.
  */
 @Mixin(ItemRenderer.class)
 public abstract class ItemRendererMixin {
+
+    /** True while a Rod Pose matrix has been pushed for the current renderItem call. */
+    private boolean aether$rodPushed;
+
+    @Shadow
+    private void doBowTransformations(float partialTicks, AbstractClientPlayer player) {
+        throw new AssertionError();
+    }
 
     @ModifyArg(
         method = "renderItemInFirstPerson",
@@ -33,6 +49,23 @@ public abstract class ItemRendererMixin {
     )
     private float aether$swingOverUse(float swing) {
         return OldAnimations.firstPersonSwing(swing);
+    }
+
+    /** Old Animations: use the 1.7 bow draw curve through the vanilla bow pose. */
+    @Redirect(
+        method = "renderItemInFirstPerson",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/ItemRenderer;doBowTransformations(FLnet/minecraft/client/entity/AbstractClientPlayer;)V"
+        ),
+        require = 1
+    )
+    private void aether$bowAnimation(ItemRenderer renderer, float partialTicks,
+                                     AbstractClientPlayer player) {
+        if (OldAnimations.bowAnimation()) {
+            partialTicks = OldAnimations.legacyBowPartialTicks(player, partialTicks);
+        }
+        doBowTransformations(partialTicks, player);
     }
 
     /** View Model: skip the whole first-person hand draw when Hide Hand is on. */
@@ -68,6 +101,31 @@ public abstract class ItemRendererMixin {
         }
         if (scale != 1.0F) {
             GlStateManager.scale(scale, scale, scale);
+        }
+    }
+
+    /** Old Animations: hold a casting fishing rod closer to the camera in first person. */
+    @Inject(method = "renderItem", at = @At("HEAD"), require = 1)
+    private void aether$rodPoseStart(EntityLivingBase entity, ItemStack stack,
+                                     ItemCameraTransforms.TransformType transformType,
+                                     CallbackInfo ci) {
+        aether$rodPushed = OldAnimations.rodAnimation()
+            && transformType == ItemCameraTransforms.TransformType.FIRST_PERSON
+            && stack != null && stack.getItem() instanceof ItemFishingRod;
+        if (aether$rodPushed) {
+            GlStateManager.pushMatrix();
+            GlStateManager.translate(0.08F, -0.027F, -0.33F);
+            GlStateManager.scale(0.93F, 1.0F, 1.0F);
+        }
+    }
+
+    @Inject(method = "renderItem", at = @At("RETURN"), require = 1)
+    private void aether$rodPoseEnd(EntityLivingBase entity, ItemStack stack,
+                                   ItemCameraTransforms.TransformType transformType,
+                                   CallbackInfo ci) {
+        if (aether$rodPushed) {
+            aether$rodPushed = false;
+            GlStateManager.popMatrix();
         }
     }
 
