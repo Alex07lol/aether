@@ -58,6 +58,10 @@ public abstract class RenderGlobalMixin {
         Block block = state.getBlock();
         block.setBlockBoundsBasedOnState(mc.theWorld, pos);
         AxisAlignedBB box = block.getSelectedBoundingBox(mc.theWorld, pos).expand(0.002D, 0.002D, 0.002D);
+        boolean throughWalls = module.boolValue("throughWalls", false);
+        if (throughWalls) {
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+        }
         if (fill) {
             drawFill(box, module.intValue("fillColor", 0x4452BEEB));
         }
@@ -67,6 +71,9 @@ public abstract class RenderGlobalMixin {
             RenderGlobal.drawOutlinedBoundingBox(box,
                 color >> 16 & 255, color >> 8 & 255, color & 255, color >>> 24 & 255);
             GL11.glLineWidth(1.0F);
+        }
+        if (throughWalls) {
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
         }
         ci.cancel();
     }

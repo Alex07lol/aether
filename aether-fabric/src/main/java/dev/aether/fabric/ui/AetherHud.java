@@ -4,6 +4,8 @@ import dev.aether.fabric.effect.ClickEffect;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.CustomCrosshairModule;
 import dev.aether.module.impl.hud.HudTextModule;
+import dev.aether.module.impl.movement.ToggleSneakModule;
+import dev.aether.module.impl.movement.ToggleSprintModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
@@ -32,6 +34,7 @@ public final class AetherHud {
         drawCrosshair(mc, resolution);
 
         font.drawStringWithShadow("Aether", 4, resolution.getScaledHeight() - 12, ACCENT);
+        drawToggleStatus(mc, resolution, font);
         drawInfo(mc, resolution, font);
         ClickEffect.render(mc, resolution);
     }
@@ -54,6 +57,30 @@ public final class AetherHud {
             }
             font.drawStringWithShadow(value, x, y, hud.intValue("color", 0xFFFFFFFF));
         }
+    }
+
+    private static void drawToggleStatus(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
+        int x = 4;
+        int y = resolution.getScaledHeight() - 24;
+        y = drawToggleLine(mc, font, ToggleSprintModule.ID, mc.thePlayer.isSprinting(),
+            "Sprinting (Toggled)", x, y);
+        drawToggleLine(mc, font, ToggleSneakModule.ID, mc.thePlayer.isSneaking(),
+            "Sneaking (Toggled)", x, y);
+    }
+
+    private static int drawToggleLine(Minecraft mc, FontRenderer font, String moduleId,
+                                      boolean active, String text, int x, int y) {
+        AbstractModule module = AbstractModule.getModule(moduleId);
+        if (module == null || !module.isEnabled() || !active || !module.boolValue("showStatus", true)) {
+            return y;
+        }
+        int width = font.getStringWidth(text);
+        if (module.boolValue("showBackground", true)) {
+            Gui.drawRect(x - 2, y - 2, x + width + 3, y + 10,
+                module.intValue("backgroundColor", 0x6F000000));
+        }
+        font.drawStringWithShadow(text, x, y, module.intValue("textColor", 0xFFFFFFFF));
+        return y - 12;
     }
 
     private static void drawCrosshair(Minecraft mc, ScaledResolution resolution) {

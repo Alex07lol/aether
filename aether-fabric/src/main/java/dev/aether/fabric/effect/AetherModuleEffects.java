@@ -5,6 +5,7 @@ import dev.aether.module.impl.graphics.FullbrightModule;
 import dev.aether.module.impl.graphics.ParticlesModule;
 import dev.aether.module.impl.graphics.SkyCustomizationModule;
 import dev.aether.module.impl.graphics.TimeChangerModule;
+import dev.aether.module.impl.performance.FpsOptimizerModule;
 import dev.aether.fabric.input.RawMouseInput;
 import dev.aether.module.impl.movement.RawInputModule;
 import dev.aether.module.impl.movement.SnaplookModule;
@@ -19,6 +20,10 @@ public final class AetherModuleEffects {
     private static Float originalGamma;
     private static Integer originalParticles;
     private static Integer originalClouds;
+    private static Boolean originalFancyGraphics;
+    private static Boolean originalUseVbo;
+    private static Integer originalAmbientOcclusion;
+    private static long nextMemoryCleanup;
     private static int forcedSneakKey = Keyboard.KEY_NONE;
     private static boolean forcedSprint;
 
@@ -28,6 +33,7 @@ public final class AetherModuleEffects {
         if (mc == null || mc.gameSettings == null) return;
         applyFullbright(mc);
         applyParticles(mc);
+        applyFpsOptimizer(mc);
         applySkyClouds(mc);
         if (mc.theWorld != null && enabled(TimeChangerModule.ID)) {
             mc.theWorld.setWorldTime(setting(TimeChangerModule.ID).intValue("time", 0));
@@ -92,6 +98,46 @@ public final class AetherModuleEffects {
         } else if (originalParticles != null) {
             mc.gameSettings.particleSetting = originalParticles;
             originalParticles = null;
+        }
+    }
+
+    /** FPS Optimizer: applies video options while on and restores each one when switched off. */
+    private static void applyFpsOptimizer(Minecraft mc) {
+        AbstractModule module = setting(FpsOptimizerModule.ID);
+        boolean on = module != null && module.isEnabled();
+        if (on && module.boolValue("fastGraphics", false)) {
+            if (originalFancyGraphics == null) originalFancyGraphics = mc.gameSettings.fancyGraphics;
+            mc.gameSettings.fancyGraphics = false;
+        } else if (originalFancyGraphics != null) {
+            mc.gameSettings.fancyGraphics = originalFancyGraphics;
+            originalFancyGraphics = null;
+        }
+        if (on && module.boolValue("useVbo", false)) {
+            if (originalUseVbo == null) originalUseVbo = mc.gameSettings.useVbo;
+            mc.gameSettings.useVbo = true;
+        } else if (originalUseVbo != null) {
+            mc.gameSettings.useVbo = originalUseVbo;
+            originalUseVbo = null;
+        }
+        if (on && module.boolValue("fastLighting", false)) {
+            if (originalAmbientOcclusion == null) {
+                originalAmbientOcclusion = mc.gameSettings.ambientOcclusion;
+            }
+            mc.gameSettings.ambientOcclusion = 0;
+        } else if (originalAmbientOcclusion != null) {
+            mc.gameSettings.ambientOcclusion = originalAmbientOcclusion;
+            originalAmbientOcclusion = null;
+        }
+        if (on && module.boolValue("memoryCleanup", false)) {
+            long now = System.currentTimeMillis();
+            if (now >= nextMemoryCleanup) {
+                nextMemoryCleanup = now + 45000L;
+                Runtime runtime = Runtime.getRuntime();
+                long used = runtime.totalMemory() - runtime.freeMemory();
+                if (used > runtime.totalMemory() * 70L / 100L) {
+                    System.gc();
+                }
+            }
         }
     }
 

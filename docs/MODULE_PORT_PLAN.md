@@ -510,3 +510,12 @@ and scale; Fullbright brightness; Name Tag scale/hide sneaking; Freelook sensiti
 with new `FreelookState`, `MouseHelperMixin`, `EntityMixin` and orientCamera hooks; Animation speed
 via `EntityLivingBaseMixin`. Build passed and the standalone client started with no mixin errors.
 Still not wired: UI Blur (needs a GUI blur pass).
+
+## 2026-12-17 - Second feature batch
+
+Added and wired scroll-to-zoom (`ZoomScroll`, `MinecraftMixin` wheel redirect); FPS Optimizer
+Fast Graphics, Use VBO, Fast Smooth Lighting and Memory Cleanup; Toggle Sprint and Toggle Sneak
+status HUD with background and colours; Block Overlay Through Walls; Chunk Borders Inner Lines
+with inner colour; and Sound Tweaks Bow, Fire, Water/Lava, Chests/Doors, Anvils, Item Pickups,
+Experience, Fireworks and Minecarts groups. Updated `docs/MODULE_COMPARISON.md` section 4. Build
+passed and the standalone client started with no mixin errors.

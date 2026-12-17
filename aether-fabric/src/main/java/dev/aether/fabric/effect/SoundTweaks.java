@@ -44,8 +44,9 @@ public final class SoundTweaks {
         } else if (path.contains("step")) {
             percent = isOwnStep(sound) ? module.intValue("ownSteps", 100)
                 : module.intValue("otherSteps", 100);
-        } else if (path.startsWith("game.player.") || path.contains("attack.player")
-            || path.equals("random.burp") || path.equals("random.eat") || path.equals("random.drink")) {
+        } else if (path.startsWith("game.player.") || path.contains("attack.player")) {
+            percent = module.intValue("players", 100);
+        } else if (path.equals("random.burp") || path.equals("random.eat") || path.equals("random.drink")) {
             percent = module.intValue("players", 100);
         } else if (path.startsWith("mob.")) {
             percent = module.intValue("mobs", 100);
@@ -53,17 +54,35 @@ public final class SoundTweaks {
             percent = module.intValue("weather", 100);
         } else if (path.startsWith("music.")) {
             percent = module.intValue("music", 100);
-        } else if (path.startsWith("records.")) {
+        } else if (path.startsWith("records.") || path.startsWith("music_disc.")) {
             percent = module.intValue("records", 100);
         } else if (path.startsWith("portal.")) {
             percent = module.intValue("portals", 100);
         } else if (path.startsWith("gui.") || path.equals("random.click")) {
             percent = module.intValue("ui", 100);
-        } else if (path.startsWith("note.")) {
+        } else if (path.startsWith("note.") || path.startsWith("block.note_block.")) {
             percent = module.intValue("notes", 100);
-        } else if (path.startsWith("dig.") || path.startsWith("random.break")
-            || path.startsWith("random.chest") || path.startsWith("random.door")
-            || path.startsWith("random.anvil") || path.startsWith("random.fizz")) {
+        } else if (path.startsWith("random.bow")) {
+            percent = module.intValue("bow", 100);
+        } else if (path.startsWith("fireworks.")) {
+            percent = module.intValue("fireworks", 100);
+        } else if (path.startsWith("fire.") || path.equals("random.fizz")) {
+            percent = module.intValue("fire", 100);
+        } else if (path.startsWith("liquid.") || path.equals("random.splash")
+            || path.equals("random.swim")) {
+            percent = module.intValue("liquids", 100);
+        } else if (path.startsWith("random.anvil")) {
+            percent = module.intValue("anvils", 100);
+        } else if (path.startsWith("random.chest") || path.startsWith("random.door")
+            || path.startsWith("random.trapdoor") || path.startsWith("random.enderchest")) {
+            percent = module.intValue("containers", 100);
+        } else if (path.startsWith("random.orb") || path.equals("random.levelup")) {
+            percent = module.intValue("xp", 100);
+        } else if (path.equals("random.pop") || path.contains("item.pickup")) {
+            percent = module.intValue("pickups", 100);
+        } else if (path.startsWith("minecart.")) {
+            percent = module.intValue("minecarts", 100);
+        } else if (path.startsWith("dig.") || path.startsWith("random.break")) {
             percent = module.intValue("blocks", 100);
         } else {
             return vanilla;

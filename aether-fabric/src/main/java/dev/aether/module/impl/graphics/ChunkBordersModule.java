@@ -11,7 +11,8 @@ import org.lwjgl.input.Keyboard;
  * <p>
  * {@code ChunkBordersRenderer} draws vertical lines on the 16-block chunk grid and a flat
  * 16-block grid at the player's feet level. Vertical Lines and Feet Grid turn each part on or
- * off. It is called from the world render hook in {@code EntityRendererMixin}.
+ * off. Inner Lines draws a 2-block grid on the four walls of your current chunk in the inner
+ * colour. It is called from the world render hook in {@code EntityRendererMixin}.
  */
 public class ChunkBordersModule extends AbstractModule {
 
@@ -32,6 +33,10 @@ public class ChunkBordersModule extends AbstractModule {
             .description("Draw the vertical chunk edges");
         addBool("feetGrid", "Feet Grid", true)
             .description("Draw the flat chunk grid at your feet level");
+        addBool("innerLines", "Inner Lines", false)
+            .description("Draw a 2-block grid on the walls of your current chunk");
+        addColor("innerColor", "Inner Line Color", 0xFFFFFF00)
+            .description("Colour of the inner wall lines, with alpha");
         addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 }

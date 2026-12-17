@@ -4,8 +4,10 @@ import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.Bench;
 import dev.aether.fabric.effect.ClickEffect;
 import dev.aether.fabric.effect.OldAnimations;
+import dev.aether.fabric.effect.ZoomScroll;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.PlayerControllerMP;
+import org.lwjgl.input.Mouse;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -53,6 +55,17 @@ public abstract class MinecraftMixin {
     private void aether$oldAnimationsBlockHit(boolean holdingAttack, CallbackInfo ci) {
         OldAnimations.onSendClickBlockToController((Minecraft) (Object) this, holdingAttack,
             leftClickCounter);
+    }
+
+    /** Zoom: the mouse wheel changes the Zoom Level while zoomed and does not change hotbar slots. */
+    @Redirect(
+        method = "runTick",
+        at = @At(value = "INVOKE", target = "Lorg/lwjgl/input/Mouse;getEventDWheel()I"),
+        require = 1
+    )
+    private int aether$zoomScroll() {
+        int wheel = Mouse.getEventDWheel();
+        return ZoomScroll.onWheel(wheel) ? 0 : wheel;
     }
 
     /** Old Animations: Block Hitting lets a right click use the item while a block is being hit. */

@@ -99,3 +99,25 @@ are candidates for later ports, not part of this settings batch.
 - The standalone `dist/AetherClient` client started with the new jar and logged no mixin
   apply errors.
 - The new in-game visual behaviour was not checked frame by frame in this pass.
+
+## 4. More features added 2026-12-17
+
+A second pass added more settings from the same references and wired each one:
+
+| Module | New settings | Wiring |
+| --- | --- | --- |
+| Zoom | `scrollZoom`, `minZoom`, `maxZoom`, `scrollStep` | New `ZoomScroll`; `MinecraftMixin` redirects `Mouse.getEventDWheel()` in `runTick`. The wheel changes `zoomPercent` between the limits while zoomed and is consumed so the hotbar does not change slots. |
+| FPS Optimizer | `fastGraphics`, `useVbo`, `fastLighting`, `memoryCleanup` | `AetherModuleEffects.applyFpsOptimizer` changes `fancyGraphics`, `useVbo` and `ambientOcclusion`, restores the original values, and runs a memory cleanup at most once every 45 seconds when the heap is over 70 % used. These match the old Forge FPS Optimizer. |
+| Toggle Sprint | `showStatus`, `showBackground`, `textColor`, `backgroundColor` | `AetherHud.drawToggleStatus` draws "Sprinting (Toggled)" on the HUD while sprinting. |
+| Toggle Sneak | `showStatus`, `showBackground`, `textColor`, `backgroundColor` | `AetherHud.drawToggleStatus` draws "Sneaking (Toggled)" on the HUD while sneaking. |
+| Block Overlay | `throughWalls` | `RenderGlobalMixin` disables the depth test while drawing the overlay and restores it after. |
+| Chunk Borders | `innerLines`, `innerColor` | `ChunkBordersRenderer` draws a 2-block vertical grid and 16-block height rings on the four walls of the current chunk, in the inner colour. |
+| Sound Tweaks | `bow`, `fire`, `liquids`, `containers`, `anvils`, `pickups`, `xp`, `fireworks`, `minecarts` | `SoundTweaks.adjust` matches the new vanilla sound path prefixes. |
+
+Remaining gaps after this pass: UI Blur still needs a GUI framebuffer blur pass. Name Tag has no
+background, text colour, background colour or armour value yet. Old Animations still lacks 1.7
+glint, item angles, health flashing and smooth sneaking. Particles has no critical or sharpness
+mode. Sky Customization has no hide-fog, sky colour or fog colour. Glint Color has no speed or
+shiny potions. Hit Effects has no critical or sharpness multipliers. Toggle Sprint and Toggle
+Sneak have no Hold/Toggled/Vanilla behaviour choice. Freelook and Snaplook have no Hold/Toggle
+activation choice. No Hurt Cam has no partial shake amount. Motion Blur has no decay slider.

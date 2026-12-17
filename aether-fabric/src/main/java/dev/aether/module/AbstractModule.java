@@ -110,6 +110,18 @@ public abstract class AbstractModule implements ClientModule {
         return value instanceof String ? (String) value : fallback;
     }
 
+    /** Writes an integer setting and marks the config dirty when the value changes. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void setNumberValue(String id, int value) {
+        for (Setting<?> setting : settings) {
+            if (setting.id().equals(id) && setting.value() instanceof Number) {
+                ((Setting) setting).setValue(Integer.valueOf(value));
+                FabricModuleConfig.changed();
+                return;
+            }
+        }
+    }
+
     private Object rawValue(String id) {
         for (Setting<?> setting : settings) {
             if (setting.id().equals(id)) {

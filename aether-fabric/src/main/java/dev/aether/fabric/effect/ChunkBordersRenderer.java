@@ -26,7 +26,8 @@ public final class ChunkBordersRenderer {
         }
         boolean vertical = module.boolValue("vertical", true);
         boolean feetGrid = module.boolValue("feetGrid", true);
-        if (!vertical && !feetGrid) {
+        boolean innerLines = module.boolValue("innerLines", false);
+        if (!vertical && !feetGrid && !innerLines) {
             return;
         }
         EntityPlayer player = mc.thePlayer;
@@ -80,6 +81,37 @@ public final class ChunkBordersRenderer {
                     line(renderer, x1, y, z1, x0, y, z1, r, g, b, a);
                     line(renderer, x0, y, z1, x0, y, z0, r, g, b, a);
                 }
+            }
+        }
+
+        if (innerLines) {
+            int innerColor = module.intValue("innerColor", 0xFFFFFF00);
+            int ir = innerColor >> 16 & 255;
+            int ig = innerColor >> 8 & 255;
+            int ib = innerColor & 255;
+            int ia = innerColor >>> 24 & 255;
+            double x0 = pcx * 16.0D - px;
+            double z0 = pcz * 16.0D - pz;
+            double x1 = x0 + 16.0D;
+            double z1 = z0 + 16.0D;
+            double bottom = -py;
+            double top = 256.0D - py;
+            // 2-block vertical divisions on the four walls of the current chunk.
+            for (int offset = 2; offset < 16; offset += 2) {
+                double ox = x0 + offset;
+                double oz = z0 + offset;
+                line(renderer, ox, bottom, z0, ox, top, z0, ir, ig, ib, ia);
+                line(renderer, ox, bottom, z1, ox, top, z1, ir, ig, ib, ia);
+                line(renderer, x0, bottom, oz, x0, top, oz, ir, ig, ib, ia);
+                line(renderer, x1, bottom, oz, x1, top, oz, ir, ig, ib, ia);
+            }
+            // Horizontal rings on the same walls every 16 blocks.
+            for (int y = 0; y <= 256; y += 16) {
+                double wy = y - py;
+                line(renderer, x0, wy, z0, x1, wy, z0, ir, ig, ib, ia);
+                line(renderer, x0, wy, z1, x1, wy, z1, ir, ig, ib, ia);
+                line(renderer, x0, wy, z0, x0, wy, z1, ir, ig, ib, ia);
+                line(renderer, x1, wy, z0, x1, wy, z1, ir, ig, ib, ia);
             }
         }
         tessellator.draw();
