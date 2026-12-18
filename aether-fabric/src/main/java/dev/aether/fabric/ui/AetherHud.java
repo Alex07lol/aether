@@ -11,15 +11,21 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.ScaledResolution;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 /**
- * The in-game overlay: Aether's watermark and client-side visual HUD elements.
+ * The in-game overlay for enabled client-side visual HUD elements.
  * <p>
  * Everything is drawn through the game's own font renderer and {@link Gui#drawRect}, so the HUD
  * works both on OpenGL and through a Vulkan renderer that translates Minecraft's draw calls.
  */
 public final class AetherHud {
 
-    public static final int ACCENT = 0xFF7C5CFF;
+    /** Enabled HUD readouts, rebuilt only when a module is enabled or disabled. */
+    private static int hudListVersion = -1;
+    private static List<HudTextModule> enabledHudModules = Collections.emptyList();
 
     private AetherHud() {
     }
@@ -33,16 +39,28 @@ public final class AetherHud {
 
         drawCrosshair(mc, resolution);
 
-        font.drawStringWithShadow("Aether", 4, resolution.getScaledHeight() - 12, ACCENT);
         drawToggleStatus(mc, resolution, font);
         drawInfo(mc, resolution, font);
         ClickEffect.render(mc, resolution);
     }
 
+    private static List<HudTextModule> enabledHudModules() {
+        int version = AbstractModule.registryVersion();
+        if (version != hudListVersion) {
+            List<HudTextModule> found = new ArrayList<HudTextModule>();
+            for (AbstractModule module : AbstractModule.modules()) {
+                if (module instanceof HudTextModule && module.isEnabled()) {
+                    found.add((HudTextModule) module);
+                }
+            }
+            enabledHudModules = found;
+            hudListVersion = version;
+        }
+        return enabledHudModules;
+    }
+
     private static void drawInfo(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
-        for (AbstractModule module : AbstractModule.modules()) {
-            if (!(module instanceof HudTextModule) || !module.isEnabled()) continue;
-            HudTextModule hud = (HudTextModule) module;
+        for (HudTextModule hud : enabledHudModules()) {
             String value = hud.text(mc);
             if (value.isEmpty()) continue;
             int x = Math.min(resolution.getScaledWidth() - font.getStringWidth(value) - 2,

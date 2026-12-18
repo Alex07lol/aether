@@ -150,8 +150,42 @@ Modules and settings that only repeated built-in Minecraft 1.8.9 options were re
 - **Particles module** (`reduced`, `disabled`): removed. Vanilla has the Particles video setting (All / Decreased / Minimal). The `EffectRendererMixin` particle block and the `particleSetting` override were removed with it.
 - **Performance module** (`renderDistance`, `renderDistanceTier`): removed. Vanilla has the Render Distance slider. The `PerformanceModule.apply` call in `AetherFabricClient.syncSettings` was removed.
 - **Sky Customization `clouds`**: removed. Vanilla has the Clouds video setting. The `applySkyClouds` override and its saved value were removed; stars, sun and moon stay.
-- **FPS Optimizer `fastGraphics`, `useVbo`, `fastLighting`**: removed. These mirrored the vanilla Graphics, Use VBO and Smooth Lighting options. Entity Culling and Memory Cleanup stay.
+- **FPS Optimizer `fastGraphics`, `useVbo`, `fastLighting`**: removed. These mirrored the vanilla Graphics, Use VBO and Smooth Lighting options. Entity Culling stays; Memory Cleanup was later removed because a full garbage collection pauses the game.
 - **Sound Tweaks `players`, `mobs`, `blocks`, `weather`, `music`, `records`**: removed. Vanilla sound options already control player, mob, block, weather, music and jukebox volumes. Finer groups (steps, explosions, containers, portals, menu, notes, bow, fire, liquids, anvils, pickups, experience, fireworks, minecarts) stay.
 
 Fullbright, Hitbox, Chunk Borders, Name Tag and similar modules were kept because they add
 controls or visuals that the vanilla options do not give.
+
+## 7. Performance hot-path fixes and benchmark (2026-12-18)
+
+Code changes:
+
+- `AbstractModule` now keeps a `ConcurrentHashMap` of modules by id, a cached sorted module
+  list, and a per-module setting map. `getModule`, `modules`, `intValue`, `boolValue` and
+  `stringValue` no longer scan lists or sort. A registry version changes when a module is
+  registered, enabled or disabled.
+- `TextureMapMixin` reads the Texture Animations module and its five flags once at the head of
+  `updateAnimations`, not once per atlas sprite. When the module is off, the per-sprite path is
+  one boolean check.
+- `AetherHud` caches the enabled HUD readout list and rebuilds it only when the registry
+  version changes, instead of scanning every module each frame.
+- Motion Blur is off on a fresh install. A saved preference can still turn it on.
+- FPS Optimizer Memory Cleanup was removed (`System.gc()` and its setting/UI button), and the
+  module now only carries the Entity Culling switch. Displaying the module settings UI was
+  updated for the two remaining buttons.
+- `AETHER_BENCH_CFG=off` disables every module; `AETHER_BENCH_CFG=default` applies the shipped
+  default state (only the cosmetic Cape is on). Both profiles are checked before reporting.
+
+Benchmark on the same `aether-autoworld` scene: OpenGL, 1920x1080, 605 chunks, static camera,
+20 seconds per run, 400 FPS samples per run, palindrome order. Results:
+
+| Profile | Runs | Mean | Min | Max |
+| --- | --- | --- | --- | --- |
+| Modules off (`enabled=0`) | 189.7, 188.3 FPS | 189.0 FPS | 184 | 191 |
+| Default profile (`enabled=1`, Cape only, motion blur off) | 190.3, 189.6 FPS | 190.0 FPS | 188 | 191 |
+
+The default profile is within noise of modules off (+0.95 FPS, +0.5%). The old saved test
+config still had motion blur on; isolated benchmark directories apply the profiles explicitly,
+so fresh defaults now match the modules-off baseline. These numbers do not measure the
+hot-path fixes under heavy feature load; they show the new defaults do not add a measurable
+cost on this scene. Result lines are in `bench/aether-hotpaths-20261218-221032/results.txt`.

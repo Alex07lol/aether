@@ -91,11 +91,21 @@ public final class UiBlurRenderer {
         if (framebuffer == null || framebuffer.framebufferTexture == 0) {
             return;
         }
-        if (!ensureTargets(width, height)) {
+        int previousFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        boolean targetsReady;
+        try {
+            targetsReady = ensureTargets(width, height);
+        } finally {
+            // Target creation binds each new FBO and texture. Keep Minecraft's framebuffer
+            // active so the blurred frame returns to the same target as the world frame.
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFbo);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
+        }
+        if (!targetsReady) {
             return;
         }
         float spread = radius * (amount / 100.0F);
-        int previousFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
         GL11.glPushAttrib(ATTRIB_BITS);
         GL11.glMatrixMode(GL11.GL_PROJECTION);
         GL11.glPushMatrix();

@@ -1,7 +1,7 @@
 package dev.aether.fabric;
 
 import dev.aether.fabric.graphics.BlurSettings;
-import dev.aether.fabric.compat.AetherOneConfigEntrypoint;
+import dev.aether.fabric.ui.AetherModsScreen;
 import dev.aether.fabric.effect.AetherModuleEffects;
 import dev.aether.fabric.ui.KeyState;
 import dev.aether.fabric.ui.AetherMainMenuScreen;
@@ -60,6 +60,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new ItemModelCacheModule());
         AbstractModule.registerModule(new EntityTickCullModule());
         AbstractModule.registerModule(new ParticleCullModule());
+        AbstractModule.registerModule(new ModelMemoryModule());
 
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.FPS,
             "hud_fps", "FPS", 1, 2));
@@ -105,6 +106,8 @@ public final class AetherFabricClient implements ClientModInitializer {
             "hud_tnt", "TNT Countdown", 1, 62));
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.REACH,
             "hud_reach", "Reach Display", 1, 65));
+        AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.COMBO,
+            "hud_combo", "Combo Counter", 1, 68));
 
         AbstractModule.registerModule(InterfaceVisibilityModule.scoreboard());
         AbstractModule.registerModule(InterfaceVisibilityModule.bossbar());
@@ -130,19 +133,24 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new NameTagModule());
         AbstractModule.registerModule(new TimeChangerModule());
         AbstractModule.registerModule(new SkyCustomizationModule());
+        AbstractModule.registerModule(new ParticleDetailsModule());
+        AbstractModule.registerModule(new TextureAnimationsModule());
+        AbstractModule.registerModule(new TextureQualityModule());
+        AbstractModule.registerModule(new EdgeSmoothingModule());
+        if (glRendering) {
+            // The screen blur owns OpenGL framebuffers; register it only where its pass runs.
+            AbstractModule.registerModule(new UiBlurModule());
+        }
         CapeModule cape = new CapeModule();
         AbstractModule.registerModule(cape);
         cape.enable();
 
-        if (glRendering) {
-            // Set the OpenGL default before loading preferences so a saved off state wins.
-            motionBlur.enable();
-        }
+        // Motion blur is off on a fresh install; a saved preference still overrides this.
         dev.aether.fabric.config.FabricModuleConfig.load(Minecraft.getMinecraft().mcDataDir);
         syncSettings();
         System.out.println("[Aether] client initialised: renderer="
             + (glRendering ? "OpenGL" : "Vulkan (Astatine)")
-            + " motion blur=" + (glRendering ? "enabled" : "off (needs the GL framebuffer)")
+            + " motion blur=" + (motionBlur.isEnabled() ? "enabled" : "off")
             + " level=" + BlurSettings.level + " strength=" + motionBlur.intValue("strength", 50));
     }
 
@@ -158,8 +166,7 @@ public final class AetherFabricClient implements ClientModInitializer {
     public static void onClientTick(Minecraft mc) {
         dev.aether.fabric.config.FabricModuleConfig.tick();
         syncSettings();
-        // OneConfig can restore the previous vanilla title screen directly, bypassing the
-        // displayGuiScreen mixin that normally replaces it during startup and disconnects.
+        // Recover Aether's title screen after a vanilla screen transition.
         if (mc.currentScreen instanceof GuiMainMenu) {
             mc.displayGuiScreen(new AetherMainMenuScreen());
             return;
@@ -171,7 +178,7 @@ public final class AetherFabricClient implements ClientModInitializer {
             return;
         }
         if (KeyState.pressed(MODULE_SCREEN_KEY)) {
-            AetherOneConfigEntrypoint.open();
+            mc.displayGuiScreen(new AetherModsScreen(null));
             AetherModuleEffects.tick(mc, false);
             return;
         }
@@ -186,7 +193,7 @@ public final class AetherFabricClient implements ClientModInitializer {
 
     /**
      * Opens the module list; every module also owns its own toggle key. Right Shift belongs to
-     * OneConfig also supports its own keybind; Right Ctrl opens Aether's module cards directly.
+     * Right Ctrl opens Aether's independent module cards directly.
      */
     public static final int MODULE_SCREEN_KEY = Keyboard.KEY_RCONTROL;
 

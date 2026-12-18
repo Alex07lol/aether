@@ -1,13 +1,13 @@
 package dev.aether.fabric.debug;
 
-import dev.aether.fabric.compat.AetherOneConfigEntrypoint;
+import dev.aether.fabric.ui.AetherModsScreen;
 import dev.aether.module.AbstractModule;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.ScreenShotHelper;
 
 /**
- * Diagnostics only. With AETHER_PROBE set to {@code modules}, {@code oneconfig} or {@code both},
+ * Diagnostics only. With AETHER_PROBE set to {@code modules} or {@code both},
  * a running client opens that screen a few seconds after start, toggles modules, and writes
  * screenshots into {@code screenshots/} so the UI can be inspected without a human at the
  * keyboard. Inert (one null check per tick) unless the variable is set.
@@ -50,25 +50,42 @@ public final class UiProbe {
         }
 
         if (tick == 80) {
-            openModules(mc);
+            if ("settings".equals(MODE) || "controls".equals(MODE)) {
+                mc.displayGuiScreen(new AetherModsScreen(mc.currentScreen,
+                    AbstractModule.getModule("controls".equals(MODE)
+                        ? "custom_crosshair" : "fps_optimizer")));
+                System.out.println("[Aether][probe] settings screen open");
+            } else openModules(mc);
         } else if (tick == 100) {
             shoot(mc, "modules-1");
         } else if (tick == 115) {
-            toggle(0, 3);
-            toggledOn = true;
+            if ("settings".equals(MODE)) clickFirstSetting(mc);
+            else if ("controls".equals(MODE)) {
+                ((AetherModsScreen) mc.currentScreen).probeClick(750, 170);
+                System.out.println("[Aether][probe] choice dropdown opened");
+            }
+            else { toggle(0, 3); toggledOn = true; }
+        } else if (tick == 125 && "controls".equals(MODE)) {
+            ((AetherModsScreen) mc.currentScreen).probeClick(750, 239);
+            System.out.println("[Aether][probe] shape now: "
+                + AbstractModule.getModule("custom_crosshair").stringValue("shape", "?"));
         } else if (tick == 135) {
             shoot(mc, "modules-2");
         } else if (tick == 150) {
-            if (toggledOn) {
-                toggle(0, 3);
+            if ("settings".equals(MODE)) clickFirstSetting(mc);
+            else if ("controls".equals(MODE)) {
+                ((AetherModsScreen) mc.currentScreen).probeClick(800, 227);
+                System.out.println("[Aether][probe] size now: "
+                    + AbstractModule.getModule("custom_crosshair").intValue("size", -1));
             }
+            else if (toggledOn) toggle(0, 3);
         } else if (tick == 170) {
             shoot(mc, "modules-3");
         } else if (tick == 200 && !"modules".equals(MODE)) {
             mc.displayGuiScreen(null);
-            openOneConfig();
+            openModules(mc);
         } else if (tick == 280 && !"modules".equals(MODE)) {
-            shoot(mc, "oneconfig-1");
+            shoot(mc, "modules-reopen");
         } else if (tick == 300) {
             System.out.println("[Aether][probe] done");
             mc.shutdown();
@@ -78,18 +95,16 @@ public final class UiProbe {
     private static void openModules(Minecraft mc) {
         List<AbstractModule> modules = AbstractModule.modules();
         System.out.println("[Aether][probe] modules registered: " + modules.size());
-        AetherOneConfigEntrypoint.open();
+        mc.displayGuiScreen(new AetherModsScreen(mc.currentScreen));
         System.out.println("[Aether][probe] module screen open: "
             + (mc.currentScreen == null ? "null" : mc.currentScreen.getClass().getName()));
     }
 
-    private static void openOneConfig() {
-        try {
-            AetherOneConfigEntrypoint.open();
-            System.out.println("[Aether][probe] OneConfig open() called");
-        } catch (Throwable error) {
-            System.out.println("[Aether][probe] OneConfig open failed: " + error);
-        }
+    private static void clickFirstSetting(Minecraft mc) {
+        if (!(mc.currentScreen instanceof AetherModsScreen)) return;
+        ((AetherModsScreen) mc.currentScreen).probeClick(924, 170);
+        AbstractModule module = AbstractModule.getModule("fps_optimizer");
+        System.out.println("[Aether][probe] first setting now: " + module.settings().get(0).value());
     }
 
     /** Toggles a run of modules and prints their state so the log and the frame can be compared. */

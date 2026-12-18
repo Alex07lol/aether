@@ -7,47 +7,69 @@ import dev.aether.fabric.config.FabricModuleConfig;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.lwjgl.input.Keyboard;
 
 /**
  * Base class for all modules. Owns the module state, its settings, and the registry the client
  * initializer and the render sync use to find a module by id.
+ * <p>
+ * Render hot paths call {@link #getModule(String)} and setting readers many times per frame.
+ * The registry keeps a map by id and a pre-sorted snapshot, and every module keeps a setting map,
+ * so those calls do no list scans and no sorting.
  */
 public abstract class AbstractModule implements ClientModule {
     private final ModuleMetadata metadata;
     private final List<Setting<?>> settings = new ArrayList<Setting<?>>();
-    private ModuleState state = ModuleState.DISABLED;
+    private final Map<String, Setting<?>> settingsById = new HashMap<String, Setting<?>>();
+    private volatile ModuleState state = ModuleState.DISABLED;
 
     private static final List<AbstractModule> REGISTERED_MODULES =
-        Collections.synchronizedList(new ArrayList<AbstractModule>());
+        new ArrayList<AbstractModule>();
+    private static final Map<String, AbstractModule> MODULES_BY_ID =
+        new ConcurrentHashMap<String, AbstractModule>();
+    private static volatile List<AbstractModule> sortedModules = Collections.emptyList();
+    private static volatile int registryVersion;
 
     protected AbstractModule(ModuleMetadata metadata) {
         this.metadata = metadata;
-        REGISTERED_MODULES.add(this);
+        registerModule(this);
     }
 
-    public static void registerModule(AbstractModule module) {
-        if (module != null && !REGISTERED_MODULES.contains(module)) {
-            REGISTERED_MODULES.add(module);
+    public static synchronized void registerModule(AbstractModule module) {
+        if (module == null || REGISTERED_MODULES.contains(module)) {
+            return;
         }
-    }
-
-    /** Snapshot of every registered module, category then name order (for the module screen and HUD). */
-    public static List<AbstractModule> modules() {
-        List<AbstractModule> copy;
-        synchronized (REGISTERED_MODULES) {
-            copy = new ArrayList<AbstractModule>(REGISTERED_MODULES);
-        }
-        Collections.sort(copy, new java.util.Comparator<AbstractModule>() {
+        REGISTERED_MODULES.add(module);
+        MODULES_BY_ID.putIfAbsent(module.metadata().id(), module);
+        List<AbstractModule> copy = new ArrayList<AbstractModule>(REGISTERED_MODULES);
+        Collections.sort(copy, new Comparator<AbstractModule>() {
             @Override
             public int compare(AbstractModule a, AbstractModule b) {
                 int byCategory = a.metadata().category().compareTo(b.metadata().category());
                 return byCategory != 0 ? byCategory : a.metadata().name().compareTo(b.metadata().name());
             }
         });
-        return copy;
+        sortedModules = Collections.unmodifiableList(copy);
+        registryVersion++;
+    }
+
+    /**
+     * Snapshot of every registered module, category then name order. The list is built once
+     * when a module is registered, so calling this per frame does no sorting or copying.
+     */
+    public static List<AbstractModule> modules() {
+        return sortedModules;
+    }
+
+    /** Changes whenever a module is registered, enabled or disabled. */
+    public static int registryVersion() {
+        return registryVersion;
     }
 
     /** The key that toggles this module, or {@link Keyboard#KEY_NONE} when it has none. */
@@ -71,12 +93,7 @@ public abstract class AbstractModule implements ClientModule {
     }
 
     public static AbstractModule getModule(String id) {
-        for (AbstractModule module : REGISTERED_MODULES) {
-            if (module.metadata().id().equals(id)) {
-                return module;
-            }
-        }
-        return null;
+        return id == null ? null : MODULES_BY_ID.get(id);
     }
 
     public ModuleMetadata metadata() {
@@ -113,27 +130,22 @@ public abstract class AbstractModule implements ClientModule {
     /** Writes an integer setting and marks the config dirty when the value changes. */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void setNumberValue(String id, int value) {
-        for (Setting<?> setting : settings) {
-            if (setting.id().equals(id) && setting.value() instanceof Number) {
-                ((Setting) setting).setValue(Integer.valueOf(value));
-                FabricModuleConfig.changed();
-                return;
-            }
+        Setting setting = settingsById.get(id);
+        if (setting != null && setting.value() instanceof Number) {
+            setting.setValue(Integer.valueOf(value));
+            FabricModuleConfig.changed();
         }
     }
 
     private Object rawValue(String id) {
-        for (Setting<?> setting : settings) {
-            if (setting.id().equals(id)) {
-                return setting.value();
-            }
-        }
-        return null;
+        Setting<?> setting = id == null ? null : settingsById.get(id);
+        return setting == null ? null : setting.value();
     }
 
     public void enable() {
         if (state != ModuleState.ENABLED) {
             state = ModuleState.ENABLED;
+            registryVersion++;
             onEnable();
             FabricModuleConfig.changed();
         }
@@ -142,6 +154,7 @@ public abstract class AbstractModule implements ClientModule {
     public void disable() {
         if (state != ModuleState.DISABLED) {
             state = ModuleState.DISABLED;
+            registryVersion++;
             onDisable();
             FabricModuleConfig.changed();
         }
@@ -153,6 +166,7 @@ public abstract class AbstractModule implements ClientModule {
 
     protected final void addSetting(Setting<?> setting) {
         settings.add(setting);
+        settingsById.put(setting.id(), setting);
     }
 
     protected final Setting<Boolean> addBool(String id, String label, boolean defaultValue) {

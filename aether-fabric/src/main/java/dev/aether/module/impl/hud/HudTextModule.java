@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.network.NetworkPlayerInfo;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.item.EntityTNTPrimed;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
@@ -23,7 +24,7 @@ import org.lwjgl.input.Mouse;
 public final class HudTextModule extends AbstractModule {
     public enum Kind { FPS, COORDINATES, SPEED, MEMORY, CLOCK, DIRECTION, PING, SERVER,
         KEYSTROKES, CPS, POTIONS, ARMOR, DAY, BLOCK, TARGET, MOUSE,
-        SATURATION, POTION_COUNT, ITEMS, STOPWATCH, TNT, REACH }
+        SATURATION, POTION_COUNT, ITEMS, STOPWATCH, TNT, REACH, COMBO }
 
     private static final DateTimeFormatter CLOCK_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
     private static final String[] DIRECTIONS = {"South", "West", "North", "East"};
@@ -33,6 +34,8 @@ public final class HudTextModule extends AbstractModule {
     private boolean leftDown;
     private boolean rightDown;
     private long stopwatchBase;
+    private int comboCount;
+    private long lastComboMillis;
 
     public HudTextModule(Kind kind, String id, String name, int xPercent, int yPercent) {
         super(ModuleMetadata.builder(id, name).category(ModuleCategory.HUD)
@@ -44,11 +47,29 @@ public final class HudTextModule extends AbstractModule {
             .description("Distance from the top edge, as a screen percentage");
         addColor("color", "Text Color", 0xFFFFFFFF);
         addBool("background", "Background", false);
+        if (kind == Kind.COMBO) {
+            addNumber("resetMillis", "Reset Delay", 2000, 250, 5000, 250)
+                .description("Time between attacks before the combo returns to zero");
+        }
     }
 
     @Override
     protected void onDisable() {
         stopwatchBase = 0L;
+        comboCount = 0;
+        lastComboMillis = 0L;
+    }
+
+    /** Counts consecutive attacks on living targets while the HUD module is enabled. */
+    public static void onAttack(Entity target) {
+        AbstractModule module = AbstractModule.getModule("hud_combo");
+        if (!(module instanceof HudTextModule) || !module.isEnabled()
+            || !(target instanceof EntityLivingBase)) return;
+        HudTextModule counter = (HudTextModule) module;
+        long now = System.currentTimeMillis();
+        counter.comboCount = now - counter.lastComboMillis <= counter.intValue("resetMillis", 2000)
+            ? counter.comboCount + 1 : 1;
+        counter.lastComboMillis = now;
     }
 
     public String text(Minecraft mc) {
@@ -170,6 +191,11 @@ public final class HudTextModule extends AbstractModule {
                 double distance = mc.thePlayer.getPositionEyes(1.0F).distanceTo(reachHit.hitVec);
                 return String.format(Locale.ROOT, "Reach  %.2f", distance);
             }
+            case COMBO:
+                if (System.currentTimeMillis() - lastComboMillis > intValue("resetMillis", 2000)) {
+                    comboCount = 0;
+                }
+                return "Combo  " + comboCount;
             default:
                 return "";
         }

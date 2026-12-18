@@ -30,6 +30,10 @@ public class SkyCustomizationModule extends AbstractModule {
             .description("Toggle the sun");
         addBool("moon", "Show Moon", true)
             .description("Toggle the moon");
+        addBool("precipitation", "Show Rain and Snow", true)
+            .description("Render rain and snow while keeping their game effects");
+        addBool("fog", "Show Fog", true)
+            .description("Render distance, underwater and lava fog");
         addKeybind("keybind", "Keybind", Keyboard.KEY_O);
     }
 

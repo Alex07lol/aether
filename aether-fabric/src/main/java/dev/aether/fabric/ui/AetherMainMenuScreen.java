@@ -181,7 +181,7 @@ public final class AetherMainMenuScreen extends GuiScreen {
         });
         add(390, 446, 21, 21, Kind.MODS, iconTex, iconHoverTex, iconModsTex, new Runnable() {
             public void run() {
-                dev.aether.fabric.compat.AetherOneConfigEntrypoint.open();
+                mc.displayGuiScreen(new AetherModsScreen(AetherMainMenuScreen.this));
             }
         });
         add(415, 446, 21, 21, Kind.PACKS, iconTex, iconHoverTex, iconPacksTex, new Runnable() {
@@ -855,7 +855,7 @@ public final class AetherMainMenuScreen extends GuiScreen {
             return;
         }
         if (typedChar == 'm' || typedChar == 'M') {
-            dev.aether.fabric.compat.AetherOneConfigEntrypoint.open();
+            mc.displayGuiScreen(new AetherModsScreen(AetherMainMenuScreen.this));
         }
     }
 

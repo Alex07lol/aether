@@ -1,6 +1,7 @@
 package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.effect.HitEffects;
+import dev.aether.module.impl.hud.HudTextModule;
 import net.minecraft.client.multiplayer.PlayerControllerMP;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
@@ -16,5 +17,6 @@ public abstract class PlayerControllerMPMixin {
     @Inject(method = "attackEntity", at = @At("HEAD"), require = 1)
     private void aether$hitEffects(EntityPlayer player, Entity target, CallbackInfo ci) {
         HitEffects.onAttack(target);
+        HudTextModule.onAttack(target);
     }
 }

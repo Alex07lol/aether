@@ -3,6 +3,7 @@ package dev.aether.fabric.mixin;
 import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.graphics.BlurRenderer;
 import dev.aether.fabric.graphics.UiBlurRenderer;
+import dev.aether.fabric.graphics.EdgeSmoothingRenderer;
 import dev.aether.fabric.effect.AetherModuleEffects;
 import dev.aether.fabric.effect.NameTagRenderer;
 import dev.aether.fabric.effect.ChunkBordersRenderer;
@@ -12,10 +13,12 @@ import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.effect.SmoothFov;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.NoHurtCamModule;
+import dev.aether.module.impl.graphics.SkyCustomizationModule;
 import dev.aether.module.impl.movement.ZoomModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.renderer.EntityRenderer;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.entity.Entity;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
@@ -31,6 +34,20 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(EntityRenderer.class)
 public abstract class EntityRendererMixin {
+
+    @Inject(method = "renderRainSnow(F)V", at = @At("HEAD"), cancellable = true, require = 1)
+    private void aether$hidePrecipitation(float partialTicks, CallbackInfo ci) {
+        AbstractModule sky = AbstractModule.getModule(SkyCustomizationModule.ID);
+        if (sky != null && sky.isEnabled() && !sky.boolValue("precipitation", true)) ci.cancel();
+    }
+
+    @Inject(method = "setupFog(IF)V", at = @At("RETURN"), require = 1)
+    private void aether$hideFog(int startCoords, float partialTicks, CallbackInfo ci) {
+        AbstractModule sky = AbstractModule.getModule(SkyCustomizationModule.ID);
+        if (sky != null && sky.isEnabled() && !sky.boolValue("fog", true)) {
+            GlStateManager.disableFog();
+        }
+    }
 
     /** Logged once so a client run shows the hook actually resolved and fired. */
     private static boolean hookLogged;
@@ -137,6 +154,7 @@ public abstract class EntityRendererMixin {
         }
         if (AetherFabricClient.isGlRendering()) {
             Minecraft mc = Minecraft.getMinecraft();
+            EdgeSmoothingRenderer.render(mc);
             BlurRenderer.render(mc);
             UiBlurRenderer.render(mc);
         }

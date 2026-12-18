@@ -12,9 +12,6 @@
   "entrypoints": {
     "client": [
       "dev.aether.fabric.AetherFabricClient"
-    ],
-    "oneconfig:config": [
-      "dev.aether.fabric.compat.AetherOneConfigEntrypoint"
     ]
   },
   "mixins": [
@@ -23,7 +20,6 @@
   "accessWidener": "aether.accesswidener",
   "depends": {
     "fabricloader": ">=0.15.0",
-    "minecraft": "1.8.9",
-    "oneconfig": ">=1.10.4"
+    "minecraft": "1.8.9"
   }
 }

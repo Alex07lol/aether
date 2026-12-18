@@ -7,11 +7,11 @@ import dev.aether.module.ClientModule.ModuleMetadata;
 import org.lwjgl.input.Keyboard;
 
 /**
- * FPS Optimizer module - performance helpers that vanilla does not have.
+ * FPS Optimizer module - entity culling switch shared with the Entity Culling module.
  * <p>
- * Entity Culling skips non-player entities outside the view cone. Memory Cleanup asks Java to
- * collect memory when more than 70 percent of the heap is used, at most once every 45 seconds.
- * Graphics, VBO, smooth lighting and render distance stay in the vanilla video settings.
+ * Entity Culling skips non-player entities outside the view cone. Graphics, VBO, smooth
+ * lighting and render distance stay in the vanilla video settings. There is no automatic
+ * garbage collection: it stops the game while the heap is collected.
  */
 public class FpsOptimizerModule extends AbstractModule {
 
@@ -20,13 +20,11 @@ public class FpsOptimizerModule extends AbstractModule {
     public FpsOptimizerModule() {
         super(ModuleMetadata.builder(ID, "FPS Optimizer")
             .category(ModuleCategory.PERFORMANCE)
-            .description("Performance switches: entity culling and memory cleanup")
+            .description("Entity culling switch for the FPS Optimizer group")
             .build());
 
         addBool("entityCulling", "Entity Culling", true)
             .description("Skip non-player entities outside the view cone");
-        addBool("memoryCleanup", "Memory Cleanup", false)
-            .description("Run a memory cleanup when more than 70 percent of the heap is used");
         addKeybind("keybind", "Keybind", Keyboard.KEY_Z);
     }
 }

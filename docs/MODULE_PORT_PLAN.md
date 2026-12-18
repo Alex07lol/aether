@@ -536,3 +536,13 @@ Removed the Particles module, the Performance module, Sky Customization `clouds`
 `music`/`records` groups. These repeated vanilla video and sound options. Removed
 `EffectRendererMixin` and documented the removal in `docs/MODULE_COMPARISON.md` section 6.
 Build passed and the standalone client started with no mixin errors.
+
+## 2026-12-18 - Performance hot-path fixes and benchmark
+
+Cached module lookup by id, the sorted module list and per-module settings; cached Texture
+Animations flags once per atlas update instead of per sprite; cached the enabled HUD list;
+turned Motion Blur off on a fresh install; removed FPS Optimizer Memory Cleanup and
+`System.gc()`. Added deterministic `off` and `default` profiles to the benchmark. AETHER_BENCH
+on the same static scene (1920x1080, 605 chunks, 20 s runs) gave modules off 189.0 FPS mean
+(189.7, 188.3) and default profile 190.0 FPS mean (190.3, 189.6), within noise. Docs updated in
+`docs/MODULE_COMPARISON.md` section 7.
