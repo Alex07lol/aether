@@ -1,0 +1,4 @@
+=== Aether Module Manager - Last Change ===
+Timestamp: 2026-07-17 07:38:00
+Action:    Eliminated classpath conflicts between obfuscated universal jars and deobfuscated compile stubs to ensure clean standalone CI builds on GitHub Actions
+============================================

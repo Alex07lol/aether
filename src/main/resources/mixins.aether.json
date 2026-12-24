@@ -1,0 +1,18 @@
+{
+  "required": false,
+  "minVersion": "0.7",
+  "package": "dev.aether.forge189.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "refmap": "mixins.aether.refmap.json",
+  "client": [
+    "EntityMixin",
+    "EntityRendererMixin",
+    "ItemRendererMixin",
+    "MouseHelperMixin",
+    "RendererLivingEntityMixin",
+    "WorldMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
