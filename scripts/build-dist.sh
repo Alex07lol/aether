@@ -46,11 +46,12 @@ cp "$GRADLE_CACHE/modules-2/files-2.1/net.ornithemc/calamus-intermediary-gen2/1.
    "$DIST/lib/"
 
 echo "extracting LWJGL natives..."
-LWJGL_NATIVES_JAR="$GRADLE_CACHE/modules-2/files-2.1/org.lwjgl.lwjgl/lwjgl-platform/2.9.3/"*"/lwjgl-platform-2.9.3-natives-windows.jar"
+LWJGL_NATIVES_JAR="$(find "$GRADLE_CACHE/modules-2/files-2.1/org.lwjgl.lwjgl/lwjgl-platform/2.9.3" -name 'lwjgl-platform-2.9.3-natives-windows.jar' | head -1)"
+LWJGL_NATIVES_WIN="$(cygpath -w "$LWJGL_NATIVES_JAR" 2>/dev/null || printf '%s' "$LWJGL_NATIVES_JAR")"
 NATIVES_TMP="$DIST/natives/.extract"
 rm -rf "$NATIVES_TMP"
 mkdir -p "$NATIVES_TMP"
-( cd "$NATIVES_TMP" && jar xf $LWJGL_NATIVES_JAR )
+( cd "$NATIVES_TMP" && jar xf "$LWJGL_NATIVES_WIN" )
 find "$NATIVES_TMP" -type f -exec cp {} "$DIST/natives/" \;
 rm -rf "$NATIVES_TMP"
 
