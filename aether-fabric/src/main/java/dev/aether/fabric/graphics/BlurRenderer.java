@@ -28,11 +28,10 @@ public final class BlurRenderer {
         | GL11.GL_TRANSFORM_BIT | GL11.GL_LIGHTING_BIT | GL11.GL_FOG_BIT
         | GL11.GL_SCISSOR_BIT | GL11.GL_VIEWPORT_BIT;
 
-    // Float history path: one 8-bit scene copy plus two RGBA16F history textures.
+    // Float history path: one 8-bit scene copy plus one RGBA16F history texture.
     private static int sceneTexture;
-    private static final int[] historyTexture = new int[2];
-    private static final int[] historyFbo = new int[2];
-    private static int current;
+    private static int historyTexture;
+    private static int historyFbo;
     private static boolean fboTried;
     private static boolean fboOk;
 
@@ -47,7 +46,9 @@ public final class BlurRenderer {
     private static Object lastPlayer;
     private static Object lastWorld;
 
+    private static final boolean TEST = System.getenv("AETHER_BLUR_TEST") != null;
     private static boolean testDone;
+    private static boolean failed;
 
     private BlurRenderer() {
     }
@@ -118,10 +119,10 @@ public final class BlurRenderer {
      * rendered and before the HUD is drawn.
      */
     public static void render(Minecraft mc) {
-        if (!BlurSettings.enabled) {
+        if (!BlurSettings.enabled || failed) {
             return;
         }
-        if (System.getenv("AETHER_BLUR_TEST") != null && !testDone) {
+        if (TEST && !testDone) {
             runSelfTest(mc);
             return;
         }
@@ -146,7 +147,7 @@ public final class BlurRenderer {
             if (width <= 0 || height <= 0) {
                 return;
             }
-            boolean first = !hasHistory;
+            boolean first = !hasHistory || width != textureWidth || height != textureHeight;
             double dt = lastBlendNanos == 0L
                 ? AlphaMath.referenceDt(BlurSettings.referenceFps, 1)
                 : (now - lastBlendNanos) / 1_000_000_000.0;
@@ -155,9 +156,11 @@ public final class BlurRenderer {
                 AlphaMath.frameWeight(BlurSettings.level, BlurSettings.mode), dt, BlurSettings.referenceFps);
             process(width, height, keep, first);
             hasHistory = true;
+            if (dev.aether.fabric.debug.UiProbe.HOOKS) dev.aether.fabric.debug.UiProbe.hit("motion blur");
         } catch (Throwable t) {
             // Never let a post-processing pass break the client: turn it off and drop the buffers.
-            BlurSettings.enabled = false;
+            failed = true;
+            System.err.println("[Aether] Motion blur disabled: " + t);
             release();
         }
     }
@@ -168,6 +171,7 @@ public final class BlurRenderer {
             fallbackTexture = 0;
         }
         deleteFbo();
+        lastWorld = lastPlayer = null;
         hasHistory = false;
         lastBlendNanos = 0L;
         textureWidth = -1;
@@ -197,7 +201,7 @@ public final class BlurRenderer {
         if (fboTried && !fboOk) {
             return false;
         }
-        if (historyFbo[0] != 0 && width == textureWidth && height == textureHeight) {
+        if (historyFbo != 0 && width == textureWidth && height == textureHeight) {
             return true;
         }
         int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
@@ -205,21 +209,18 @@ public final class BlurRenderer {
         try {
             deleteFbo();
             sceneTexture = makeTexture(width, height, GL11.GL_RGBA8, GL11.GL_UNSIGNED_BYTE);
-            for (int i = 0; i < 2; i++) {
-                historyTexture[i] = makeTexture(width, height, GL30.GL_RGBA16F, GL11.GL_FLOAT);
-                historyFbo[i] = GL30.glGenFramebuffers();
-                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, historyFbo[i]);
-                GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D, historyTexture[i], 0);
-                int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
-                if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                    fboTried = true;
-                    fboOk = false;
-                    deleteFbo();
-                    return false;
-                }
+            historyTexture = makeTexture(width, height, GL30.GL_RGBA16F, GL11.GL_FLOAT);
+            historyFbo = GL30.glGenFramebuffers();
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, historyFbo);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                GL11.GL_TEXTURE_2D, historyTexture, 0);
+            int status = GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER);
+            if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                fboTried = true;
+                fboOk = false;
+                deleteFbo();
+                return false;
             }
-            current = 0;
             fboTried = true;
             fboOk = true;
             textureWidth = width;
@@ -239,6 +240,7 @@ public final class BlurRenderer {
     private static int makeTexture(int width, int height, int internalFormat, int type) {
         int id = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
@@ -249,21 +251,18 @@ public final class BlurRenderer {
     }
 
     private static void deleteFbo() {
-        for (int i = 0; i < 2; i++) {
-            if (historyFbo[i] != 0) {
-                GL30.glDeleteFramebuffers(historyFbo[i]);
-            }
-            historyFbo[i] = 0;
-            if (historyTexture[i] != 0) {
-                GL11.glDeleteTextures(historyTexture[i]);
-            }
-            historyTexture[i] = 0;
+        if (historyFbo != 0) {
+            GL30.glDeleteFramebuffers(historyFbo);
         }
+        historyFbo = 0;
+        if (historyTexture != 0) {
+            GL11.glDeleteTextures(historyTexture);
+        }
+        historyTexture = 0;
         if (sceneTexture != 0) {
             GL11.glDeleteTextures(sceneTexture);
         }
         sceneTexture = 0;
-        current = 0;
     }
 
     /** {@code history = history * keep + frame * (1 - keep)}, then show the history. */
@@ -275,7 +274,7 @@ public final class BlurRenderer {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, sceneTexture);
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
 
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, historyFbo[current]);
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, historyFbo);
             GL11.glViewport(0, 0, width, height);
             if (first) {
                 GL11.glDisable(GL11.GL_BLEND);
@@ -289,7 +288,7 @@ public final class BlurRenderer {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFbo);
             GL11.glViewport(0, 0, width, height);
             GL11.glDisable(GL11.GL_BLEND);
-            drawQuad(historyTexture[current], 1.0F, 1.0F);
+            drawQuad(historyTexture, 1.0F, 1.0F);
         } finally {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFbo);
             endPass();
@@ -350,6 +349,7 @@ public final class BlurRenderer {
         if (width == textureWidth && height == textureHeight) {
             return;
         }
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);

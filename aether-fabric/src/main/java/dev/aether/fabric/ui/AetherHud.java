@@ -1,6 +1,6 @@
 package dev.aether.fabric.ui;
 
-import dev.aether.fabric.effect.ClickEffect;
+import dev.aether.fabric.effect.CpsCounter;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.CustomCrosshairModule;
 import dev.aether.module.impl.hud.HudTextModule;
@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.ScaledResolution;
+import org.lwjgl.input.Mouse;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -41,7 +42,6 @@ public final class AetherHud {
 
         drawToggleStatus(mc, resolution, font);
         drawInfo(mc, resolution, font);
-        ClickEffect.render(mc, resolution);
     }
 
     private static List<HudTextModule> enabledHudModules() {
@@ -61,6 +61,10 @@ public final class AetherHud {
 
     private static void drawInfo(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
         for (HudTextModule hud : enabledHudModules()) {
+            if (hud.kind() == HudTextModule.Kind.KEYSTROKES) {
+                drawKeystrokes(mc, hud, resolution, font);
+                continue;
+            }
             String value = hud.text(mc);
             if (value.isEmpty()) continue;
             int x = Math.min(resolution.getScaledWidth() - font.getStringWidth(value) - 2,
@@ -75,6 +79,39 @@ public final class AetherHud {
             }
             font.drawStringWithShadow(value, x, y, hud.intValue("color", 0xFFFFFFFF));
         }
+    }
+
+    private static void drawKeystrokes(Minecraft mc, HudTextModule hud, ScaledResolution resolution,
+                                      FontRenderer font) {
+        // Keep a 2 px margin on the right and bottom edges when the grid is clamped there.
+        int boxX = Math.min(resolution.getScaledWidth() - 78,
+            resolution.getScaledWidth() * hud.intValue("xPercent", 100) / 100);
+        int boxY = Math.min(resolution.getScaledHeight() - 94,
+            resolution.getScaledHeight() * hud.intValue("yPercent", 100) / 100);
+        boxX = Math.max(2, boxX);
+        boxY = Math.max(2, boxY);
+        int color = hud.intValue("color", 0xFFFFFFFF);
+        int idle = hud.boolValue("background", false) ? 0xAA061D35 : 0x66061D35;
+        int active = 0xCC3A7BD5;
+        drawKey(font, "W", boxX + 25, boxY, 24, 24, mc.gameSettings.keyBindForward.isKeyDown(), idle, active, color);
+        drawKey(font, "A", boxX, boxY + 25, 24, 24, mc.gameSettings.keyBindLeft.isKeyDown(), idle, active, color);
+        drawKey(font, "S", boxX + 25, boxY + 25, 24, 24, mc.gameSettings.keyBindBack.isKeyDown(), idle, active, color);
+        drawKey(font, "D", boxX + 50, boxY + 25, 24, 24, mc.gameSettings.keyBindRight.isKeyDown(), idle, active, color);
+        drawKey(font, "SPACE", boxX, boxY + 50, 74, 20, mc.gameSettings.keyBindJump.isKeyDown(), idle, active, color);
+        if (hud.boolValue("mouseButtons", true)) {
+            boolean showCps = hud.boolValue("showCps", true);
+            String left = "LMB" + (showCps ? " " + CpsCounter.left() : "");
+            String right = "RMB" + (showCps ? " " + CpsCounter.right() : "");
+            drawKey(font, left, boxX, boxY + 72, 36, 20, Mouse.isButtonDown(0), idle, active, color);
+            drawKey(font, right, boxX + 38, boxY + 72, 36, 20, Mouse.isButtonDown(1), idle, active, color);
+        }
+    }
+
+    private static void drawKey(FontRenderer font, String label, int x, int y, int width, int height,
+                                boolean pressed, int idle, int active, int textColor) {
+        Gui.drawRect(x, y, x + width, y + height, pressed ? active : idle);
+        font.drawStringWithShadow(label, x + (width - font.getStringWidth(label)) / 2,
+            y + (height - 8) / 2, textColor);
     }
 
     private static void drawToggleStatus(Minecraft mc, ScaledResolution resolution, FontRenderer font) {

@@ -22,19 +22,18 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' asset: http://asset.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' asset: http://asset.localhost"
+      "csp": "default-src 'self' asset: http://asset.localhost; img-src 'self' asset: http://asset.localhost data: https://mc-heads.net; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' asset: http://asset.localhost"
     }
   },
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "resources": {
-      "../../dist/AetherClient/lib/*": "lib/",
-      "../../dist/AetherClient/assets/": "assets/",
-      "../../dist/AetherClient/natives/": "natives/",
-      "../../dist/AetherClient/mods/": "mods/",
-      "../../dist/AetherClient/mods-disabled/": "mods-disabled/"
-    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
     "shortDescription": "Aether Minecraft Launcher"
   }
 }

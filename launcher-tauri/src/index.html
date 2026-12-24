@@ -10,16 +10,43 @@
   <body>
     <div class="app">
       <header class="topbar" id="topbar" data-tauri-drag-region>
-        <div class="brand" data-tauri-drag-region><img src="./assets/aether-emblem.png" alt="" data-tauri-drag-region /><span data-tauri-drag-region>Aether</span></div>
+        <div class="brand"><img src="./assets/aether-emblem.png" alt="" /><span>Aether</span></div>
         <nav aria-label="Main navigation">
           <button class="nav-button active" data-page="home">Home</button>
           <button class="nav-button" data-page="servers">Servers</button>
           <button class="nav-button" data-page="settings">Settings</button>
           <button class="nav-button" data-page="about">About</button>
         </nav>
-        <div class="window-controls">
-          <button id="minimize" aria-label="Minimize">−</button>
-          <button id="close" aria-label="Close">×</button>
+        <div class="topbar-right">
+          <div class="account-wrap dropdown" id="account-dropdown">
+            <button type="button" class="dropdown-trigger account-trigger" aria-label="Account menu" aria-haspopup="listbox" aria-expanded="false">
+              <span class="skin-head" id="header-skin" aria-hidden="true"></span>
+              <span class="account-trigger-name" id="header-account-name">Player</span>
+              <span class="chevron" aria-hidden="true"></span>
+            </button>
+            <div class="dropdown-menu account-menu" role="listbox" aria-label="Accounts" hidden>
+              <div class="account-editor">
+                <div class="account-name-row">
+                  <img class="account-offline-icon" src="./assets/cloud-off.svg" alt="Offline" />
+                  <input id="offline-name-input" class="text-input account-name-input" placeholder="Player name" aria-label="Offline player name" maxlength="16" autocomplete="off" spellcheck="false" />
+                </div>
+                <button type="button" class="soft-button account-add-offline" id="add-offline-account">Add offline</button>
+              </div>
+              <button type="button" class="account-microsoft" id="add-microsoft-account">
+                <img src="./assets/microsoft.svg" alt="" />
+                <span>Add Microsoft account</span>
+              </button>
+              <div class="account-list-wrap">
+                <p class="account-list-title">Accounts</p>
+                <div id="account-list" role="group" aria-label="Saved accounts"></div>
+                <p id="account-menu-status" class="account-menu-status" aria-live="polite"></p>
+              </div>
+            </div>
+          </div>
+          <div class="window-controls">
+            <button id="minimize" aria-label="Minimize">−</button>
+            <button id="close" aria-label="Close">×</button>
+          </div>
         </div>
       </header>
 
@@ -67,7 +94,7 @@
           </div>
           <div class="settings-list">
             <div class="setting-row">
-              <div><h2>Java runtime</h2><p>Select an installed Java 17+ runtime.</p></div>
+              <div><h2>Java runtime</h2><p>Select a Java 25+ runtime. The client package includes a bundled runtime.</p></div>
               <div class="dropdown java-dropdown" data-select="java-select">
                 <select id="java-select" class="native-select" aria-hidden="true" tabindex="-1"></select>
                 <button type="button" class="dropdown-trigger select-input" aria-label="Java runtime" aria-haspopup="listbox" aria-expanded="false"><span class="dropdown-label">Choose a Java runtime</span><span class="chevron" aria-hidden="true"></span></button>
@@ -98,10 +125,6 @@
               </div>
             </div>
             <div class="setting-row">
-              <div><h2>Player name</h2><p>Used for offline play.</p></div>
-              <input id="username" class="text-input username-input" maxlength="16" />
-            </div>
-            <div class="setting-row">
               <div><h2>Safe mode</h2><p>Start with Aether modules disabled.</p></div>
               <label class="switch"><input id="safe-mode" type="checkbox" /><span></span></label>
             </div>
@@ -121,10 +144,23 @@
           </div>
           <div class="about-side">
             <h2>Installation</h2><p id="install-path">Loading install information…</p><p id="install-status" class="inline-status"></p>
-            <button class="soft-button" id="verify-install">Verify game files</button>
+            <div class="install-actions"><button class="soft-button" id="verify-install">Verify game files</button><button class="soft-button" id="install-client">Download / repair client</button></div>
           </div>
         </section>
       </main>
+      <dialog id="accounts" aria-labelledby="accounts-heading">
+        <header><h2 id="accounts-heading">Add Microsoft account</h2><button class="soft-button" id="accounts-close">Close</button></header>
+        <p id="login-status" aria-live="polite"></p>
+        <div id="login-progress" hidden>
+          <input id="login-link" class="text-input" aria-label="Microsoft sign-in link" readonly hidden />
+          <button class="soft-button" id="copy-link" hidden>Copy link</button>
+          <button class="soft-button" id="cancel-login">Cancel</button>
+        </div>
+        <section id="login-options">
+          <div class="login-actions"><button class="soft-button" id="browser-login">Sign in with Brave</button><button class="soft-button" id="device-login">Use device code</button></div>
+          <label><input type="checkbox" id="remember-login" checked /> Remember this account on this PC</label>
+        </section>
+      </dialog>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </div>
     <script src="./app.js" type="module"></script>

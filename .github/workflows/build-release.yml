@@ -1,0 +1,95 @@
+name: Build & Release Aether Launcher
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example v2.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    name: Build launcher and client release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: launcher-tauri/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Fabric client mod
+        shell: bash
+        working-directory: aether-fabric
+        run: ./gradlew build downloadAssets --console=plain
+
+      - name: Install launcher dependencies
+        shell: bash
+        working-directory: launcher-tauri
+        run: npm ci
+
+      - name: Stage client runtime
+        shell: bash
+        env:
+          AETHER_SKIP_LAUNCHER_BUILD: '1'
+        run: sh scripts/build-dist.sh
+
+      - name: Build launcher executable
+        shell: bash
+        working-directory: launcher-tauri
+        run: npm run tauri -- build --no-bundle
+
+      - name: Package release assets
+        shell: bash
+        run: python scripts/package-release.py
+
+      - name: Verify release assets
+        shell: bash
+        run: |
+          unzip -tq dist/release/AetherClient-win64.zip
+          cd dist/release
+          sha256sum -c AetherClient-win64.zip.sha256
+          test -s AetherLauncher.exe
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aether-windows-release
+          path: dist/release/*
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: Aether Launcher ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            dist/release/AetherLauncher.exe
+            dist/release/AetherClient-win64.zip
+            dist/release/AetherClient-win64.zip.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

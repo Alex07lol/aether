@@ -15,12 +15,12 @@ public final class AtlasAnisotropy {
     private AtlasAnisotropy() {}
 
     public static boolean isSupported() {
-        return AetherFabricClient.isGlRendering() && Display.isCreated()
-            && GLContext.getCapabilities().GL_EXT_texture_filter_anisotropic;
+        return maxSupported() > 1;
     }
 
     public static int maxSupported() {
-        if (!isSupported()) return 1;
+        if (AetherFabricClient.isGlRendering() && (!Display.isCreated()
+            || !GLContext.getCapabilities().GL_EXT_texture_filter_anisotropic)) return 1;
         return Math.max(1, Math.min(16,
             (int) GL11.glGetFloat(EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
     }
@@ -34,15 +34,21 @@ public final class AtlasAnisotropy {
     }
 
     public static void apply(TextureMap atlas) {
-        if (!isSupported()) return;
+        int maximum = maxSupported();
+        if (maximum <= 1) return;
         AbstractModule module = AbstractModule.getModule(TextureQualityModule.ID);
         int requested = module != null && module.isEnabled()
             ? module.intValue("anisotropy", 1) : 1;
-        float level = Math.max(1.0f, Math.min(requested, maxSupported()));
+        float level = Math.max(1.0f, Math.min(requested, maximum));
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, atlas.getGlTextureId());
-        GL11.glTexParameterf(GL11.GL_TEXTURE_2D,
-            EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT, level);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+        try {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, atlas.getGlTextureId());
+            GL11.glTexParameterf(GL11.GL_TEXTURE_2D,
+                EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT, level);
+            if (dev.aether.fabric.debug.UiProbe.HOOKS)
+                dev.aether.fabric.debug.UiProbe.hit("atlas filter " + level + "x");
+        } finally {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+        }
     }
 }

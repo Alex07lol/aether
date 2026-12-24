@@ -2,22 +2,409 @@
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     env, fs,
-    io::{Read, Write},
-    path::{Path, PathBuf},
+    io::{BufReader, BufWriter, Read, Write},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Mutex,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager, State};
+use zip::ZipArchive;
 
 const CLIENT_VERSION: &str = "2.1.0";
+const CLIENT_ASSET_NAME: &str = "AetherClient-win64.zip";
+const DEFAULT_CLIENT_URL: &str =
+    "https://github.com/Alex07lol/aether/releases/latest/download/AetherClient-win64.zip";
+const RUNTIME_DIRS: [&str; 6] = [
+    "lib",
+    "assets",
+    "natives",
+    "mods",
+    "mods-disabled",
+    "runtime",
+];
+const MINIMUM_JAVA: u32 = 25;
 
 #[derive(Default)]
 struct AppState {
     game_dir: PathBuf,
     child: Mutex<Option<Child>>,
+    account: Mutex<Option<OnlineAccount>>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    busy: std::sync::atomic::AtomicBool,
+    installing: std::sync::atomic::AtomicBool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientProgress {
+    stage: String,
+    message: String,
+    received: u64,
+    total: u64,
+    percent: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallResult {
+    mod_count: usize,
+    problems: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct OnlineAccount {
+    name: String,
+    id: String,
+    token: String,
+    expires: u64,
+    #[serde(default)]
+    remembered: bool,
+}
+
+impl OnlineAccount {
+    fn validate(&self) -> Result<(), String> {
+        if self.id.len() != 32
+            || !self.id.bytes().all(|c| c.is_ascii_hexdigit())
+            || self.name.is_empty()
+            || self.name.len() > 16
+            || !self
+                .name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            || self.token.len() < 16
+            || !self.token.bytes().all(|c| c.is_ascii_graphic())
+        {
+            return Err("Invalid Minecraft session".into());
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "Check your system clock")?
+            .as_secs();
+        if self.expires <= now + 60 {
+            return Err("Session expired. Sign out and sign in again.".into());
+        }
+        Ok(())
+    }
+}
+
+fn open_brave(app: &AppHandle, url: &str) -> Result<(), String> {
+    if url != "https://microsoft.com/devicelogin"
+        && !url.starts_with("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?")
+        || !url
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b":/?%=&._-".contains(&c))
+    {
+        return Err("Invalid Microsoft sign-in URL".into());
+    }
+    let brave = ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(env::var_os)
+        .map(|base| PathBuf::from(base).join("BraveSoftware/Brave-Browser/Application/brave.exe"))
+        .find(|exe| exe.is_file())
+        .ok_or("Brave not found")?;
+    let mut browser = Command::new(&brave)
+        .env_remove("WEBVIEW2_USER_DATA_FOLDER")
+        .current_dir(brave.parent().ok_or("Invalid browser path")?)
+        .arg("--new-tab")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Unable to open Brave")?;
+    for _ in 0..20 {
+        if let Ok(Some(exit)) = browser.try_wait() {
+            if !exit.success() {
+                // Offer only the public PKCE authorization request, never the callback.
+                return tauri::Emitter::emit_to(app, "main", "login-link", url)
+                    .map_err(|_| "Unable to open Brave".to_string());
+            }
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+fn authenticate(
+    root: PathBuf,
+    app: AppHandle,
+    method: String,
+    remember: bool,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<Option<OnlineAccount>, String> {
+    let runtimes = detect_java(&root);
+    let runtime = preferred_runtime(&runtimes)
+        .cloned()
+        .ok_or("Install Java 25 or newer.")?;
+    let classpath = env::join_paths([
+        "mods/aether-fabric-0.1.0.jar",
+        "lib/gson-2.10.jar",
+        "lib/jna-3.4.0.jar",
+    ])
+    .map_err(|_| "Invalid game path")?;
+    let java = PathBuf::from(runtime.path);
+    let windowless = java.with_file_name("javaw.exe");
+    let mut cmd = Command::new(if cfg!(windows) && windowless.is_file() {
+        windowless
+    } else {
+        java
+    });
+    let mut child = cmd
+        .current_dir(java_path(&root))
+        .arg("-cp")
+        .arg(classpath)
+        .args([
+            "dev.aether.fabric.account.MicrosoftLogin",
+            "--launcher-pipe",
+            &method,
+            if remember { "true" } else { "false" },
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Unable to start Microsoft login")?;
+    // The response and PKCE verifier never enter the WebView.
+    let pipe = child.stdout.take().ok_or("Login pipe unavailable")?;
+    let (send, recv) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufRead::lines(std::io::BufReader::new(pipe)).map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let result = (|| -> Result<String, String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1000);
+        loop {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("Sign-in cancelled".into());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("Sign-in timed out".into());
+            }
+            match recv.recv_timeout(std::time::Duration::from_millis(150)) {
+                Ok(line) if line.starts_with("https://") => open_brave(&app, &line)?,
+                Ok(line) if line.starts_with("DEVICE ") => {
+                    let code = &line[7..];
+                    if code.len() > 20
+                        || !code
+                            .bytes()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-')
+                    {
+                        return Err("Invalid code".into());
+                    }
+                    tauri::Emitter::emit_to(&app, "main", "device-code", code)
+                        .map_err(|_| "Unable to display code")?;
+                    let _ = open_brave(&app, "https://microsoft.com/devicelogin");
+                }
+                Ok(line) => return Ok(line),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err("Login helper stopped".into()),
+            }
+        }
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|_| "Sign-in interrupted")?;
+    let line = result?;
+    if !status.success() {
+        let message = line.trim();
+        if message == "Device login disabled" {
+            return Err("Device sign-in disabled in Entra. Use browser sign-in.".into());
+        }
+        if message == "App access denied 403" {
+            return Err(
+                "Minecraft Services denied Aether access (403). Check AppID approval.".into(),
+            );
+        }
+        if matches!(
+            message,
+            "No Java entitlement"
+                | "Sign in again"
+                | "Cannot save account"
+                | "Cannot forget account"
+                | "Refresh unavailable"
+                | "Device flow unavailable"
+                | "Brave failed to open"
+                | "Sign-in timed out"
+                | "Sign-in declined"
+                | "Brave not found"
+                | "App ID not configured"
+        ) || [
+            "Microsoft",
+            "Xbox Live",
+            "Xbox XSTS",
+            "Minecraft",
+            "Ownership",
+            "Refresh",
+            "Device",
+            "Java profile",
+        ]
+        .iter()
+        .any(|stage| {
+            message
+                .strip_prefix(&format!("{stage} error "))
+                .is_some_and(|s| s.parse::<u16>().is_ok())
+        }) {
+            return Err(message.into());
+        }
+        return Err("Sign-in unavailable. Check the game installation and connection.".into());
+    }
+    if method.starts_with("forget:") && line == "null" {
+        return Ok(None);
+    }
+    let mut profile: OnlineAccount =
+        serde_json::from_str(&line).map_err(|_| "Invalid login response")?;
+    profile.validate()?;
+    profile.remembered = remember || valid_id(&method);
+    Ok(Some(profile))
+}
+
+#[tauri::command]
+fn offline_profiles(
+    state: State<'_, AppState>,
+    name: Option<String>,
+) -> Result<Vec<String>, String> {
+    let dir = state.game_dir.join("config");
+    let path = dir.join("aether-offline-accounts.txt");
+    let valid = |s: &str| {
+        (3..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    let mut names: Vec<String> = fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|s| valid(s))
+        .take(64)
+        .map(String::from)
+        .collect();
+    if let Some(value) = name {
+        if !valid(&value) {
+            return Err("Invalid offline name".into());
+        }
+        names.retain(|n| !n.eq_ignore_ascii_case(&value));
+        names.insert(0, value);
+        names.truncate(64);
+        fs::create_dir_all(dir).map_err(|_| "Cannot create account directory")?;
+        fs::write(path, names.join("\n")).map_err(|_| "Cannot save offline names")?;
+    }
+    Ok(names)
+}
+
+#[tauri::command]
+fn remove_offline_account(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<Vec<String>, String> {
+    let dir = state.game_dir.join("config");
+    let path = dir.join("aether-offline-accounts.txt");
+    let valid = |s: &str| {
+        (3..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    let mut names: Vec<String> = fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|s| valid(s))
+        .take(64)
+        .map(String::from)
+        .collect();
+    names.retain(|n| !n.eq_ignore_ascii_case(&name));
+    fs::create_dir_all(dir).map_err(|_| "Cannot create account directory")?;
+    fs::write(&path, names.join("\n")).map_err(|_| "Cannot save offline names")?;
+    Ok(names)
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+#[tauri::command]
+fn saved_accounts(state: State<'_, AppState>) -> std::collections::BTreeMap<String, String> {
+    let mut names = std::collections::BTreeMap::new();
+    if let Ok(files) = fs::read_dir(state.game_dir.join("config/aether-microsoft")) {
+        for entry in files.flatten() {
+            let id = entry.file_name().to_string_lossy().to_string();
+            if !valid_id(&id)
+                || !entry.file_type().is_ok_and(|t| t.is_file())
+                || !entry.metadata().is_ok_and(|m| m.len() <= 16)
+            {
+                continue;
+            }
+            if let Ok(name) = fs::read_to_string(entry.path()) {
+                if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    names.insert(id, name);
+                }
+            }
+        }
+    }
+    names
+}
+
+#[tauri::command]
+fn cancel_login(state: State<'_, AppState>) {
+    state
+        .cancel
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[tauri::command]
+async fn microsoft_login(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    method: String,
+    remember: bool,
+) -> Result<Option<(String, String, u64, bool)>, String> {
+    let forget = method.strip_prefix("forget:").filter(|id| valid_id(id));
+    if !matches!(method.as_str(), "device" | "browser") && !valid_id(&method) && forget.is_none() {
+        return Err("Invalid account selection".into());
+    }
+    if state.busy.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return Err("Login in progress".into());
+    }
+    let root = state.game_dir.clone();
+    let cancel = state.cancel.clone();
+    cancel.store(false, std::sync::atomic::Ordering::Release);
+    let action = method.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        authenticate(root, app, action, remember, cancel)
+    })
+    .await
+    .map_err(|_| "Sign-in interrupted");
+    state
+        .busy
+        .store(false, std::sync::atomic::Ordering::Release);
+    let profile = result??;
+    if state.cancel.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Sign-in cancelled".into());
+    }
+    let mut current = state.account.lock().map_err(|_| "Account unavailable")?;
+    if let Some(id) = forget {
+        if current.as_ref().is_some_and(|p| p.id == id) {
+            *current = None;
+        }
+    } else {
+        *current = Some(profile.ok_or("Missing profile")?);
+    }
+    Ok(current
+        .as_ref()
+        .map(|a| (a.name.clone(), a.id.clone(), a.expires, a.remembered)))
+}
+
+#[tauri::command]
+fn microsoft_logout(state: State<'_, AppState>) -> Result<(), String> {
+    *state.account.lock().map_err(|_| "Account unavailable")? = None;
+    Ok(())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -56,6 +443,7 @@ struct JavaRuntime {
     label: String,
     path: String,
     major: u32,
+    bundled: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -86,6 +474,8 @@ struct LauncherState {
     mod_count: usize,
     install_problems: Vec<String>,
     game_running: bool,
+    installing: bool,
+    online_profile: Option<(String, String, u64, bool)>,
 }
 
 #[derive(Serialize)]
@@ -96,24 +486,48 @@ struct VerifyResult {
 }
 
 fn main() {
+    // Portable installs may have a writable game directory but no usable
+    // WebView2 profile under LocalAppData. Respect explicit host overrides.
+    #[cfg(windows)]
+    if env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        if let Ok(exe) = env::current_exe() {
+            if let Some(root) = exe.parent().filter(|dir| dir.join("mods").is_dir()) {
+                let profile = root.join(".launcher-webview");
+                if fs::create_dir_all(&profile).is_ok() {
+                    env::set_var("WEBVIEW2_USER_DATA_FOLDER", profile);
+                }
+            }
+        }
+    }
     tauri::Builder::default()
         .setup(|app| {
             let game_dir = resolve_game_dir(app.handle());
             app.manage(AppState {
                 game_dir,
                 child: Mutex::new(None),
+                account: Mutex::new(None),
+                cancel: Default::default(),
+                busy: Default::default(),
+                installing: Default::default(),
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_launcher_state,
+            microsoft_login,
+            saved_accounts,
+            offline_profiles,
+            remove_offline_account,
+            cancel_login,
+            microsoft_logout,
             save_settings,
             launch_game,
             game_status,
             stop_game,
             sync_servers,
             add_server,
-            verify_install
+            verify_install,
+            install_client
         ])
         .run(tauri::generate_context!())
         .expect("Aether Launcher failed to start");
@@ -122,7 +536,7 @@ fn main() {
 fn resolve_game_dir(app: &AppHandle) -> PathBuf {
     if let Some(path) = env::var_os("AETHER_GAME_DIR") {
         let candidate = PathBuf::from(path);
-        if candidate.exists() {
+        if !candidate.as_os_str().is_empty() {
             return candidate;
         }
     }
@@ -157,7 +571,30 @@ fn resolve_game_dir(app: &AppHandle) -> PathBuf {
     candidates
         .into_iter()
         .find(|path| path.join("lib").is_dir() && path.join("assets").is_dir())
-        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+        .unwrap_or_else(default_client_dir)
+}
+
+fn default_client_dir() -> PathBuf {
+    if cfg!(windows) {
+        if let Some(local) = env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join("Aether").join("Client");
+        }
+    } else if cfg!(target_os = "macos") {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join("Library/Application Support/Aether/Client");
+        }
+    } else {
+        if let Some(data) = env::var_os("XDG_DATA_HOME") {
+            return PathBuf::from(data).join("aether/client");
+        }
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join(".local/share/aether/client");
+        }
+    }
+    env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("AetherClient")))
+        .unwrap_or_else(|| PathBuf::from("AetherClient"))
 }
 
 fn settings_path(game_dir: &Path) -> PathBuf {
@@ -221,12 +658,12 @@ fn java_path(path: &Path) -> String {
 fn get_launcher_state(state: State<'_, AppState>) -> Result<LauncherState, String> {
     let game_dir = &state.game_dir;
     let mut settings = load_settings(game_dir);
-    let runtimes = detect_java();
-    if settings.java_path.is_empty() {
-        settings.java_path = runtimes
-            .iter()
-            .find(|runtime| runtime.major == 17)
-            .or_else(|| runtimes.iter().find(|runtime| runtime.major >= 17))
+    let runtimes = detect_java(game_dir);
+    let selected_valid = runtimes
+        .iter()
+        .any(|runtime| runtime.path == settings.java_path && runtime.major >= MINIMUM_JAVA);
+    if !selected_valid {
+        settings.java_path = preferred_runtime(&runtimes)
             .map(|runtime| runtime.path.clone())
             .unwrap_or_default();
     }
@@ -244,7 +681,14 @@ fn get_launcher_state(state: State<'_, AppState>) -> Result<LauncherState, Strin
             .map_err(|_| "game process lock was poisoned")?;
         child_is_running(&mut child_guard)?
     };
+    let online_profile = state
+        .account
+        .lock()
+        .map_err(|_| "Account unavailable")?
+        .as_ref()
+        .map(|a| (a.name.clone(), a.id.clone(), a.expires, a.remembered));
     Ok(LauncherState {
+        online_profile,
         client_version: CLIENT_VERSION.into(),
         game_dir: game_dir.display().to_string(),
         settings,
@@ -259,6 +703,9 @@ fn get_launcher_state(state: State<'_, AppState>) -> Result<LauncherState, Strin
         mod_count: jar_count(&game_dir.join("mods")),
         install_problems: problems,
         game_running,
+        installing: state
+            .installing
+            .load(std::sync::atomic::Ordering::Acquire),
     })
 }
 
@@ -281,6 +728,7 @@ fn save_settings(state: State<'_, AppState>, mut settings: LauncherSettings) -> 
 #[tauri::command]
 fn launch_game(
     state: State<'_, AppState>,
+    app: AppHandle,
     mut settings: LauncherSettings,
     version_id: String,
     server_host: Option<String>,
@@ -295,28 +743,39 @@ fn launch_game(
         "opengl"
     }
     .into();
+    if !install_problems(&state.game_dir).is_empty() {
+        let running = {
+            let mut guard = state
+                .child
+                .lock()
+                .map_err(|_| "game process lock was poisoned")?;
+            child_is_running(&mut guard)?
+        };
+        if running {
+            return Err("Minecraft is already running.".into());
+        }
+        if state
+            .installing
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            return Err("Client download is already in progress.".into());
+        }
+        let result = install_client_inner(&state.game_dir, &app, false);
+        state
+            .installing
+            .store(false, std::sync::atomic::Ordering::Release);
+        result.map_err(|error| format!("Could not install Aether client: {error}"))?;
+    }
     let problems = install_problems(&state.game_dir);
     if !problems.is_empty() {
         return Err(problems.join("\n"));
     }
-    let runtimes = detect_java();
+    let runtimes = detect_java(&state.game_dir);
     let runtime = runtimes
         .iter()
-        .find(|item| item.path == settings.java_path)
-        .or_else(|| runtimes.iter().find(|item| item.major == 17))
-        .or_else(|| runtimes.iter().find(|item| item.major >= 17))
-        .ok_or("Install Java 17 or newer to launch the Fabric client.")?;
-    let minimum_java = if settings.renderer == "vulkan" {
-        25
-    } else {
-        17
-    };
-    if runtime.major < minimum_java {
-        return Err(format!(
-            "{} requires Java {} or newer.",
-            settings.renderer, minimum_java
-        ));
-    }
+        .find(|item| item.path == settings.java_path && item.major >= MINIMUM_JAVA)
+        .or_else(|| preferred_runtime(&runtimes))
+        .ok_or("Aether requires Java 25 or newer. Repair the client to restore the bundled runtime.")?;
     let mut child_guard = state
         .child
         .lock()
@@ -325,6 +784,14 @@ fn launch_game(
         return Err("Minecraft is already running.".into());
     }
     clear_incomplete_remaps(&state.game_dir);
+    let account = state.account.lock().map_err(|_| "Account unavailable")?;
+    let mut uuid = offline_uuid(&settings.username);
+    let mut player = &settings.username;
+    if let Some(profile) = account.as_ref() {
+        profile.validate()?;
+        player = &profile.name;
+        uuid = profile.id.clone();
+    }
     select_renderer(&state.game_dir, &settings.renderer)?;
     save_settings_file(&state.game_dir, &settings)?;
     let game_dir = &state.game_dir;
@@ -349,6 +816,14 @@ fn launch_game(
     for argument in split_args(&settings.extra_jvm_args) {
         command.arg(argument);
     }
+    if let Some(profile) = account.as_ref() {
+        command
+            .arg(format!("-Daether.remembered={}", profile.remembered))
+            .arg(format!("-Daether.sessionExpiry={}", profile.expires));
+        command
+            .arg("-Daether.sessionPipe=true")
+            .stdin(Stdio::piped());
+    }
     command
         .arg("-cp")
         .arg(format!(
@@ -364,9 +839,9 @@ fn launch_game(
         .arg("--assetIndex")
         .arg("1.8")
         .arg("--username")
-        .arg(&settings.username)
+        .arg(player)
         .arg("--uuid")
-        .arg(offline_uuid(&settings.username))
+        .arg(uuid)
         .arg("--accessToken")
         .arg("0")
         .arg("--version")
@@ -375,9 +850,16 @@ fn launch_game(
         .arg(settings.width.to_string())
         .arg("--height")
         .arg(settings.height.to_string());
-    if let Some(host) = server_host.filter(|value| !value.trim().is_empty()) {
+    if let Some(host) = server_host.clone().filter(|value| !value.trim().is_empty()) {
         command.arg("--server").arg(host.trim());
     }
+    launcher_log(
+        game_dir,
+        &format!(
+            "launching username={} java={} renderer={} server={:?}",
+            player, runtime.path, settings.renderer, server_host
+        ),
+    );
     let logs = game_dir.join("logs");
     fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
     let output = fs::File::create(logs.join("aether-game.log")).map_err(|e| e.to_string())?;
@@ -385,9 +867,21 @@ fn launch_game(
     command
         .stdout(Stdio::from(output))
         .stderr(Stdio::from(error));
-    let child = command
+    let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start Java: {e}"))?;
+    if let Some(profile) = account.as_ref() {
+        // No bearer token in command lines, settings, logs or WebView state.
+        let sent = child
+            .stdin
+            .take()
+            .is_some_and(|mut pipe| writeln!(pipe, "{}", profile.token).is_ok());
+        if !sent {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Could not deliver the Minecraft session.".into());
+        }
+    }
     *child_guard = Some(child);
     Ok(())
 }
@@ -501,6 +995,407 @@ fn verify_install(state: State<'_, AppState>) -> VerifyResult {
     }
 }
 
+fn launcher_log(game_dir: &Path, message: &str) {
+    let logs = game_dir.join("logs");
+    let _ = fs::create_dir_all(&logs);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs.join("launcher.log"))
+    {
+        let _ = writeln!(file, "[{stamp}] {message}");
+    }
+}
+
+fn emit_client_progress(
+    app: &AppHandle,
+    stage: &str,
+    message: &str,
+    received: u64,
+    total: u64,
+    percent: u64,
+) {
+    let _ = tauri::Emitter::emit_to(
+        app,
+        "main",
+        "client-progress",
+        ClientProgress {
+            stage: stage.into(),
+            message: message.into(),
+            received,
+            total,
+            percent,
+        },
+    );
+}
+
+fn client_download_url() -> String {
+    env::var("AETHER_CLIENT_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_CLIENT_URL.into())
+}
+
+fn client_checksum_url(zip_url: &str) -> String {
+    env::var("AETHER_CLIENT_SHA256_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| format!("{zip_url}.sha256"))
+}
+
+fn fetch_checksum_text(url: &str) -> Result<String, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(30))
+        .build();
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|error| format!("Download failed ({url}): {error}"))?;
+    if response.status() != 200 {
+        return Err(format!("Download failed ({url}): HTTP {}", response.status()));
+    }
+    let mut text = String::new();
+    response
+        .into_reader()
+        .take(4096)
+        .read_to_string(&mut text)
+        .map_err(|error| format!("Could not read checksum: {error}"))?;
+    Ok(text)
+}
+
+fn parse_sha256(text: &str) -> Option<String> {
+    let token = text.split_whitespace().next()?;
+    if token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(token.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn download_client_archive(
+    url: &str,
+    destination: &Path,
+    app: &AppHandle,
+) -> Result<u64, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(30))
+        .timeout_read(Duration::from_secs(120))
+        .build();
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|error| format!("Client download failed: {error}"))?;
+    if response.status() != 200 {
+        return Err(format!(
+            "Client download failed: HTTP {}",
+            response.status()
+        ));
+    }
+    let total = response
+        .header("Content-Length")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    let mut reader = response.into_reader();
+    let mut writer = BufWriter::new(
+        fs::File::create(destination).map_err(|e| format!("Cannot write client download: {e}"))?,
+    );
+    let mut buffer = vec![0u8; 128 * 1024];
+    let mut received: u64 = 0;
+    let mut last_emit: u64 = 0;
+    let mut last_time = Instant::now();
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| format!("Client download interrupted: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        writer
+            .write_all(&buffer[..read])
+            .map_err(|error| format!("Cannot write client download: {error}"))?;
+        received += read as u64;
+        let percent = if total > 0 {
+            (received.saturating_mul(100) / total).min(100)
+        } else {
+            0
+        };
+        if received - last_emit >= 512 * 1024
+            || last_time.elapsed() >= Duration::from_millis(600)
+            || (total > 0 && received >= total)
+        {
+            emit_client_progress(
+                app,
+                "download",
+                "Downloading Aether client from GitHub…",
+                received,
+                total,
+                percent,
+            );
+            last_emit = received;
+            last_time = Instant::now();
+        }
+    }
+    writer
+        .flush()
+        .map_err(|error| format!("Cannot finish client download: {error}"))?;
+    emit_client_progress(
+        app,
+        "download",
+        "Downloading Aether client from GitHub…",
+        received,
+        total,
+        100,
+    );
+    Ok(received)
+}
+
+fn extract_client_archive(zip_path: &Path, staging: &Path) -> Result<usize, String> {
+    fs::create_dir_all(staging).map_err(|e| format!("Cannot create staging directory: {e}"))?;
+    let file = fs::File::open(zip_path).map_err(|e| format!("Cannot open client archive: {e}"))?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|e| format!("Invalid client archive: {e}"))?;
+    if archive.len() > 200_000 {
+        return Err("Client archive has too many entries.".into());
+    }
+    let mut total_size: u64 = 0;
+    let mut files = 0usize;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|e| format!("Archive read error: {e}"))?;
+        let Some(relative) = entry.enclosed_name() else {
+            return Err("Client archive contains an unsafe path.".into());
+        };
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        if relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return Err("Client archive contains an unsafe path.".into());
+        }
+        let out_path = staging.join(&relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|e| format!("Cannot create client directory: {e}"))?;
+            continue;
+        }
+        total_size = total_size.saturating_add(entry.size());
+        if total_size > 4 * 1024 * 1024 * 1024 {
+            return Err("Client archive is too large.".into());
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Cannot create client directory: {e}"))?;
+        }
+        let mut output =
+            fs::File::create(&out_path).map_err(|e| format!("Cannot extract client file: {e}"))?;
+        std::io::copy(&mut entry, &mut output)
+            .map_err(|e| format!("Cannot extract client file: {e}"))?;
+        files += 1;
+    }
+    Ok(files)
+}
+
+fn install_client_inner(game_dir: &Path, app: &AppHandle, force: bool) -> Result<(), String> {
+    fs::create_dir_all(game_dir).map_err(|e| format!("Cannot create client directory: {e}"))?;
+    if !force && install_problems(game_dir).is_empty() {
+        launcher_log(game_dir, "client already installed; skipping download");
+        return Ok(());
+    }
+    let url = client_download_url();
+    let checksum_url = client_checksum_url(&url);
+    launcher_log(
+        game_dir,
+        &format!(
+            "client install start dir={} url={} checksumUrl={} force={force}",
+            game_dir.display(),
+            url,
+            checksum_url
+        ),
+    );
+    emit_client_progress(app, "prepare", "Checking client download…", 0, 0, 0);
+    let expected = {
+        let text = fetch_checksum_text(&checksum_url)
+            .map_err(|error| format!("Could not get client checksum: {error}"))?;
+        parse_sha256(&text).ok_or_else(|| "Client checksum file is invalid.".to_string())?
+    };
+    let temp = game_dir.join(".aether-install");
+    if temp.exists() {
+        fs::remove_dir_all(&temp)
+            .map_err(|e| format!("Cannot clean temporary install files: {e}"))?;
+    }
+    fs::create_dir_all(&temp).map_err(|e| format!("Cannot create temporary install directory: {e}"))?;
+    let zip_path = temp.join(CLIENT_ASSET_NAME);
+    let result = (|| -> Result<(), String> {
+        let bytes = download_client_archive(&url, &zip_path, app)?;
+        emit_client_progress(
+            app,
+            "verify",
+            "Verifying client download…",
+            bytes,
+            bytes,
+            100,
+        );
+        let mut reader = BufReader::new(
+            fs::File::open(&zip_path).map_err(|e| format!("Cannot open client download: {e}"))?,
+        );
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 128 * 1024];
+        loop {
+            let read = reader
+                .read(&mut buffer)
+                .map_err(|e| format!("Cannot verify client download: {e}"))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        let actual = format!("{:x}", hasher.finalize());
+        if actual != expected {
+            return Err(format!(
+                "Client download checksum mismatch (expected {expected}, got {actual})."
+            ));
+        }
+        launcher_log(
+            game_dir,
+            &format!("client download verified bytes={bytes} sha256={actual}"),
+        );
+        let staging = temp.join("staging");
+        emit_client_progress(
+            app,
+            "extract",
+            "Installing Aether client files…",
+            bytes,
+            bytes,
+            100,
+        );
+        let files = extract_client_archive(&zip_path, &staging)?;
+        let staging_problems = install_problems(&staging);
+        if !staging_problems.is_empty() {
+            return Err(format!(
+                "The downloaded client package is incomplete: {}",
+                staging_problems.join(" ")
+            ));
+        }
+        let mut backups: Vec<(String, PathBuf)> = Vec::new();
+        for name in RUNTIME_DIRS {
+            let target = game_dir.join(name);
+            if target.exists() {
+                let backup = temp.join(format!("old-{name}"));
+                if let Err(error) = fs::rename(&target, &backup) {
+                    for (previous_name, previous_path) in backups.iter().rev() {
+                        let _ = fs::rename(previous_path, game_dir.join(previous_name));
+                    }
+                    return Err(format!("Cannot replace client directory {name}: {error}"));
+                }
+                backups.push((name.to_string(), backup));
+            }
+        }
+        let mut placed: Vec<String> = Vec::new();
+        for name in RUNTIME_DIRS {
+            let staged = staging.join(name);
+            if staged.exists() {
+                let target = game_dir.join(name);
+                if let Err(error) = fs::rename(&staged, &target) {
+                    for placed_name in &placed {
+                        let _ = fs::remove_dir_all(game_dir.join(placed_name));
+                    }
+                    for (backup_name, backup_path) in &backups {
+                        let old_target = game_dir.join(backup_name);
+                        let _ = fs::remove_dir_all(&old_target);
+                        let _ = fs::rename(backup_path, &old_target);
+                    }
+                    return Err(format!("Cannot install client directory {name}: {error}"));
+                }
+                placed.push(name.to_string());
+            }
+        }
+        launcher_log(
+            game_dir,
+            &format!(
+                "client extracted files={files} mods={}",
+                jar_count(&game_dir.join("mods"))
+            ),
+        );
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&temp);
+    match result {
+        Ok(()) => {
+            let problems = install_problems(game_dir);
+            if !problems.is_empty() {
+                return Err(format!(
+                    "Client install incomplete: {}",
+                    problems.join(" ")
+                ));
+            }
+            launcher_log(game_dir, "client install complete");
+            emit_client_progress(app, "done", "Aether client is ready.", 0, 0, 100);
+            Ok(())
+        }
+        Err(error) => {
+            launcher_log(game_dir, &format!("client install failed: {error}"));
+            emit_client_progress(
+                app,
+                "error",
+                &format!("Client download failed: {error}"),
+                0,
+                0,
+                0,
+            );
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+async fn install_client(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    force: Option<bool>,
+) -> Result<InstallResult, String> {
+    if state
+        .installing
+        .swap(true, std::sync::atomic::Ordering::AcqRel)
+    {
+        return Err("Client download is already in progress.".into());
+    }
+    let root = state.game_dir.clone();
+    let running = {
+        let mut guard = state
+            .child
+            .lock()
+            .map_err(|_| "game process lock was poisoned")?;
+        child_is_running(&mut guard)?
+    };
+    if running {
+        state
+            .installing
+            .store(false, std::sync::atomic::Ordering::Release);
+        return Err("Close Minecraft before installing the client.".into());
+    }
+    let force = force.unwrap_or(false);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        install_client_inner(&root, &app, force)
+    })
+    .await
+    .map_err(|_| "Client installation interrupted.".to_string());
+    state
+        .installing
+        .store(false, std::sync::atomic::Ordering::Release);
+    result??;
+    Ok(InstallResult {
+        mod_count: jar_count(&state.game_dir.join("mods")),
+        problems: install_problems(&state.game_dir),
+    })
+}
+
 fn install_problems(dir: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     if !dir.join("lib").is_dir() {
@@ -516,6 +1411,9 @@ fn install_problems(dir: &Path) -> Vec<String> {
     }
     if !dir.join("natives").is_dir() {
         problems.push("LWJGL native libraries are missing.".into());
+    }
+    if !bundled_java_path(dir).is_file() {
+        problems.push("Bundled Java 25 runtime is missing.".into());
     }
     if !dir.join("lib").is_dir()
         || !fs::read_dir(dir.join("lib"))
@@ -634,8 +1532,31 @@ fn split_args(raw: &str) -> Vec<String> {
     values
 }
 
-fn detect_java() -> Vec<JavaRuntime> {
+fn bundled_java_path(game_dir: &Path) -> PathBuf {
+    game_dir
+        .join("runtime")
+        .join("bin")
+        .join(if cfg!(windows) { "java.exe" } else { "java" })
+}
+
+fn preferred_runtime(runtimes: &[JavaRuntime]) -> Option<&JavaRuntime> {
+    runtimes
+        .iter()
+        .find(|runtime| runtime.bundled && runtime.major >= MINIMUM_JAVA)
+        .or_else(|| {
+            runtimes
+                .iter()
+                .filter(|runtime| runtime.major >= MINIMUM_JAVA)
+                .max_by_key(|runtime| runtime.major)
+        })
+}
+
+fn detect_java(game_dir: &Path) -> Vec<JavaRuntime> {
+    let bundled_home = game_dir.join("runtime");
     let mut candidates = Vec::<PathBuf>::new();
+    if bundled_java_path(game_dir).is_file() {
+        candidates.push(bundled_home.clone());
+    }
     if let Some(home) = env::var_os("JAVA_HOME") {
         candidates.push(PathBuf::from(home));
     }
@@ -690,11 +1611,17 @@ fn detect_java() -> Vec<JavaRuntime> {
             .find_map(|line| line.strip_prefix("JAVA_VERSION="))
             .unwrap_or("")
             .trim_matches('"');
-        let arch = release
+        let arch_value = release
             .lines()
             .find_map(|line| line.strip_prefix("OS_ARCH="))
             .unwrap_or("")
-            .trim_matches('"');
+            .trim_matches('"')
+            .to_string();
+        let arch = if arch_value.is_empty() {
+            env::consts::ARCH.to_string()
+        } else {
+            arch_value
+        };
         let major = version
             .split(['.', '_', '+', '-'])
             .next()
@@ -703,16 +1630,28 @@ fn detect_java() -> Vec<JavaRuntime> {
         let exe = normalized
             .join("bin")
             .join(if cfg!(windows) { "java.exe" } else { "java" });
-        if major < 17 || !exe.is_file() {
+        if major < MINIMUM_JAVA || !exe.is_file() {
             continue;
         }
+        let bundled = normalized
+            == fs::canonicalize(&bundled_home).unwrap_or_else(|_| bundled_home.clone());
         runtimes.push(JavaRuntime {
-            label: format!("Java {major} · {version} · {arch}"),
+            label: if bundled {
+                format!("Java {major} · {version} · {arch} · Bundled")
+            } else {
+                format!("Java {major} · {version} · {arch}")
+            },
             path: exe.display().to_string(),
             major,
+            bundled,
         });
     }
-    runtimes.sort_by(|a, b| a.major.cmp(&b.major).then(a.label.cmp(&b.label)));
+    runtimes.sort_by(|a, b| {
+        b.bundled
+            .cmp(&a.bundled)
+            .then(a.major.cmp(&b.major))
+            .then(a.label.cmp(&b.label))
+    });
     runtimes
 }
 

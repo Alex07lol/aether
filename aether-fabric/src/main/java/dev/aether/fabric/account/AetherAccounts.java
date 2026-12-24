@@ -12,11 +12,45 @@ import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Session;
 
-/** Local, token-free offline accounts for the title-screen switcher. */
+/** Session changes run on the Minecraft thread and never during a world. */
 public final class AetherAccounts {
     private static Session launcherSession;
+    private static final java.util.Map<Session,Long> expiry = new java.util.WeakHashMap<>();
+
+    public static String dueForRefresh(Minecraft mc) {
+        Long expires = expiry.get(mc.getSession());
+        if (expires == null || expires > System.currentTimeMillis() / 1000 + 300) return null;
+        return mc.getSession().getPlayerID().replace("-", "");
+    }
 
     private AetherAccounts() {}
+
+    public static void receiveLauncherSession(Minecraft mc) {
+        if (!Boolean.getBoolean("aether.sessionPipe")) return;
+        Session initial = mc.getSession();
+        try {
+            String token = new java.io.BufferedReader(new java.io.InputStreamReader(
+                System.in, StandardCharsets.UTF_8)).readLine();
+            if (token == null || token.isEmpty() || token.equals("0")) throw new IOException();
+            ((MinecraftSessionAccessor) mc).aether$setSession(new Session(initial.getUsername(),
+                initial.getPlayerID(), token, "mojang"));
+            if (Boolean.getBoolean("aether.remembered"))
+                expiry.put(mc.getSession(), Long.getLong("aether.sessionExpiry", 0L));
+        } catch (IOException failure) {
+            throw new IllegalStateException("Missing Microsoft launcher session");
+        }
+    }
+
+    public static void useMicrosoft(Minecraft mc, MicrosoftLogin.Profile profile, boolean remembered) {
+        if (mc.theWorld != null) return;
+        captureLauncherSession(mc);
+        boolean replacingLauncher = mc.getSession() == launcherSession && launcherSession != null
+            && profile.id.equalsIgnoreCase(launcherSession.getPlayerID().replace("-", ""));
+        ((MinecraftSessionAccessor) mc).aether$setSession(
+            new Session(profile.name, profile.id, profile.token, "mojang"));
+        if (remembered) expiry.put(mc.getSession(), profile.expires);
+        if (replacingLauncher) launcherSession = mc.getSession();
+    }
 
     public static void captureLauncherSession(Minecraft mc) {
         if (launcherSession == null) launcherSession = mc.getSession();

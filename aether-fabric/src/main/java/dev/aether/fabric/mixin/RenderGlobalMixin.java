@@ -1,17 +1,23 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.debug.UiProbe;
+import dev.aether.fabric.effect.CloudRenderer;
+import dev.aether.fabric.performance.EntityTickCull;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.SkyCustomizationModule;
 import dev.aether.module.impl.movement.BlockOverlayModule;
+import dev.aether.module.impl.performance.FastCloudsModule;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderGlobal;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.WorldRenderer;
+import net.minecraft.client.renderer.culling.ICamera;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
@@ -19,6 +25,7 @@ import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -27,12 +34,42 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.awt.image.BufferedImage;
 
 /**
- * World-render hooks for the block overlay, the star toggle and the sun/moon toggle.
+ * World-render hooks for the block overlay, the star toggle, the sun/moon toggle and the entity
+ * render pass counter used by Entity Tick Cull.
  */
 @Mixin(RenderGlobal.class)
 public abstract class RenderGlobalMixin {
 
+    @Shadow private int cloudTickCounter;
+
     private static ResourceLocation aether$transparent;
+
+    /** Entity Tick Cull: one render pass per RenderGlobal.renderEntities call. */
+    @Inject(method = "renderEntities", at = @At("HEAD"), require = 1)
+    private void aether$beginEntityPass(Entity renderViewEntity, ICamera camera, float partialTicks,
+                                        CallbackInfo ci) {
+        EntityTickCull.beginPass();
+    }
+
+    /**
+     * Fast Clouds: replaces the vanilla fancy cloud pass with a batched renderer that sends
+     * one draw call per pass instead of one per cloud cell. Vanilla draw calls only.
+     */
+    @Inject(method = "renderCloudsFancy(FI)V", at = @At("HEAD"), cancellable = true, require = 1)
+    private void aether$fastClouds(float partialTicks, int pass, CallbackInfo ci) {
+        AbstractModule module = AbstractModule.getModule(FastCloudsModule.ID);
+        if (module == null || !module.isEnabled()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.theWorld == null || mc.getTextureManager() == null) {
+            return;
+        }
+        if (UiProbe.HOOKS) UiProbe.hit("fancy cloud pass");
+        CloudRenderer.renderFancy(mc, mc.theWorld, mc.getTextureManager(), cloudTickCounter,
+            partialTicks, pass, module.boolValue("simple", true));
+        ci.cancel();
+    }
 
     /** Replaces the vanilla black outline of the block in view with the module's outline and fill. */
     @Inject(method = "drawSelectionBox", at = @At("HEAD"), cancellable = true, require = 1)

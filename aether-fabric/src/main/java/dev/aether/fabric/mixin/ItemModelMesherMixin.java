@@ -1,5 +1,6 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.debug.UiProbe;
 import dev.aether.fabric.performance.ItemModelCache;
 import net.minecraft.client.renderer.ItemMeshDefinition;
 import net.minecraft.client.renderer.ItemModelMesher;
@@ -40,6 +41,7 @@ public abstract class ItemModelMesherMixin {
         int meta = stack.isItemStackDamageable() ? 0 : stack.getMetadata();
         IBakedModel kept = ItemModelCache.find(item, meta);
         if (kept != null) {
+            if (UiProbe.HOOKS) UiProbe.hit("item model cache hit");
             cir.setReturnValue(kept);
         }
     }

@@ -25,8 +25,9 @@ public class UiBlurModule extends AbstractModule {
 
         addNumber("amount", "Blur Amount %", 52, 0, 100, 4)
             .description("Strength of the blur, in percent; 0 turns the blur off");
-        addNumber("radius", "Blur Radius", 5, 1, 20, 1)
-            .description("Spread of the blur in pixels (1-20)");
+        addNumber("radius", "Blur Radius", 5, 0, 20, 1)
+            .description("Spread of the blur in pixels (0-20, zero disables the pass)");
+        addBool("half_resolution", "Half Resolution", false);
         addKeybind("keybind", "Keybind", Keyboard.KEY_K);
     }
 }

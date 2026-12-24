@@ -40,6 +40,7 @@ public final class AetherModsScreen extends GuiScreen {
     private static final Font TITLE = new Font("SansSerif", Font.BOLD, 22);
 
     private final GuiScreen parent;
+    private final List<AbstractModule> available = new ArrayList<AbstractModule>();
     private final List<ModuleCategory> tabs = new ArrayList<ModuleCategory>();
     private ModuleCategory category;
     private AbstractModule selected;
@@ -79,9 +80,11 @@ public final class AetherModsScreen extends GuiScreen {
                 }
             } catch (Exception ignored) { /* the menu remains usable without the artwork */ }
         }
+        available.clear();
+        available.addAll(AbstractModule.modules());
         tabs.clear();
         for (ModuleCategory value : ModuleCategory.values()) {
-            for (AbstractModule module : AbstractModule.modules()) {
+            for (AbstractModule module : available) {
                 if (module.metadata().category() == value) {
                     tabs.add(value);
                     break;
@@ -149,7 +152,7 @@ public final class AetherModsScreen extends GuiScreen {
             29, 210, REGULAR, search.isEmpty() ? MUTED : WHITE);
         text(g, "CATEGORIES", 22, 245, SMALL, MUTED);
         drawSidebarCategories(g);
-        text(g, AbstractModule.modules().size() + " modules", 22, 543, SMALL, MUTED);
+        text(g, available.size() + " modules", 22, 543, SMALL, MUTED);
 
         if (selected == null) drawCards(g, mx, my);
         else drawSettings(g, mx, my);
@@ -260,7 +263,7 @@ public final class AetherModsScreen extends GuiScreen {
             String name = item == null ? "All modules" : label(item);
             text(g, name, 30, y + Math.min(15, step - 4), SMALL, active ? WHITE : MUTED);
             int count = 0;
-            for (AbstractModule module : AbstractModule.modules()) {
+            for (AbstractModule module : available) {
                 if (item == null || module.metadata().category() == item) count++;
             }
             String number = String.valueOf(count);
@@ -465,7 +468,7 @@ public final class AetherModsScreen extends GuiScreen {
     private List<AbstractModule> visible() {
         List<AbstractModule> result = new ArrayList<AbstractModule>();
         String query = search.toLowerCase(Locale.ROOT).trim();
-        for (AbstractModule module : AbstractModule.modules()) {
+        for (AbstractModule module : available) {
             if (category != null && module.metadata().category() != category) continue;
             if (!query.isEmpty() && !module.metadata().name().toLowerCase(Locale.ROOT).contains(query)
                 && !module.metadata().description().toLowerCase(Locale.ROOT).contains(query)) continue;
@@ -522,6 +525,10 @@ public final class AetherModsScreen extends GuiScreen {
                     AbstractModule module = visible().get(index);
                     int rowY = CARD_Y + ((index - scroll * COLS) / COLS) * (CARD_H + ROW_GAP);
                     if (y >= rowY + CARD_H - 21) module.toggle();
+                    else if (module instanceof dev.aether.module.impl.graphics.CapeModule) {
+                        mc.displayGuiScreen(new GuiAetherCosmetics(this));
+                        return;
+                    }
                     else { selected = module; scroll = 0; searchFocused = false; }
                 }
             }
@@ -658,7 +665,7 @@ public final class AetherModsScreen extends GuiScreen {
 
     private int stateHash() {
         int hash = 1;
-        for (AbstractModule module : AbstractModule.modules()) hash = 31 * hash + (module.isEnabled() ? 1 : 0);
+        for (AbstractModule module : available) hash = 31 * hash + (module.isEnabled() ? 1 : 0);
         hash = 31 * hash + search.hashCode();
         hash = 31 * hash + scroll;
         hash = 31 * hash + (category == null ? 0 : category.ordinal());

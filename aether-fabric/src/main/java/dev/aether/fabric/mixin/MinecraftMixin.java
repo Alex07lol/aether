@@ -2,7 +2,7 @@ package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.Bench;
-import dev.aether.fabric.effect.ClickEffect;
+import dev.aether.fabric.effect.CpsCounter;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.effect.ZoomScroll;
 import net.minecraft.client.Minecraft;
@@ -27,12 +27,18 @@ public abstract class MinecraftMixin {
 
     private static boolean tickLogged;
 
+    @Inject(method = "<init>", at = @At("RETURN"), require = 1)
+    private void aether$receiveSession(CallbackInfo ci) {
+        dev.aether.fabric.account.AetherAccounts.receiveLauncherSession((Minecraft) (Object) this);
+    }
+
     @Inject(method = "runTick", at = @At("RETURN"), require = 0)
     private void aether$syncSettings(CallbackInfo ci) {
         if (!tickLogged) {
             tickLogged = true;
             System.out.println("[Aether] MinecraftMixin hook fired (runTick RETURN)");
         }
+        CpsCounter.pollButtons();
         AetherFabricClient.onClientTick(Minecraft.getMinecraft());
         Bench.tick();
     }
@@ -40,14 +46,14 @@ public abstract class MinecraftMixin {
     /** Old Animations: Always Swing starts a client-side swing before vanilla decides. */
     @Inject(method = "clickMouse", at = @At("HEAD"), require = 1)
     private void aether$oldAnimationsClick(CallbackInfo ci) {
+        CpsCounter.leftClick();
         OldAnimations.onClickMouse((Minecraft) (Object) this);
-        ClickEffect.leftClick();
     }
 
-    /** Click Effect: show a ring on right click (and on the first call of a held use). */
+    /** CPS counter: right click fires repeatedly while held, so count the press edge only. */
     @Inject(method = "rightClickMouse", at = @At("HEAD"), require = 1)
-    private void aether$clickEffectRight(CallbackInfo ci) {
-        ClickEffect.rightClick();
+    private void aether$cpsRightClick(CallbackInfo ci) {
+        CpsCounter.rightClick();
     }
 
     /** Old Animations: keep swinging while attack is held on a block with an item in use. */

@@ -1,5 +1,7 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.debug.UiProbe;
+import dev.aether.fabric.performance.ParticleCull;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.ParticleDetailsModule;
 import net.minecraft.client.particle.EffectRenderer;
@@ -20,11 +22,19 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Discard disabled particle families before they enter the renderer's active lists. */
+import java.util.Iterator;
+import java.util.List;
+
+/** Discard disabled particle families and particles beyond the render distance. */
 @Mixin(EffectRenderer.class)
 public abstract class EffectRendererMixin {
     @Inject(method = "addEffect(Lnet/minecraft/client/particle/EntityFX;)V", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$filterParticle(EntityFX effect, CallbackInfo ci) {
+        if (UiProbe.HOOKS) UiProbe.hit("particle spawn hook");
+        if (ParticleCull.shouldCullRender(effect)) {
+            ci.cancel();
+            return;
+        }
         AbstractModule module = AbstractModule.getModule(ParticleDetailsModule.ID);
         if (module == null || !module.isEnabled() || effect == null) return;
         String setting = null;
@@ -39,5 +49,26 @@ public abstract class EffectRendererMixin {
         else if (effect instanceof EntityRainFX) setting = "rain";
         else if (effect instanceof EntityCritFX || effect instanceof EntityCrit2FX) setting = "critical";
         if (setting != null && !module.boolValue(setting, true)) ci.cancel();
+    }
+
+    /**
+     * Particle distance cull: after an effect list ticks, drop particles that moved beyond the
+     * module's draw distance. The list is the live layer list, so removed particles stop drawing
+     * on the next frame. No render hook is touched, which keeps Astatine's particle cull mixin
+     * free of conflicts.
+     */
+    @Inject(method = "updateEffectAlphaLayer(Ljava/util/List;)V", at = @At("TAIL"), require = 1)
+    private void aether$pruneFarParticles(List<EntityFX> particles, CallbackInfo ci) {
+        if (particles == null || particles.isEmpty() || !ParticleCull.isRenderCullEnabled()) {
+            return;
+        }
+        Iterator<EntityFX> iterator = particles.iterator();
+        while (iterator.hasNext()) {
+            EntityFX particle = iterator.next();
+            if (ParticleCull.shouldCullRender(particle)) {
+                particle.setDead();
+                iterator.remove();
+            }
+        }
     }
 }

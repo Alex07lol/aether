@@ -29,7 +29,7 @@ public final class KeyState {
     /** Forgets every held key, so nothing fires the moment a screen closes. */
     public static void clear() {
         for (int i = 0; i < DOWN.length; i++) {
-            DOWN[i] = false;
+            DOWN[i] = i == Keyboard.KEY_RSHIFT && Keyboard.isKeyDown(i);
         }
     }
 

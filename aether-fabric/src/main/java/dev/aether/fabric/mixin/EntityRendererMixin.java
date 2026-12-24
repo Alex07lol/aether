@@ -1,29 +1,33 @@
 package dev.aether.fabric.mixin;
 
-import dev.aether.fabric.AetherFabricClient;
+import dev.aether.fabric.debug.UiProbe;
 import dev.aether.fabric.graphics.BlurRenderer;
 import dev.aether.fabric.graphics.UiBlurRenderer;
 import dev.aether.fabric.graphics.EdgeSmoothingRenderer;
 import dev.aether.fabric.effect.AetherModuleEffects;
 import dev.aether.fabric.effect.NameTagRenderer;
 import dev.aether.fabric.effect.ChunkBordersRenderer;
-import dev.aether.fabric.effect.ClickEffect;
 import dev.aether.fabric.effect.FreelookState;
+import dev.aether.fabric.effect.IrisPhaseCompat;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.effect.SmoothFov;
+import dev.aether.fabric.effect.WeatherRenderer;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.NoHurtCamModule;
 import dev.aether.module.impl.graphics.SkyCustomizationModule;
+import dev.aether.module.impl.performance.FastWeatherModule;
 import dev.aether.module.impl.movement.ZoomModule;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.entity.Entity;
-import org.lwjgl.opengl.GL11;
+import net.minecraft.util.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -35,10 +39,55 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(EntityRenderer.class)
 public abstract class EntityRendererMixin {
 
+    @Shadow private int rendererUpdateCount;
+    @Shadow private float[] rainXCoords;
+    @Shadow private float[] rainYCoords;
+    @Shadow private java.util.Random random;
+
+    /**
+     * Sky Customization hides rain and snow here. Fast Weather replaces the vanilla weather pass
+     * with a cached renderer that uses the same vanilla draw calls, so it also runs on Vulkan.
+     */
     @Inject(method = "renderRainSnow(F)V", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$hidePrecipitation(float partialTicks, CallbackInfo ci) {
         AbstractModule sky = AbstractModule.getModule(SkyCustomizationModule.ID);
-        if (sky != null && sky.isEnabled() && !sky.boolValue("precipitation", true)) ci.cancel();
+        if (sky != null && sky.isEnabled() && !sky.boolValue("precipitation", true)) {
+            IrisPhaseCompat.finishSkippedWeather();
+            ci.cancel();
+            return;
+        }
+        AbstractModule weather = AbstractModule.getModule(FastWeatherModule.ID);
+        if (weather == null || !weather.isEnabled()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.theWorld == null || mc.getRenderViewEntity() == null) {
+            return;
+        }
+        if (UiProbe.HOOKS) UiProbe.hit("weather hook");
+        Object previousPhase = IrisPhaseCompat.beginWeather();
+        try {
+            WeatherRenderer.render(mc, mc.getRenderViewEntity(), mc.theWorld,
+                Tessellator.getInstance(), Tessellator.getInstance().getWorldRenderer(),
+                rendererUpdateCount, rainXCoords, rainYCoords, random, partialTicks,
+                mc.theWorld.getRainStrength(partialTicks), weather.intValue("refreshMs", 500));
+        } finally {
+            IrisPhaseCompat.endWeather(previousPhase);
+        }
+        ci.cancel();
+    }
+
+    /** Freelook: fog sunrise/sunset color follows the camera look, not the frozen player look. */
+    @Redirect(
+        method = "updateFogColor",
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/entity/Entity;getLook(F)Lnet/minecraft/util/Vec3;"),
+        require = 1
+    )
+    private Vec3 aether$freelookFogLook(Entity entity, float partialTicks) {
+        if (FreelookState.isActive()) {
+            return FreelookState.lookVector();
+        }
+        return entity.getLook(partialTicks);
     }
 
     @Inject(method = "setupFog(IF)V", at = @At("RETURN"), require = 1)
@@ -67,6 +116,7 @@ public abstract class EntityRendererMixin {
     private void aether$capturePartialTicks(int pass, float partialTicks, long finishTimeNano,
                                             CallbackInfo ci) {
         OldAnimations.setPartialTicks(partialTicks);
+        NameTagRenderer.beginFrame();
     }
 
     /** Name Tag: draw custom overhead labels after entities and before the block damage overlay. */
@@ -148,16 +198,15 @@ public abstract class EntityRendererMixin {
         require = 0
     )
     private void aether$motionBlurBeforeGui(float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        dev.aether.fabric.Bench.frame();
         if (!hookLogged) {
             hookLogged = true;
             System.out.println("[Aether] EntityRendererMixin hook fired (updateCameraAndRender, before GUI)");
         }
-        if (AetherFabricClient.isGlRendering()) {
-            Minecraft mc = Minecraft.getMinecraft();
-            EdgeSmoothingRenderer.render(mc);
-            BlurRenderer.render(mc);
-            UiBlurRenderer.render(mc);
-        }
+        Minecraft mc = Minecraft.getMinecraft();
+        EdgeSmoothingRenderer.render(mc);
+        BlurRenderer.render(mc);
+        UiBlurRenderer.render(mc);
     }
 
     /**
@@ -204,27 +253,5 @@ public abstract class EntityRendererMixin {
         view.rotationPitch = aether$savedPitch;
         view.prevRotationYaw = aether$savedPrevYaw;
         view.prevRotationPitch = aether$savedPrevPitch;
-    }
-
-    /** Click Effect: draw rings on top of an open GUI screen after the screen finishes drawing. */
-    @Inject(
-        method = "updateCameraAndRender",
-        at = @At(
-            value = "INVOKE",
-            target = "Lnet/minecraft/client/gui/GuiScreen;drawScreen(IIF)V",
-            ordinal = 0,
-            shift = At.Shift.AFTER
-        ),
-        require = 1
-    )
-    private void aether$screenClickEffect(float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        Minecraft mc = Minecraft.getMinecraft();
-        if (mc.currentScreen != null) {
-            // Custom screens can leave a scissor box or their own projection behind; restore the
-            // normal GUI state so the rings land on the pointer and draw above the screen.
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            mc.entityRenderer.setupOverlayRendering();
-            ClickEffect.render(mc, new ScaledResolution(mc));
-        }
     }
 }

@@ -4,6 +4,12 @@
   "compatibilityLevel": "JAVA_8",
   "minVersion": "0.7.11",
   "client": [
+    "ServerAddressMixin",
+    "DirectConnectMixin",
+    "HandshakeHostMixin",
+    "LoginSessionMixin",
+    "ServerPingMixin",
+    "ServerListPingRetryMixin",
     "BlockFluidRendererMixin",
     "BlockModelRendererMixin",
     "BakedQuadAccessor",
@@ -11,14 +17,17 @@
     "EntityMixin",
     "EntityParticleCullMixin",
     "EffectRendererMixin",
+    "FontWidthMixin",
     "HitColorMixin",
     "EntityRendererMixin",
     "ItemModelMesherMixin",
     "AbstractClientPlayerMixin",
+    "ActiveRenderInfoMixin",
+    "EntityLivingBaseTickCullMixin",
     "GuiIngameMixin",
-    "GuiScreenMixin",
     "GuiVideoSettingsMixin",
     "ItemRendererMixin",
+    "LeafCullingMixin",
     "MainMenuMixin",
     "MinecraftMixin",
     "MinecraftSessionAccessor",
@@ -32,7 +41,8 @@
     "RenderNameMixin",
     "SoundManagerMixin",
     "TextureMapMixin",
-    "WorldTickCullMixin"
+    "WorldTickCullMixin",
+    "WorldTimeChangerMixin"
   ],
   "injectors": {
     "defaultRequire": 0

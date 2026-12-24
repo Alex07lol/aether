@@ -2,10 +2,8 @@ package dev.aether.fabric.effect;
 
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.FullbrightModule;
-import dev.aether.module.impl.graphics.TimeChangerModule;
 import dev.aether.fabric.input.RawMouseInput;
 import dev.aether.module.impl.movement.RawInputModule;
-import dev.aether.module.impl.movement.SnaplookModule;
 import dev.aether.module.impl.movement.ToggleSneakModule;
 import dev.aether.module.impl.movement.ToggleSprintModule;
 import net.minecraft.client.Minecraft;
@@ -16,22 +14,19 @@ import org.lwjgl.input.Keyboard;
 public final class AetherModuleEffects {
     private static Float originalGamma;
     private static int forcedSneakKey = Keyboard.KEY_NONE;
-    private static boolean forcedSprint;
+    private static int forcedSprintKey = Keyboard.KEY_NONE;
 
     private AetherModuleEffects() {}
 
     public static void tick(Minecraft mc, boolean allowMovement) {
         if (mc == null || mc.gameSettings == null) return;
         applyFullbright(mc);
-        if (mc.theWorld != null && enabled(TimeChangerModule.ID)) {
-            mc.theWorld.setWorldTime(setting(TimeChangerModule.ID).intValue("time", 0));
-        }
         applySneak(mc, allowMovement);
         applySprint(mc, allowMovement);
-        if (allowMovement) applySnaplook(mc);
         applyRawInput(mc, allowMovement);
         HitEffects.tick(mc);
-        FreelookState.sync(mc);
+        FreelookState.sync(mc, allowMovement);
+        SnaplookState.sync(mc, allowMovement);
     }
 
     /** Raw Input keeps the vanilla helper whenever a screen is open or the game is not focused. */
@@ -43,24 +38,6 @@ public final class AetherModuleEffects {
         } else {
             RawMouseInput.disable(mc);
         }
-    }
-
-    /** One-shot: turns the camera to the direction the player is moving, then switches off. */
-    private static void applySnaplook(Minecraft mc) {
-        AbstractModule snap = setting(SnaplookModule.ID);
-        if (snap == null || !snap.isEnabled() || mc.thePlayer == null) return;
-        double dx = mc.thePlayer.motionX;
-        double dz = mc.thePlayer.motionZ;
-        if (dx * dx + dz * dz > 1.0E-4) {
-            float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0F;
-            mc.thePlayer.rotationYaw = yaw;
-            mc.thePlayer.prevRotationYaw = yaw;
-            mc.thePlayer.rotationPitch = 0.0F;
-            mc.thePlayer.prevRotationPitch = 0.0F;
-            mc.thePlayer.rotationYawHead = yaw;
-            mc.thePlayer.renderYawOffset = yaw;
-        }
-        snap.disable();
     }
 
     private static void applyFullbright(Minecraft mc) {
@@ -94,16 +71,16 @@ public final class AetherModuleEffects {
     private static void applySprint(Minecraft mc, boolean allowMovement) {
         AbstractModule module = setting(ToggleSprintModule.ID);
         boolean on = allowMovement && module != null && module.isEnabled()
-            && mc.thePlayer != null && mc.thePlayer.onGround;
-        if (forcedSprint && !on) {
-            KeyBinding.setKeyBindState(mc.gameSettings.keyBindSprint.getKeyCode(),
-                Keyboard.isCreated()
-                    && Keyboard.isKeyDown(mc.gameSettings.keyBindSprint.getKeyCode()));
-            forcedSprint = false;
+            && mc.thePlayer != null;
+        int sprintKey = mc.gameSettings.keyBindSprint.getKeyCode();
+        if (forcedSprintKey != Keyboard.KEY_NONE && (!on || forcedSprintKey != sprintKey)) {
+            KeyBinding.setKeyBindState(forcedSprintKey,
+                Keyboard.isCreated() && Keyboard.isKeyDown(forcedSprintKey));
+            forcedSprintKey = Keyboard.KEY_NONE;
         }
-        if (on) {
-            KeyBinding.setKeyBindState(mc.gameSettings.keyBindSprint.getKeyCode(), true);
-            forcedSprint = true;
+        if (on && sprintKey > Keyboard.KEY_NONE) {
+            KeyBinding.setKeyBindState(sprintKey, true);
+            forcedSprintKey = sprintKey;
         }
     }
 

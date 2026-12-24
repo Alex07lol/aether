@@ -19,6 +19,24 @@ import net.minecraft.util.EnumParticleTypes;
 public final class Bench {
 
     private static final String ENV = System.getenv("AETHER_BENCH");
+    private static final boolean FLIGHT = "flight".equalsIgnoreCase(System.getenv("AETHER_BENCH_SCENARIO"));
+    private static final boolean CROWD = "crowd".equalsIgnoreCase(System.getenv("AETHER_BENCH_SCENARIO"));
+    private static final boolean FRAME_TIMING = FLIGHT || CROWD;
+    private static double originX, originZ, altitude;
+    private static int startTick, frames;
+    private static long previousFrame, measuredNs;
+    private static long[] intervals = new long[8192];
+
+    public static void frame() {
+        if (!ENABLED || !FRAME_TIMING || state != MEASURING) return;
+        long now = System.nanoTime();
+        if (previousFrame != 0) {
+            if (frames == intervals.length) intervals = java.util.Arrays.copyOf(intervals, frames * 2);
+            intervals[frames++] = now - previousFrame;
+            measuredNs += now - previousFrame;
+        }
+        previousFrame = now;
+    }
     private static final int SECONDS = parseSeconds(ENV);
     private static final boolean ENABLED = ENV != null && SECONDS > 0;
     private static final boolean PARTICLE_SCENARIO =
@@ -27,7 +45,8 @@ public final class Bench {
     private static final int TARGET_HEIGHT = 1080;
     private static final String[] PROFILE_IDS = {"fps_optimizer", "entity_culling",
         "entity_tick_cull", "particle_cull", "item_model_cache",
-        "particle_details", "texture_animations"};
+        "particle_details", "texture_animations", "fast_clouds", "fast_weather",
+        "leaf_culling"};
 
     private static final int MENU_TICKS = 100;
     // The scene has to be fully streamed before measuring: chunks arrive for several seconds after
@@ -40,6 +59,8 @@ public final class Bench {
     private static final int LOADING = 1;
     private static final int WARMUP = 2;
     private static final int MEASURING = 3;
+    private static final int WAIT_CAPTURE = 4;
+    private static int captureTick;
 
     private static int ticks;
     private static int state = WAIT_MENU;
@@ -86,6 +107,11 @@ public final class Bench {
             case LOADING:
                 if (mc.theWorld != null && mc.currentScreen == null) {
                     mc.theWorld.setWorldTime(6000L);
+                    if (FRAME_TIMING) {
+                        originX = mc.thePlayer.posX;
+                        originZ = mc.thePlayer.posZ;
+                        altitude = mc.thePlayer.posY + 24;
+                    }
                     loadedTick = ticks;
                     state = WARMUP;
                     System.out.println("[Aether][bench] world loaded");
@@ -93,6 +119,7 @@ public final class Bench {
                 break;
             case WARMUP:
                 holdCamera(mc);
+                if (CROWD && ticks - loadedTick == 150) spawnCrowd(mc);
                 spawnParticles(mc);
                 int chunks = mc.theWorld.getChunkProvider().getLoadedChunkCount();
                 if (chunks != lastChunkCount) {
@@ -104,6 +131,7 @@ public final class Bench {
                 boolean timedOut = ticks - loadedTick >= MAX_WARMUP_TICKS;
                 if ((warmedUp && settled) || timedOut) {
                     startMs = System.currentTimeMillis();
+                    startTick = ticks;
                     state = MEASURING;
                     System.out.println("[Aether][bench] start (chunks=" + chunks
                         + " settled=" + settled + ")");
@@ -123,8 +151,18 @@ public final class Bench {
                     fpsMax = Math.max(fpsMax, fps);
                 }
                 long elapsed = System.currentTimeMillis() - startMs;
-                if (elapsed >= SECONDS * 1000L) {
+                if (FRAME_TIMING ? ticks - startTick >= SECONDS * 20 : elapsed >= SECONDS * 1000L) {
                     report(mc);
+                }
+                break;
+            case WAIT_CAPTURE:
+                // Vulkan may defer the screenshot until the next completed frame.
+                if (new java.io.File(mc.mcDataDir, "screenshots/aether-world.png").length() > 0) {
+                    // Let the render thread release Vulkan before the JVM unloads its layers.
+                    mc.shutdown();
+                } else if (ticks - captureTick > 100) {
+                    System.err.println("[Aether][bench] screenshot timed out");
+                    Runtime.getRuntime().halt(3);
                 }
                 break;
             default:
@@ -132,7 +170,25 @@ public final class Bench {
         }
     }
 
-    /** Keeps the camera still and level so every configuration renders the same view. */
+    /** Client-only models keep the test independent of server and network speed. */
+    private static void spawnCrowd(Minecraft mc) {
+        for (int i = 0; i < 96; ++i) {
+            double ahead = 7 + i / 12 * 2;
+            double side = (i % 12 - 5.5) * 1.35;
+            net.minecraft.entity.item.EntityArmorStand stand = new net.minecraft.entity.item.EntityArmorStand(
+                mc.theWorld, originX + (side - ahead) / Math.sqrt(2), altitude - i / 12 * 0.7,
+                originZ + (side + ahead) / Math.sqrt(2));
+            net.minecraft.nbt.NBTTagCompound data = new net.minecraft.nbt.NBTTagCompound();
+            stand.writeToNBT(data);
+            data.setBoolean("NoGravity", true);
+            stand.readFromNBT(data);
+            stand.setCurrentItemOrArmor(3, new net.minecraft.item.ItemStack(net.minecraft.init.Items.diamond_chestplate));
+            stand.setCurrentItemOrArmor(4, new net.minecraft.item.ItemStack(net.minecraft.init.Items.iron_helmet));
+            mc.theWorld.addEntityToWorld(-30000 - i, stand);
+        }
+    }
+
+    /** Use the same camera angle and tick-based route on every run. */
     private static void holdCamera(Minecraft mc) {
         if (mc.thePlayer == null) {
             return;
@@ -142,6 +198,12 @@ public final class Bench {
         mc.thePlayer.motionZ = 0.0;
         mc.thePlayer.rotationYaw = 45.0f;
         mc.thePlayer.rotationPitch = 20.0f;
+        if (FRAME_TIMING) {
+            if (CROWD) mc.thePlayer.rotationPitch = 8.0f;
+            double offset = FLIGHT && state == MEASURING ? (ticks - startTick) * 0.6 : 0;
+            double y = Math.min(altitude, mc.thePlayer.posY + 0.5);
+            mc.thePlayer.setPosition(originX - offset, y, originZ + offset);
+        }
         if (!mc.thePlayer.capabilities.isFlying) {
             mc.thePlayer.capabilities.allowFlying = true;
             mc.thePlayer.capabilities.isFlying = true;
@@ -151,6 +213,8 @@ public final class Bench {
     private static void report(Minecraft mc) {
         state = 99;
         if ("1".equals(System.getenv("AETHER_BENCH_SHOT"))) {
+            state = WAIT_CAPTURE;
+            captureTick = ticks;
             net.minecraft.util.ScreenShotHelper.saveScreenshot(mc.mcDataDir,
                 "aether-world.png", mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
         }
@@ -206,8 +270,23 @@ public final class Bench {
         for (AbstractModule module : AbstractModule.modules()) {
             if (module.isEnabled()) enabledCount++;
         }
+        if (FRAME_TIMING) {
+            if (CROWD) {
+                for (int i = 0; i < 96; i++) {
+                    if (mc.theWorld.getEntityByID(-30000 - i) == null)
+                        throw new IllegalStateException("Missing crowd model " + i);
+                }
+            }
+            if (frames == 0) throw new IllegalStateException("No frame samples");
+            java.util.Arrays.sort(intervals, 0, frames);
+            System.out.printf(java.util.Locale.ROOT,
+                "[Aether][flight] fps=%.2f frames=%d p50=%.3f p95=%.3f p99=%.3f ms end=%.1f,%.1f,%.1f%n",
+                frames * 1e9 / measuredNs, frames, intervals[frames / 2] / 1e6,
+                intervals[frames * 95 / 100] / 1e6, intervals[frames * 99 / 100] / 1e6,
+                mc.thePlayer.posX, mc.thePlayer.posY, mc.thePlayer.posZ);
+        }
         System.out.println("[Aether][bench] result cfg=" + (cfg == null ? "default" : cfg)
-            + " scenario=" + (PARTICLE_SCENARIO ? "particles" : "static")
+            + " scenario=" + (FLIGHT ? "flight" : CROWD ? "crowd" : PARTICLE_SCENARIO ? "particles" : "static")
             + " avg=" + String.format(java.util.Locale.ROOT, "%.1f", avg)
             + " min=" + (fpsMin == Integer.MAX_VALUE ? 0 : fpsMin)
             + " max=" + fpsMax
@@ -216,9 +295,8 @@ public final class Bench {
             + " resolution=" + mc.displayWidth + "x" + mc.displayHeight
             + " chunks=" + mc.theWorld.getChunkProvider().getLoadedChunkCount());
         System.out.flush();
-        // No save is wanted from a measurement run, and the client must exit on its own so the
-        // calling script can move on to the next configuration.
-        Runtime.getRuntime().halt(0);
+        // The harness runs a disposable world copy. Shut down normally to release Vulkan.
+        if (state != WAIT_CAPTURE) mc.shutdown();
     }
 
     /** Applies the test state after Aether has loaded its saved module preferences. */

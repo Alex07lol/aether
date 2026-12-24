@@ -31,13 +31,23 @@ public final class FabricModuleConfig {
                 "Aether config save"));
             shutdownHookInstalled = true;
         }
-        if (!Files.isRegularFile(file)) return;
         Properties values = new Properties();
-        try (InputStream input = Files.newInputStream(file)) {
-            values.load(input);
-        } catch (IOException error) {
-            System.err.println("[Aether] Could not load module settings: " + error.getMessage());
-            return;
+        if (!dev.aether.fabric.AetherFabricClient.isGlRendering()) {
+            // The renderer is optional. Resolve its defaults once, before saved module overrides.
+            try {
+                Class<?> effects = Class.forName("yt.ren.astatine.backend.AstatinePostProcessor");
+                values.putAll((Properties) effects.getMethod("defaults").invoke(null));
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
+                System.err.println("[Aether] Using built-in effect defaults: " + unavailable);
+            }
+        }
+        if (Files.isRegularFile(file)) {
+            try (InputStream input = Files.newInputStream(file)) {
+                values.load(input);
+            } catch (IOException error) {
+                System.err.println("[Aether] Could not load module settings: " + error.getMessage());
+                return;
+            }
         }
         loading = true;
         try {

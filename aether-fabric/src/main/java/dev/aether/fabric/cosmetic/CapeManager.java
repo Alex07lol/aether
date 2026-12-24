@@ -4,9 +4,7 @@ import dev.aether.fabric.config.FabricModuleConfig;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.CapeModule;
 import dev.aether.module.setting.Setting;
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
+import java.nio.file.Files;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
@@ -15,14 +13,13 @@ import java.util.Collections;
 import java.util.List;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.util.ResourceLocation;
 
 /** Built-in capes plus PNGs in the player's Aether capes folder. */
 public final class CapeManager {
     private static final List<Cape> CAPES = new ArrayList<Cape>();
     private static String loadedId;
-    private static ResourceLocation loadedTexture;
+    private static CapeTexture loadedTexture;
 
     private CapeManager() {}
 
@@ -32,19 +29,25 @@ public final class CapeManager {
 
     public static List<Cape> scan(Minecraft mc) {
         CAPES.clear();
-        CAPES.add(new Cape("midnight", "Midnight", null));
+        loadedId = null;
+        CAPES.add(new Cape("midnight", "Aether Cape", null));
+        CAPES.add(new Cape("crimson", "Crimson", null));
+        CAPES.add(new Cape("void", "Void", null));
         CAPES.add(new Cape("frost", "Frost", null));
         CAPES.add(new Cape("aurora", "Aurora", null));
+        CAPES.add(new Cape("relic", "Relic", null));
+        CAPES.add(new Cape("pixel", "Pixel", null));
         File directory = directory(mc);
         if (!directory.isDirectory() && !directory.mkdirs()) {
             System.err.println("[Aether] Could not create cape folder: " + directory);
         }
-        File[] files = directory.listFiles((folder, name) -> name.toLowerCase(java.util.Locale.ROOT).endsWith(".png"));
+        File[] files = directory.listFiles((folder, name) -> name.toLowerCase(java.util.Locale.ROOT).endsWith(".png") || name.toLowerCase(java.util.Locale.ROOT).endsWith(".gif"));
         if (files != null) {
             java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
             for (File file : files) {
+                if (!Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
                 CAPES.add(new Cape("local:" + file.getName(),
-                    file.getName().substring(0, file.getName().length() - 4), file));
+                    file.getName().substring(0, file.getName().length() - CapeFrames.extension(file).length()), file));
             }
         }
         return Collections.unmodifiableList(new ArrayList<Cape>(CAPES));
@@ -54,35 +57,40 @@ public final class CapeManager {
         AbstractModule module = AbstractModule.getModule(CapeModule.ID);
         if (mc == null || module == null || !module.isEnabled()) return null;
         String id = selected(module);
-        if (id.equals(loadedId)) return loadedTexture;
+        if (id.equals(loadedId)) return loadedTexture==null ? null : loadedTexture.current();
         if (CAPES.isEmpty()) scan(mc);
         Cape chosen = null;
         for (Cape cape : CAPES) {
             if (cape.id.equals(id)) { chosen = cape; break; }
         }
-        if (chosen == null) chosen = CAPES.get(0);
-        BufferedImage image;
+        if (loadedTexture != null) loadedTexture.release(mc);
+        loadedTexture = null;
+        loadedId = id;
+        if (chosen == null) return null;
+        CapeFrames image;
         try {
-            image = chosen.file == null ? builtIn(chosen.id) : readCape(chosen.file);
+            image = chosen.frames();
         } catch (IOException error) {
             System.err.println("[Aether] Could not load cape " + chosen.id + ": " + error.getMessage());
-            image = builtIn("midnight");
+            return null;
         }
-        if (loadedTexture != null) mc.getTextureManager().deleteTexture(loadedTexture);
-        loadedTexture = mc.getTextureManager().getDynamicTextureLocation("aether-cape",
-            new DynamicTexture(image));
-        loadedId = id;
-        return loadedTexture;
+        loadedTexture = new CapeTexture(mc,"aether-cape",image);
+        return loadedTexture.current();
     }
 
     public static void select(String id) {
+        setSelection(id, true);
+    }
+
+    public static void setSelection(String id, boolean enabled) {
         AbstractModule module = AbstractModule.getModule(CapeModule.ID);
         if (module == null) return;
         for (Setting<?> setting : module.settings()) {
             if ("selected".equals(setting.id())) {
                 @SuppressWarnings("unchecked") Setting<String> selection = (Setting<String>) setting;
                 selection.setValue(id);
-                module.enable();
+                if (enabled) module.enable();
+                else module.disable();
                 FabricModuleConfig.changed();
                 loadedId = null;
                 return;
@@ -102,43 +110,51 @@ public final class CapeManager {
         return "midnight";
     }
 
-    private static BufferedImage readCape(File file) throws IOException {
-        BufferedImage source = ImageIO.read(file);
-        if (source == null || source.getWidth() < 16 || source.getHeight() < 8
-            || source.getWidth() > 1024 || source.getHeight() > 1024) {
-            throw new IOException("PNG must be between 16x8 and 1024x1024");
-        }
-        BufferedImage cape = new BufferedImage(64, 32, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D graphics = cape.createGraphics();
-        graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-            RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        graphics.drawImage(source, 0, 0, 64, 32, null);
-        graphics.dispose();
-        return cape;
+    public static String importCape(Minecraft mc, File source, String name) throws IOException {
+        CapeFrames.read(source);
+        File target = target(mc, name, CapeFrames.extension(source));
+        Files.copy(source.toPath(), target.toPath());
+        return "local:" + target.getName();
     }
 
-    private static BufferedImage builtIn(String id) {
-        BufferedImage image = new BufferedImage(64, 32, BufferedImage.TYPE_INT_ARGB);
-        Color top = "frost".equals(id) ? new Color(27, 83, 137)
-            : "aurora".equals(id) ? new Color(15, 87, 103) : new Color(7, 24, 63);
-        Color bottom = "frost".equals(id) ? new Color(140, 211, 249)
-            : "aurora".equals(id) ? new Color(59, 168, 174) : new Color(21, 83, 156);
-        Graphics2D graphics = image.createGraphics();
-        graphics.setPaint(new java.awt.GradientPaint(0, 0, top, 0, 32, bottom));
-        graphics.fillRect(0, 0, 64, 32);
-        graphics.setColor(new Color(230, 245, 255, 220));
-        graphics.fillPolygon(new int[] {31, 23, 28, 32, 36},
-            new int[] {5, 26, 22, 13, 26}, 5);
-        graphics.setColor(new Color(3, 22, 51, 210));
-        graphics.fillPolygon(new int[] {31, 29, 35}, new int[] {13, 22, 20}, 3);
-        graphics.dispose();
-        return image;
+    private static File target(Minecraft mc, String name, String ext) throws IOException {
+        if (!name.matches("[\\p{L}0-9 _()-]{1,48}") || name.trim().isEmpty())
+            throw new IOException("Use a shorter name without symbols");
+        return new File(directory(mc), name.trim() + ext);
     }
 
     public static final class Cape {
         public final String id;
         public final String name;
         public final File file;
+
+        public CapeFrames frames() throws IOException {
+            return file == null ? new CapeFrames(CapePatterns.atlas(id)) : CapeFrames.read(file);
+        }
+
+        public String copy(Minecraft mc, String name) throws IOException {
+            if (file!=null) return importCape(mc,file,name);
+            File output = target(mc, name, ".png");
+            BufferedImage atlas = frames().current();
+            try (java.io.OutputStream out = Files.newOutputStream(output.toPath(), java.nio.file.StandardOpenOption.CREATE_NEW)) {
+                ImageIO.write(atlas, "png", out);
+            }
+            return "local:" + output.getName();
+        }
+
+        public String rename(Minecraft mc, String name) throws IOException {
+            if (file == null) throw new IOException("Built-in cape");
+            File output = target(mc, name, CapeFrames.extension(file));
+            Files.move(file.toPath(), output.toPath());
+            return "local:" + output.getName();
+        }
+
+        public void archive(Minecraft mc) throws IOException {
+            if (file == null) throw new IOException("Built-in cape");
+            File trash = new File(directory(mc), "removed");
+            Files.createDirectories(trash.toPath());
+            Files.move(file.toPath(), new File(trash, System.currentTimeMillis() + "-" + file.getName()).toPath());
+        }
 
         private Cape(String id, String name, File file) {
             this.id = id;

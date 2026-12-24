@@ -45,12 +45,16 @@ public final class EdgeSmoothingRenderer {
     private static int height = -1;
     private static int program;
     private static boolean failed;
-    private static boolean readyLogged;
+    private static final boolean PROGRAMS_ENABLED = !"false".equals(System.getProperty("luka.glslPrograms"))
+        && !"0".equals(System.getenv("ASTATINE_GLSL_PROGRAMS"));
+    private static int sceneUniform;
+    private static int pixelUniform;
 
     private EdgeSmoothingRenderer() {}
 
     public static boolean isSupported() {
-        return AetherFabricClient.isGlRendering() && Display.isCreated();
+        return AetherFabricClient.isGlRendering() ? Display.isCreated()
+            : PROGRAMS_ENABLED;
     }
 
     public static void render(Minecraft mc) {
@@ -60,13 +64,12 @@ public final class EdgeSmoothingRenderer {
         try {
             if (program == 0) {
                 program = createProgram();
-                if (!readyLogged) {
-                    System.out.println("[Aether][edge] shader linked at "
-                        + mc.displayWidth + "x" + mc.displayHeight);
-                    readyLogged = true;
-                }
+                sceneUniform = GL20.glGetUniformLocation(program, "scene");
+                pixelUniform = GL20.glGetUniformLocation(program, "pixel");
+                if (pixelUniform < 0) throw new IllegalStateException("Missing pixel size uniform");
             }
             draw(mc.displayWidth, mc.displayHeight);
+            if (dev.aether.fabric.debug.UiProbe.HOOKS) dev.aether.fabric.debug.UiProbe.hit("edge smoothing");
         } catch (RuntimeException error) {
             System.err.println("[Aether] edge smoothing disabled: " + error.getMessage());
             failed = true;
@@ -83,7 +86,6 @@ public final class EdgeSmoothingRenderer {
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         try {
             ensureTexture(targetWidth, targetHeight);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
             GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0,
                 targetWidth, targetHeight);
             GL11.glMatrixMode(GL11.GL_PROJECTION);
@@ -102,8 +104,8 @@ public final class EdgeSmoothingRenderer {
                 GL11.glEnable(GL11.GL_TEXTURE_2D);
                 GL11.glColor4f(1f, 1f, 1f, 1f);
                 GL20.glUseProgram(program);
-                GL20.glUniform1i(GL20.glGetUniformLocation(program, "scene"), 0);
-                GL20.glUniform2f(GL20.glGetUniformLocation(program, "pixel"),
+                GL20.glUniform1i(sceneUniform, 0);
+                GL20.glUniform2f(pixelUniform,
                     1.0f / targetWidth, 1.0f / targetHeight);
                 GL11.glBegin(GL11.GL_QUADS);
                 GL11.glTexCoord2f(0f, 0f); GL11.glVertex2f(-1f, -1f);
@@ -131,6 +133,7 @@ public final class EdgeSmoothingRenderer {
         if (texture == 0) texture = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
         if (targetWidth == width && targetHeight == height) return;
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
@@ -175,7 +178,7 @@ public final class EdgeSmoothingRenderer {
     }
 
     public static void release() {
-        if (!Display.isCreated()) return;
+        if (AetherFabricClient.isGlRendering() && !Display.isCreated()) return;
         if (texture != 0) GL11.glDeleteTextures(texture);
         if (program != 0) GL20.glDeleteProgram(program);
         texture = 0;

@@ -1,6 +1,10 @@
 const invoke = window.__TAURI__?.core?.invoke?.bind(window.__TAURI__.core);
 const $ = (selector) => document.querySelector(selector);
-const state = { settings: null, versions: [], runtimes: [], currentPage: "home", gameRunning: false, checkingGame: false };
+const state = {
+  settings: null, versions: [], runtimes: [], currentPage: "home", gameRunning: false,
+  checkingGame: false, installingClient: false, offlineName: "Player", onlineName: null,
+  onlineId: null, remembered: false, signingIn: false, microsoftAccounts: {}, offlineAccounts: [],
+};
 let saveTimer;
 let toastTimer;
 
@@ -77,9 +81,10 @@ document.querySelectorAll(".dropdown").forEach((dropdown) => {
     }
   });
   menu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); closeDropdowns(); trigger.focus(); return; }
+    if (event.target.matches("input, textarea, select")) return;
     const choices = [...menu.querySelectorAll(".dropdown-option:not(:disabled)")];
     const index = choices.indexOf(document.activeElement);
-    if (event.key === "Escape") { event.preventDefault(); closeDropdowns(); trigger.focus(); }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       choices[Math.max(0, Math.min(choices.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
@@ -118,7 +123,7 @@ function currentSettings() {
     heapMb: Number($("#ram-range").value || 2048),
     width: Number($("#res-width").value || 854),
     height: Number($("#res-height").value || 480),
-    username: $("#username").value.trim() || "Player",
+    username: state.offlineName || "Player",
     safeMode: $("#safe-mode").checked,
     extraJvmArgs: $("#jvm-args").value.trim(),
   };
@@ -169,7 +174,8 @@ function applySettings(settings) {
   paintRam(settings.heapMb || 2048);
   $("#res-width").value = settings.width || 854;
   $("#res-height").value = settings.height || 480;
-  $("#username").value = settings.username || "Player";
+  state.offlineName = settings.username || "Player";
+  showAccount(state.onlineName);
   $("#safe-mode").checked = !!settings.safeMode;
   $("#jvm-args").value = settings.extraJvmArgs || "";
   syncDropdown("version-select");
@@ -234,6 +240,8 @@ async function reloadServers() {
 }
 
 async function launch(serverHost = null) {
+  if (state.installingClient) return toast("Wait for the Aether client download to finish.");
+  if (state.signingIn) return toast("Finish Microsoft sign-in in Brave first.");
   if (!invoke) return toast("The launcher backend is not available. Start Aether through the Tauri launcher.");
   if (state.gameRunning) return toast("Close the running game before starting another session.");
   const button = $("#launch");
@@ -271,22 +279,384 @@ async function stopGame() {
   }
 }
 
+const accounts = $("#accounts");
+const lastAccount = "aether.lastMicrosoftId";
+let refreshTimer;
+
+const HEAD_FALLBACK = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges">' +
+  '<rect width="8" height="8" fill="#c99875"/>' +
+  '<rect width="8" height="1" fill="#3f2a1b"/><rect y="1" width="1" height="2" fill="#3f2a1b"/><rect x="7" y="1" width="1" height="2" fill="#3f2a1b"/>' +
+  '<rect x="1" y="4" width="2" height="1" fill="#f4f6f8"/><rect x="5" y="4" width="2" height="1" fill="#f4f6f8"/>' +
+  '<rect x="2" y="4" width="1" height="1" fill="#4b3a86"/><rect x="5" y="4" width="1" height="1" fill="#4b3a86"/>' +
+  '<rect x="3" y="5" width="2" height="1" fill="#a6745a"/>' +
+  '<rect x="2" y="6" width="4" height="1" fill="#6b4534"/><rect x="3" y="6" width="1" height="1" fill="#e8b99a"/><rect x="4" y="6" width="1" height="1" fill="#e8b99a"/>' +
+  '<rect x="3" y="7" width="2" height="1" fill="#6b4534"/></svg>'
+);
+
+function uuidDashed(id) {
+  const hex = String(id || "").toLowerCase().replace(/[^a-f0-9]/g, "");
+  if (hex.length !== 32) return "";
+  return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+}
+
+function makeHead(name, onlineId, size) {
+  const img = document.createElement("img");
+  img.width = size;
+  img.height = size;
+  img.alt = "";
+  img.draggable = false;
+  const uuid = onlineId ? uuidDashed(onlineId) : "";
+  if (uuid) {
+    img.onerror = () => { img.onerror = null; img.src = HEAD_FALLBACK; };
+    img.src = "https://mc-heads.net/avatar/" + uuid + "/" + Math.max(64, size * 2);
+  } else {
+    img.src = HEAD_FALLBACK;
+  }
+  img.title = name || "";
+  return img;
+}
+
+function currentPlayerName() {
+  return state.onlineName || state.offlineName || "Player";
+}
+
+function setMenuStatus(message) {
+  const status = $("#account-menu-status");
+  if (status) status.textContent = message || "";
+}
+
+function showAccount(name) {
+  state.onlineName = name || null;
+  const player = currentPlayerName();
+  const nameEl = $("#header-account-name");
+  if (nameEl) nameEl.textContent = state.signingIn && !state.onlineName ? "Signing in…" : player;
+  const skin = $("#header-skin");
+  if (skin) skin.replaceChildren(makeHead(player, state.onlineName ? state.onlineId : "", 28));
+  const trigger = $("#account-dropdown .dropdown-trigger");
+  trigger?.setAttribute("aria-label", "Account menu: " + player);
+  const input = $("#offline-name-input");
+  if (input && document.activeElement !== input) input.value = state.offlineName || "Player";
+  renderAccountList();
+}
+
+function renderAccountList() {
+  const list = $("#account-list");
+  if (!list) return;
+  list.replaceChildren();
+  const rows = [];
+  for (const [id, name] of Object.entries(state.microsoftAccounts)) rows.push({ kind: "microsoft", id, name });
+  for (const name of state.offlineAccounts) rows.push({ kind: "offline", id: null, name });
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "account-empty";
+    empty.textContent = "No accounts added yet.";
+    list.append(empty);
+    return;
+  }
+  for (const account of rows) {
+    const row = document.createElement("div");
+    row.className = "dropdown-option account-row";
+    row.setAttribute("role", "option");
+    const current = account.kind === "microsoft"
+      ? !!state.onlineName && state.onlineId === account.id
+      : !state.onlineName && state.offlineName === account.name;
+    row.setAttribute("aria-selected", String(current));
+    row.tabIndex = 0;
+    row.title = (account.kind === "microsoft" ? "Microsoft" : "Offline") + " account";
+    const head = document.createElement("span");
+    head.className = "account-row-head";
+    head.append(makeHead(account.name, account.kind === "microsoft" ? account.id : "", 22));
+    const name = document.createElement("span");
+    name.className = "account-row-name";
+    name.textContent = account.name;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "account-remove";
+    remove.setAttribute("aria-label", "Remove " + account.name);
+    remove.title = "Remove " + account.name;
+    remove.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    remove.addEventListener("click", (event) => { event.stopPropagation(); removeAccount(account); });
+    row.addEventListener("click", (event) => {
+      if (event.target.closest(".account-remove")) return;
+      selectAccount(account);
+    });
+    row.addEventListener("keydown", (event) => {
+      if (event.target !== row) return;
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectAccount(account); }
+      if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); removeAccount(account); }
+    });
+    row.append(head, name, remove);
+    list.append(row);
+  }
+}
+
+async function refreshAccounts() {
+  if (!invoke) return;
+  try {
+    const [microsoft, offline] = await Promise.all([
+      invoke("saved_accounts"),
+      invoke("offline_profiles", { name: null }),
+    ]);
+    state.microsoftAccounts = microsoft || {};
+    state.offlineAccounts = (offline || []).map(String);
+    renderAccountList();
+  } catch (error) {
+    toast("Could not load accounts: " + error);
+  }
+}
+
+async function selectAccount(account) {
+  if (state.signingIn) return;
+  closeDropdowns();
+  if (account.kind === "offline") await chooseOffline(account.name);
+  else await signIn(account.id);
+}
+
+async function removeAccount(account) {
+  if (state.signingIn) return;
+  if (account.kind === "offline") {
+    try {
+      state.offlineAccounts = await invoke("remove_offline_account", { name: account.name });
+      if (!state.onlineName && state.offlineName === account.name) {
+        state.offlineName = state.offlineAccounts[0] || "Player";
+        await persistSettings();
+        showAccount(null);
+      } else {
+        renderAccountList();
+      }
+      setMenuStatus("Removed offline account " + account.name + ".");
+    } catch (error) {
+      setMenuStatus(String(error));
+      toast(String(error));
+    }
+    return;
+  }
+  await signIn("forget:" + account.id);
+}
+
+function updateSession(profile) {
+  clearTimeout(refreshTimer);
+  const [name, id, expires, remembered] = profile || [];
+  state.onlineId = id;
+  state.remembered = remembered;
+  if (remembered) {
+    localStorage.setItem(lastAccount, id);
+    const delay = Math.max(30000, (expires - 300) * 1000 - Date.now());
+    refreshTimer = setTimeout(() => signIn(id, true), delay);
+  } else localStorage.removeItem(lastAccount);
+  showAccount(name);
+}
+
+function progress(message) {
+  const status = $("#login-status");
+  if (status) status.textContent = message;
+  const options = $("#login-options");
+  const loginProgress = $("#login-progress");
+  const close = $("#accounts-close");
+  if (options) options.hidden = !!state.signingIn;
+  if (loginProgress) loginProgress.hidden = !state.signingIn;
+  if (close) close.disabled = !!state.signingIn;
+}
+
+async function signIn(method, automatic = false) {
+  if (!invoke || state.signingIn) return;
+  const forget = method.startsWith("forget:");
+  const dialogFlow = method === "browser" || method === "device";
+  state.signingIn = true;
+  if (dialogFlow) progress(method === "device" ? "Requesting a device code…" : "Continue in Brave…");
+  else if (!automatic) setMenuStatus(forget ? "Removing account…" : "Switching account…");
+  showAccount(state.onlineName);
+  try {
+    const profile = await invoke("microsoft_login", { method, remember: $("#remember-login")?.checked ?? true });
+    updateSession(profile);
+    await refreshAccounts();
+    if (forget) {
+      if (dialogFlow) progress("Saved login removed.");
+      else { setMenuStatus("Account removed."); toast("Account removed."); }
+    } else if (automatic) {
+      setMenuStatus("");
+    } else if (dialogFlow) {
+      accounts.close();
+      toast("Signed in as " + profile[0]);
+    } else {
+      closeDropdowns();
+      setMenuStatus("");
+      toast("Signed in as " + profile[0]);
+    }
+  } catch (error) {
+    const message = String(error);
+    if (dialogFlow) progress(message);
+    else if (!automatic) { setMenuStatus(message); toast(message); }
+    if (automatic) {
+      toast("Could not refresh Microsoft account. Open the account menu to sign in again.");
+      if (state.onlineId && state.remembered) refreshTimer = setTimeout(() => signIn(state.onlineId, true), 120000);
+    }
+  } finally {
+    if (dialogFlow) {
+      $("#login-link").value = "";
+      $("#login-link").hidden = $("#copy-link").hidden = true;
+    }
+    state.signingIn = false;
+    showAccount(state.onlineName);
+    if (dialogFlow && accounts.open) progress($("#login-status").textContent);
+  }
+}
+
+async function chooseOffline(name) {
+  if (state.signingIn) return false;
+  const clean = (name || "").trim();
+  if (!/^[A-Za-z0-9_]{3,16}$/.test(clean)) {
+    const message = "Use 3–16 letters, digits or underscores.";
+    if (accounts.open) progress(message);
+    else { setMenuStatus(message); toast(message); }
+    return false;
+  }
+  try {
+    const list = await invoke("offline_profiles", { name: clean });
+    state.offlineAccounts = (list || []).map(String);
+    await invoke("microsoft_logout");
+    state.offlineName = clean;
+    updateSession(null);
+    await persistSettings();
+    await refreshAccounts();
+    showAccount(null);
+    closeDropdowns();
+    setMenuStatus("");
+    toast("Offline · " + clean);
+    return true;
+  } catch (error) {
+    const message = String(error);
+    if (accounts.open) progress(message);
+    else { setMenuStatus(message); toast(message); }
+    return false;
+  }
+}
+
+window.__TAURI__?.event.listen("login-link", ({payload}) => {
+  if (!state.signingIn || !payload.startsWith("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?")) return;
+  progress("Copy this link and paste it into Brave.");
+  $("#login-link").hidden = $("#copy-link").hidden = false;
+  $("#login-link").value = payload;
+  $("#login-link").select();
+});
+window.__TAURI__?.event.listen("device-code", ({payload}) => {
+  if (state.signingIn) progress("Open microsoft.com/devicelogin in Brave and enter " + payload);
+});
+$("#copy-link").onclick = () => {
+  $("#login-link").select();
+  progress(document.execCommand("copy") ? "Paste into Brave to sign in." : "Press Ctrl+C to copy.");
+};
+$("#add-microsoft-account").onclick = async () => {
+  if (!invoke) return;
+  if (state.signingIn) return toast("Finish the current Microsoft sign-in first.");
+  closeDropdowns();
+  await refreshAccounts();
+  $("#offline-name-input").value = state.offlineName || "Player";
+  progress("Sign in to add a Microsoft account.");
+  accounts.showModal();
+};
+$("#add-offline-account").onclick = () => chooseOffline($("#offline-name-input").value);
+$("#offline-name-input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    chooseOffline(event.target.value);
+  }
+});
+$("#offline-name-input").addEventListener("input", () => setMenuStatus(""));
+$("#account-dropdown .dropdown-trigger").addEventListener("click", () => {
+  const dropdown = $("#account-dropdown");
+  if (!dropdown.classList.contains("open")) return;
+  const input = $("#offline-name-input");
+  if (document.activeElement !== input) input.value = state.offlineName || "Player";
+  setMenuStatus("");
+  refreshAccounts();
+});
+$("#browser-login").onclick = () => signIn("browser");
+$("#device-login").onclick = () => signIn("device");
+$("#cancel-login").onclick = () => invoke("cancel_login");
+$("#accounts-close").onclick = () => accounts.close();
+accounts.oncancel = event => {
+  if (state.signingIn) {event.preventDefault();invoke("cancel_login");}
+};
+
+window.__TAURI__?.event.listen("client-progress", ({payload}) => {
+  if (!payload) return;
+  let text = payload.message;
+  if (payload.stage === "download" && payload.total) {
+    const mb = (value) => (value / 1048576).toFixed(1);
+    text = `${payload.message} ${payload.percent}% (${mb(payload.received)} / ${mb(payload.total)} MB)`;
+  }
+  const install = $("#install-status");
+  if (install) install.textContent = text;
+  const home = $("#home-status");
+  if (home && payload.stage !== "done") home.textContent = text;
+});
+
+async function loadState() {
+  const data = await invoke("get_launcher_state");
+  state.onlineName = data.onlineProfile?.[0];
+  renderVersions(data.versions, data.settings.versionId);
+  renderRuntimes(data.runtimes, data.settings.javaPath);
+  applySettings(data.settings);
+  setGameRunning(data.gameRunning);
+  await refreshAccounts();
+  if (data.onlineProfile) updateSession(data.onlineProfile);
+  else {
+    const previous = localStorage.getItem(lastAccount);
+    if (previous && Object.hasOwn(state.microsoftAccounts, previous)) await signIn(previous, true);
+  }
+  renderServers(data.servers);
+  $("#about-version").textContent = data.clientVersion;
+  $("#about-java").textContent = data.selectedJavaLabel || "No Java 25+ runtime found";
+  $("#install-path").textContent = data.gameDir;
+  $("#install-status").textContent = data.installing
+    ? "Downloading Aether client from GitHub…"
+    : data.installProblems.length
+      ? "Needs attention: " + data.installProblems.join(" · ")
+      : data.modCount + " mods detected · runtime files ready";
+  if (data.installing) {
+    state.installingClient = true;
+    $("#launch").disabled = true;
+    $("#home-status").textContent = "Downloading Aether client from GitHub…";
+  } else if (!state.installingClient) {
+    $("#launch").disabled = false;
+  }
+  if (!data.runtimes.length && !data.installProblems.length) toast("Install Java 25 or newer, then reopen the launcher.");
+  return data;
+}
+
+async function ensureClient(force = false) {
+  if (!invoke || state.installingClient) return;
+  state.installingClient = true;
+  const launchButton = $("#launch");
+  launchButton.disabled = true;
+  $("#home-status").textContent = "Downloading Aether client from GitHub…";
+  $("#install-status").textContent = "Downloading Aether client from GitHub…";
+  try {
+    const result = await invoke("install_client", { force });
+    if (result.problems.length) throw new Error(result.problems.join(" · "));
+    toast("Aether client is ready.");
+  } catch (error) {
+    $("#install-status").textContent = "Client install failed: " + error;
+    $("#home-status").textContent = "Client download failed.";
+    toast("Client download failed: " + error);
+  } finally {
+    state.installingClient = false;
+    try {
+      await loadState();
+    } catch (error) {
+      toast("Could not refresh launcher state: " + error);
+    }
+    if (!state.installingClient) launchButton.disabled = false;
+  }
+}
+
 async function boot() {
   if (!invoke) return toast("Tauri runtime missing. Start this screen with Aether Launcher.");
   try {
-    const data = await invoke("get_launcher_state");
-    renderVersions(data.versions, data.settings.versionId);
-    renderRuntimes(data.runtimes, data.settings.javaPath);
-    applySettings(data.settings);
-    setGameRunning(data.gameRunning);
-    renderServers(data.servers);
-    $("#about-version").textContent = data.clientVersion;
-    $("#about-java").textContent = data.selectedJavaLabel || "No Java 17+ runtime found";
-    $("#install-path").textContent = data.gameDir;
-    $("#install-status").textContent = data.installProblems.length
-      ? "Needs attention: " + data.installProblems.join(" · ")
-      : data.modCount + " mods detected · runtime files ready";
-    if (!data.runtimes.length) toast("Install Java 17 or newer, then reopen the launcher.");
+    const data = await loadState();
+    if (data && data.installProblems.length && !data.installing) await ensureClient();
   } catch (error) {
     toast("Could not load launcher state: " + error);
   }
@@ -301,7 +671,7 @@ document.querySelectorAll(".segmented button").forEach((button) => button.addEve
   document.querySelectorAll(".segmented button").forEach((item) => item.classList.toggle("active", item === button));
   queueSave();
 }));
-for (const selector of ["#java-select", "#res-width", "#res-height", "#username", "#safe-mode", "#jvm-args", "#version-select"]) {
+for (const selector of ["#java-select", "#res-width", "#res-height", "#safe-mode", "#jvm-args", "#version-select"]) {
   $(selector).addEventListener("change", queueSave);
 }
 $("#ram-range").addEventListener("input", (event) => { paintRam(event.target.value); queueSave(); });
@@ -311,7 +681,10 @@ $("#resolution-preset").addEventListener("change", (event) => {
   if (height) $("#res-height").value = height;
   queueSave();
 });
-$("#launch").addEventListener("click", () => state.gameRunning ? stopGame() : launch());
+$("#launch").addEventListener("click", () => {
+  if (state.installingClient) return toast("Wait for the Aether client download to finish.");
+  state.gameRunning ? stopGame() : launch();
+});
 $("#sync-servers").addEventListener("click", reloadServers);
 $("#add-server").addEventListener("click", async () => {
   const name = $("#server-name").value.trim();
@@ -329,7 +702,7 @@ $("#add-server").addEventListener("click", async () => {
 });
 $("#reset-settings").addEventListener("click", async () => {
   applySettings({
-    versionId: "1.8.9-fabric", renderer: "opengl", javaPath: state.runtimes.find((runtime) => runtime.major === 17)?.path || state.runtimes[0]?.path || "",
+    versionId: "1.8.9-fabric", renderer: "opengl", javaPath: state.runtimes.find((runtime) => runtime.bundled)?.path || state.runtimes.slice().sort((a, b) => b.major - a.major)[0]?.path || "",
     heapMb: 2048, width: 854, height: 480, username: "Player", safeMode: false, extraJvmArgs: "",
   });
   await persistSettings(true);
@@ -337,9 +710,15 @@ $("#reset-settings").addEventListener("click", async () => {
 $("#verify-install").addEventListener("click", async () => {
   try {
     const result = await invoke("verify_install");
-    $("#install-status").textContent = result.problems.length ? result.problems.join(" · ") : result.modCount + " mods detected · runtime files ready";
+    if (result.problems.length) {
+      await ensureClient(true);
+      return;
+    }
+    $("#install-status").textContent = result.modCount + " mods detected · runtime files ready";
+    toast("Installation looks good.");
   } catch (error) { toast("Verification failed: " + error); }
 });
+$("#install-client")?.addEventListener("click", () => ensureClient(true));
 
 const currentWindow = window.__TAURI__?.window?.getCurrentWindow?.();
 $("#minimize").addEventListener("click", () => currentWindow?.minimize?.());

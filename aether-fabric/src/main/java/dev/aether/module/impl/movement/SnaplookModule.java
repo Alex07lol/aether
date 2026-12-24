@@ -7,9 +7,10 @@ import dev.aether.module.ClientModule.ModuleMetadata;
 import org.lwjgl.input.Keyboard;
 
 /**
- * Snaplook module - snaps the camera direction to the player's movement direction.
+ * Snaplook module - hold the key to see yourself in third person, like CloudClient's Snaplook.
  * <p>
- * Ported from the Forge Aether PvP modules. Useful for PvP to quickly face opponents.
+ * Enable the module, then hold its key (default B) to switch to third person; releasing the key
+ * restores the previous view. The state lives in {@code SnaplookState}.
  */
 public class SnaplookModule extends AbstractModule {
 
@@ -18,9 +19,9 @@ public class SnaplookModule extends AbstractModule {
     public SnaplookModule() {
         super(ModuleMetadata.builder(ID, "Snaplook")
             .category(ModuleCategory.PVP)
-            .description("Snap camera to movement direction")
+            .description("Hold the key to see yourself in third person")
             .build());
 
-        addKeybind("keybind", "Keybind", Keyboard.KEY_B);
+        addKeybind("keybind", "Hold Key", Keyboard.KEY_B);
     }
 }

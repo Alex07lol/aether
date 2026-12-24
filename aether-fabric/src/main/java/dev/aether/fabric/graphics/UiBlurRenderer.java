@@ -3,7 +3,12 @@ package dev.aether.fabric.graphics;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.UiBlurModule;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.shader.Framebuffer;
+import dev.aether.fabric.AetherFabricClient;
+import dev.aether.fabric.debug.UiProbe;
+import java.io.InputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -31,13 +36,6 @@ public final class UiBlurRenderer {
         + "    gl_Position = gl_Vertex;\n"
         + "}\n";
 
-    private static final String COPY_FRAGMENT =
-        "#version 120\n"
-        + "uniform sampler2D tex;\n"
-        + "void main() {\n"
-        + "    gl_FragColor = texture2D(tex, gl_TexCoord[0].st);\n"
-        + "}\n";
-
     private static final String BLUR_FRAGMENT =
         "#version 120\n"
         + "uniform sampler2D tex;\n"
@@ -52,14 +50,15 @@ public final class UiBlurRenderer {
         + "    gl_FragColor = vec4(sum, 1.0);\n"
         + "}\n";
 
-    private static int copyProgram;
     private static int blurProgram;
-    private static int copyTexUniform;
     private static int blurTexUniform;
     private static int blurDirectionUniform;
 
-    private static final int[] TEXTURES = new int[3];
-    private static final int[] FBOS = new int[3];
+    private static int scene;
+    private static int horizontal;
+    private static int target;
+    private static int sceneWidth;
+    private static int sceneHeight;
     private static int targetWidth = -1;
     private static int targetHeight = -1;
     private static boolean failed;
@@ -81,30 +80,13 @@ public final class UiBlurRenderer {
         if (amount <= 0) {
             return;
         }
-        int radius = Math.max(1, Math.min(20, module.intValue("radius", 5)));
+        int radius = Math.max(0, Math.min(20, module.intValue("radius", 5)));
         int width = mc.displayWidth;
         int height = mc.displayHeight;
-        if (width <= 0 || height <= 0) {
-            return;
-        }
-        Framebuffer framebuffer = mc.getFramebuffer();
-        if (framebuffer == null || framebuffer.framebufferTexture == 0) {
-            return;
-        }
+        if (width <= 0 || height <= 0 || radius == 0) return;
+        int scale = module.boolValue("half_resolution", false) ? 2 : 1;
         int previousFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        boolean targetsReady;
-        try {
-            targetsReady = ensureTargets(width, height);
-        } finally {
-            // Target creation binds each new FBO and texture. Keep Minecraft's framebuffer
-            // active so the blurred frame returns to the same target as the world frame.
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFbo);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
-        }
-        if (!targetsReady) {
-            return;
-        }
+        int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         float spread = radius * (amount / 100.0F);
         GL11.glPushAttrib(ATTRIB_BITS);
         GL11.glMatrixMode(GL11.GL_PROJECTION);
@@ -114,7 +96,9 @@ public final class UiBlurRenderer {
         GL11.glPushMatrix();
         GL11.glLoadIdentity();
         try {
-            GL11.glViewport(0, 0, width, height);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            if (!ensureTargets(width, height, scale)) return;
+            GL11.glDisable(GL11.GL_ALPHA_TEST);
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDisable(GL11.GL_LIGHTING);
             GL11.glDisable(GL11.GL_FOG);
@@ -124,36 +108,33 @@ public final class UiBlurRenderer {
             GL11.glColorMask(true, true, true, true);
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
             GL11.glEnable(GL11.GL_TEXTURE_2D);
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
-
-            // Copy the finished frame into our first texture.
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, FBOS[0]);
-            GL20.glUseProgram(copyProgram);
-            GL20.glUniform1i(copyTexUniform, 0);
-            drawQuad(framebuffer.framebufferTexture);
-
-            // Horizontal blur.
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, FBOS[1]);
+            // Astatine can render straight to the surface with no Minecraft framebuffer texture.
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFbo);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, scene);
+            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+            if (target != 0) GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, target);
+            GL11.glViewport(0, 0, targetWidth, targetHeight);
             GL20.glUseProgram(blurProgram);
             GL20.glUniform1i(blurTexUniform, 0);
             GL20.glUniform2f(blurDirectionUniform, spread / width, 0.0F);
-            drawQuad(TEXTURES[0]);
+            drawQuad(scene);
 
-            // Vertical blur.
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, FBOS[2]);
+            if (target == 0) {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, horizontal);
+                GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, targetWidth, targetHeight);
+            } else {
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFbo);
+            }
+            GL11.glViewport(0, 0, width, height);
             GL20.glUniform2f(blurDirectionUniform, 0.0F, spread / height);
-            drawQuad(TEXTURES[1]);
-
-            // Draw the blurred frame back over the game view.
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFbo);
-            GL20.glUseProgram(copyProgram);
-            GL20.glUniform1i(copyTexUniform, 0);
-            drawQuad(TEXTURES[2]);
+            drawQuad(horizontal);
+            if (UiProbe.HOOKS) UiProbe.hit("UI blur " + targetWidth + "x" + targetHeight);
         } catch (Throwable error) {
             failed = true;
+            releaseTargets();
             System.out.println("[Aether] UI Blur failed and is now off: " + error);
         } finally {
-            GL20.glUseProgram(0);
+            GL20.glUseProgram(previousProgram);
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previousFbo);
             GL11.glMatrixMode(GL11.GL_PROJECTION);
             GL11.glPopMatrix();
@@ -177,47 +158,55 @@ public final class UiBlurRenderer {
         GL11.glEnd();
     }
 
-    private static boolean ensureTargets(int width, int height) {
-        if (copyProgram != 0 && targetWidth == width && targetHeight == height) {
-            return true;
+    private static String shader(String extension, String fallback) throws IOException {
+        if (AetherFabricClient.isGlRendering()) return fallback;
+        String path = "/assets/iris/shaders/aether/blur." + extension;
+        try (InputStream input = UiBlurRenderer.class.getResourceAsStream(path)) {
+            if (input == null) return fallback;
+            InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8);
+            StringBuilder source = new StringBuilder();
+            char[] buffer = new char[1024];
+            int n;
+            while ((n = reader.read(buffer)) != -1) source.append(buffer, 0, n);
+            return source.toString();
         }
-        try {
-            if (copyProgram == 0) {
-                copyProgram = linkProgram(VERTEX_SHADER, COPY_FRAGMENT);
-                blurProgram = linkProgram(VERTEX_SHADER, BLUR_FRAGMENT);
-                copyTexUniform = GL20.glGetUniformLocation(copyProgram, "tex");
-                blurTexUniform = GL20.glGetUniformLocation(blurProgram, "tex");
-                blurDirectionUniform = GL20.glGetUniformLocation(blurProgram, "direction");
-            }
-            releaseTargets();
-            for (int i = 0; i < 3; i++) {
-                TEXTURES[i] = makeTexture(width, height);
-                FBOS[i] = GL30.glGenFramebuffers();
-                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, FBOS[i]);
-                GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
-                    GL11.GL_TEXTURE_2D, TEXTURES[i], 0);
-                if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                    failed = true;
-                    releaseTargets();
-                    System.out.println("[Aether] UI Blur framebuffer is not complete");
-                    return false;
-                }
-            }
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
-            targetWidth = width;
-            targetHeight = height;
-            return true;
-        } catch (Throwable error) {
-            failed = true;
-            releaseTargets();
-            System.out.println("[Aether] UI Blur could not start: " + error);
-            return false;
+    }
+
+    private static boolean ensureTargets(int width, int height, int scale) throws IOException {
+        int w = Math.max(1, width / scale);
+        int h = Math.max(1, height / scale);
+        if (scene != 0 && sceneWidth == width && sceneHeight == height
+            && targetWidth == w && targetHeight == h) return true;
+        if (blurProgram == 0) {
+            blurProgram = linkProgram(shader("vsh", VERTEX_SHADER), shader("fsh", BLUR_FRAGMENT));
+            blurTexUniform = GL20.glGetUniformLocation(blurProgram, "tex");
+            blurDirectionUniform = GL20.glGetUniformLocation(blurProgram, "direction");
         }
+        releaseTargets();
+        scene = makeTexture(width, height);
+        horizontal = makeTexture(w, h);
+        // Astatine uses the current surface as scratch, then copies the horizontal pass.
+        if (AetherFabricClient.isGlRendering()) {
+            target = GL30.glGenFramebuffers();
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, target);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                GL11.GL_TEXTURE_2D, horizontal, 0);
+            if (GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) != GL30.GL_FRAMEBUFFER_COMPLETE) {
+                releaseTargets();
+                throw new IllegalStateException("Incomplete UI blur framebuffer");
+            }
+        }
+        sceneWidth = width;
+        sceneHeight = height;
+        targetWidth = w;
+        targetHeight = h;
+        return true;
     }
 
     private static int makeTexture(int width, int height) {
         int texture = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
@@ -228,16 +217,10 @@ public final class UiBlurRenderer {
     }
 
     private static void releaseTargets() {
-        for (int i = 0; i < 3; i++) {
-            if (FBOS[i] != 0) {
-                GL30.glDeleteFramebuffers(FBOS[i]);
-                FBOS[i] = 0;
-            }
-            if (TEXTURES[i] != 0) {
-                GL11.glDeleteTextures(TEXTURES[i]);
-                TEXTURES[i] = 0;
-            }
-        }
+        if (target != 0) GL30.glDeleteFramebuffers(target);
+        if (horizontal != 0) GL11.glDeleteTextures(horizontal);
+        if (scene != 0) GL11.glDeleteTextures(scene);
+        target = horizontal = scene = 0;
         targetWidth = -1;
         targetHeight = -1;
     }

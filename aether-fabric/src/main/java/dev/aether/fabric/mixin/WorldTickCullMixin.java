@@ -1,5 +1,6 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.debug.UiProbe;
 import dev.aether.fabric.performance.EntityTickCull;
 import net.minecraft.entity.Entity;
 import net.minecraft.world.World;
@@ -21,6 +22,7 @@ public abstract class WorldTickCullMixin {
     )
     private void aether$tickCull(Entity entity) {
         if (EntityTickCull.shouldSkip((World) (Object) this, entity)) {
+            if (UiProbe.HOOKS) UiProbe.hit("distant tick skipped");
             EntityTickCull.cheapTick(entity);
             return;
         }

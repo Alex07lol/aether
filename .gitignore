@@ -16,13 +16,24 @@ run/
 logs/
 saves/
 mods/
+crash-reports/
+.mixin.out/
 *.log
+hs_err_pid*.log
 *.class
 
 # Node
 node_modules/
 npm-debug.log*
 
-# Local caches
+# Local caches and agent state
+.fabric/
+.freebuff/
+.cloud-attachments/
 __pycache__/
 *.pyc
+
+# Cloned build inputs / standalone outputs
+luka-vulkan/
+oneconfig/
+bench/

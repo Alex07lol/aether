@@ -5,12 +5,14 @@ import dev.aether.module.ClientModule.ModuleCategory;
 import dev.aether.module.ClientModule.ModuleMetadata;
 
 /**
- * Particle Cull module - far particles move without block collision.
+ * Particle Cull module - far particles can optionally skip collision and can be culled by distance.
  * <p>
- * A particle farther than the set distance from the player skips the block collision check in
- * {@code Entity.moveEntity}. Close particles, and all particles when the module is off, keep the
- * vanilla collision. Written for Aether from the behaviour of luka's hcfopt particle collision
- * work (GPL-3.0, read only).
+ * Both distance options are off by default (0), so particles keep exact vanilla collision and
+ * rendering behavior unless the user chooses otherwise. Setting Skip Beyond Distance above 0
+ * is an unsafe optimization: particles farther than that distance skip block collision and can
+ * pass through blocks or ignore fire. Setting Cull Particles Beyond above 0 stops far particles
+ * from spawning and removes existing ones on the next effect update. Written for Aether from the
+ * behaviour of luka's hcfopt particle collision work (GPL-3.0, read only).
  */
 public class ParticleCullModule extends AbstractModule {
 
@@ -19,9 +21,11 @@ public class ParticleCullModule extends AbstractModule {
     public ParticleCullModule() {
         super(ModuleMetadata.builder(ID, "Particle Cull")
             .category(ModuleCategory.PERFORMANCE)
-            .description("Far particles skip block collision checks")
+            .description("Far particles skip block collision and can be culled by distance")
             .build());
-        addNumber("distance", "Skip Beyond Distance", 24, 8, 64, 1)
-            .description("Particles farther than this many blocks from you skip collision");
+        addNumber("distance", "Skip Collision Beyond (unsafe)", 0, 0, 64, 1)
+            .description("Unsafe: particles farther than this many blocks skip block collision; 0 is off");
+        addNumber("renderDistance", "Cull Particles Beyond", 0, 0, 64, 4)
+            .description("Do not spawn or keep particles farther than this many blocks; 0 is off (vanilla)");
     }
 }

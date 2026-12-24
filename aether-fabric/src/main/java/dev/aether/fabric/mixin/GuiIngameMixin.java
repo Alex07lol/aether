@@ -33,6 +33,11 @@ public abstract class GuiIngameMixin {
 
     @Inject(method = "showCrosshair", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$replaceCrosshair(CallbackInfoReturnable<Boolean> info) {
+        if (Minecraft.getMinecraft().currentScreen instanceof dev.aether.fabric.ui.QuickMenu
+            || Minecraft.getMinecraft().currentScreen instanceof dev.aether.fabric.ui.GuiAetherCosmetics) {
+            info.setReturnValue(false);
+            return;
+        }
         AbstractModule module = AbstractModule.getModule(CustomCrosshairModule.ID);
         if (module != null && module.isEnabled()) {
             info.setReturnValue(false);

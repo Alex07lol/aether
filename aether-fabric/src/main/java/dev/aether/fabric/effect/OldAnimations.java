@@ -10,6 +10,7 @@ import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.item.EnumAction;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
+import net.minecraft.potion.Potion;
 import net.minecraft.util.MovingObjectPosition;
 
 /**
@@ -21,6 +22,18 @@ public final class OldAnimations {
 
     /** Vanilla arm swing length for a player without Haste (EntityLivingBase.getArmSwingAnimationEnd). */
     private static final int ARM_SWING_END = 6;
+
+    /** Vanilla swing length adjusted for Haste and Slowness, matching getArmSwingAnimationEnd. */
+    private static int armSwingEnd(net.minecraft.entity.EntityLivingBase player) {
+        int end = ARM_SWING_END;
+        if (player.isPotionActive(Potion.digSpeed)) {
+            end -= 1 + player.getActivePotionEffect(Potion.digSpeed).getAmplifier();
+        }
+        if (player.isPotionActive(Potion.digSlowdown)) {
+            end += (1 + player.getActivePotionEffect(Potion.digSlowdown).getAmplifier()) * 2;
+        }
+        return end;
+    }
 
     /** Frame time fraction, stored by EntityRendererMixin at the head of renderWorldPass. */
     private static volatile float partialTicks;
@@ -102,7 +115,7 @@ public final class OldAnimations {
         if (player == null) {
             return;
         }
-        if (!player.isSwingInProgress || player.swingProgressInt >= ARM_SWING_END / 2
+        if (!player.isSwingInProgress || player.swingProgressInt >= armSwingEnd(player) / 2
             || player.swingProgressInt < 0) {
             player.swingProgressInt = -1;
             player.isSwingInProgress = true;

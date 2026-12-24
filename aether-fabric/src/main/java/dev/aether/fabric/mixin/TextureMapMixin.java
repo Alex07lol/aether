@@ -1,5 +1,6 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.debug.UiProbe;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.TextureAnimationsModule;
 import dev.aether.fabric.graphics.AtlasAnisotropy;
@@ -56,6 +57,7 @@ public abstract class TextureMapMixin {
             sprite.updateAnimation();
             return;
         }
+        if (UiProbe.HOOKS) UiProbe.hit("animation filter");
         String name = sprite.getIconName();
         if (name.endsWith("/water_still") || name.endsWith("/water_flow")) {
             if (aether$water) sprite.updateAnimation();

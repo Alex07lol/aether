@@ -44,6 +44,7 @@ configurations.configureEach {
 repositories {
     mavenCentral()
     maven { url = 'https://libraries.minecraft.net' }
+    maven { url = 'https://maven.fabricmc.net/' }
     maven { url = 'https://maven.ornithemc.net/releases' }
     maven { url = 'https://maven.ornithemc.net/snapshots' }
     // Pylon (the mixin library Astatine and its Kotlin runtime use).
@@ -62,22 +63,19 @@ configurations.configureEach {
     }
 }
 
+configurations {
+    // Runtime mods staged next to the built client jar (resolved so build-dist.sh can copy them).
+    aetherRuntimeMods {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings ploceus.mcpMappings(project.mcp_channel, project.minecraft_version, project.mcp_build)
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-
-    // Compile the OneConfig adapter against the exact local fork used by the distribution.
-    compileOnly fileTree(dir: "${rootDir}/../oneconfig/modules", include: '*/build/libs/*-1.10.4.jar')
-    compileOnly files("${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4.jar")
-    // The raw local build is named; Loom needs the -remapped (intermediary) jar when it exists.
-    def oneConfigRemapped = file("${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4-remapped.jar")
-    modLocalRuntime files(oneConfigRemapped.exists()
-        ? oneConfigRemapped
-        : "${rootDir}/../oneconfig/minecraft/versions/1.8.9-ornithe/build/libs/1.8.9-ornithe-1.10.4.jar")
-    // PolyCompose is staged into the standalone install. Loom 1.18 cannot remap the
-    // PolyCompose binary built with Loom 1.19, so dev runs use the standalone install.
-    runtimeOnly fileTree(dir: "${rootDir}/../oneconfig/modules", include: '*/build/libs/*-1.10.4.jar')
 
     // Realms is a separate Mojang library in 1.8.9, and the Ornithe version metadata Ploceus
     // uses does not list it. Without it GuiMainMenu logs "Realms module missing" and the
@@ -106,6 +104,33 @@ dependencies {
         exclude group: 'org.antlr', module: 'antlr4'
     }
     runtimeOnly "org.anarres:jcpp:1.4.14"
+
+    aetherRuntimeMods "net.ornithemc.osl-gen2:core:0.10.0+mc14w27a-mc1.14.4"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:config:0.6.2+mc14w27a-mc15w39c"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:localization:0.1.1+mc13w26a-mc18w01a"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:networking:0.10.1+mc13w41a-mc18w30b"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:networking-impl:0.2.1+mc14w31a-mc1.13-pre2"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:resource-loader:0.8.1+mc1.8.2-pre5-mc1.12.2"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:text-components:0.1.0-alpha.6+mc13w36a-mc1.14.4"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:keybinds:0.3.0+mc13w36a-mc17w15a"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:registries:0.1.0+mc14w27a-mc17w46a"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:lifecycle-events:0.6.1+mc13w36a-mc19w07a"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:entrypoints:0.6.1+mc13w16a-mc1.14.4"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:executors:0.1.0+mc14w21a-mc1.13.2"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:blocks:0.2.0+mc14w27a-mc15w35a"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:items:0.2.0+mc14w26a-mc17w46a"
+    aetherRuntimeMods "net.ornithemc.osl-gen2:branding:0.4.3+mc14w30a-mc16w05a"
+    aetherRuntimeMods "pl.tomgirl:pylon:${project.pylon_version}"
+    aetherRuntimeMods "net.fabricmc:fabric-language-kotlin:${project.fabric_kotlin_version}"
+    aetherRuntimeMods "it.unimi.dsi:fastutil:8.5.18"
+}
+
+tasks.register('printAetherRuntimeMods') {
+    doLast {
+        configurations.aetherRuntimeMods.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+            println artifact.file.absolutePath
+        }
+    }
 }
 
 // Used to assemble the standalone client in dist/: prints every runtime jar (Minecraft's own
@@ -139,6 +164,8 @@ tasks.register('printRuntimeClasspath') {
 }
 
 processResources {
+    // The native card screen draws its symbols directly with Java2D.
+    exclude 'assets/aether/module-icons/*.svg'
     inputs.property 'version', project.version
     filesMatching('fabric.mod.json') {
         expand 'version': project.version

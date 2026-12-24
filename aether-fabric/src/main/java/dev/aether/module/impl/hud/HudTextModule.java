@@ -3,9 +3,9 @@ package dev.aether.module.impl.hud;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.ClientModule.ModuleCategory;
 import dev.aether.module.ClientModule.ModuleMetadata;
+import dev.aether.fabric.effect.CpsCounter;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
 import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.network.NetworkPlayerInfo;
@@ -26,16 +26,13 @@ public final class HudTextModule extends AbstractModule {
         KEYSTROKES, CPS, POTIONS, ARMOR, DAY, BLOCK, TARGET, MOUSE,
         SATURATION, POTION_COUNT, ITEMS, STOPWATCH, TNT, REACH, COMBO }
 
-    private static final DateTimeFormatter CLOCK_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter CLOCK_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final String[] DIRECTIONS = {"South", "West", "North", "East"};
     private final Kind kind;
-    private final ArrayDeque<Long> leftClicks = new ArrayDeque<Long>();
-    private final ArrayDeque<Long> rightClicks = new ArrayDeque<Long>();
-    private boolean leftDown;
-    private boolean rightDown;
     private long stopwatchBase;
     private int comboCount;
     private long lastComboMillis;
+    private double lastReach;
 
     public HudTextModule(Kind kind, String id, String name, int xPercent, int yPercent) {
         super(ModuleMetadata.builder(id, name).category(ModuleCategory.HUD)
@@ -51,6 +48,20 @@ public final class HudTextModule extends AbstractModule {
             addNumber("resetMillis", "Reset Delay", 2000, 250, 5000, 250)
                 .description("Time between attacks before the combo returns to zero");
         }
+        if (kind == Kind.KEYSTROKES) {
+            addBool("mouseButtons", "Mouse Buttons", true)
+                .description("Draw LMB and RMB key boxes with the movement keys");
+            addBool("showCps", "Show CPS", true)
+                .description("Show clicks per second on the mouse keys");
+        }
+    }
+
+    public Kind kind() {
+        return kind;
+    }
+
+    public double lastReach() {
+        return lastReach;
     }
 
     @Override
@@ -60,8 +71,19 @@ public final class HudTextModule extends AbstractModule {
         lastComboMillis = 0L;
     }
 
-    /** Counts consecutive attacks on living targets while the HUD module is enabled. */
+    /** Counts combo attacks and records Reach Display range on entity attacks. */
     public static void onAttack(Entity target) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc != null && mc.thePlayer != null && mc.objectMouseOver != null
+            && mc.objectMouseOver.typeOfHit == MovingObjectPosition.MovingObjectType.ENTITY
+            && mc.objectMouseOver.hitVec != null && mc.getRenderViewEntity() != null) {
+            AbstractModule reach = AbstractModule.getModule("hud_reach");
+            if (reach instanceof HudTextModule) {
+                double distance = mc.objectMouseOver.hitVec.distanceTo(
+                    mc.getRenderViewEntity().getPositionEyes(1.0F));
+                ((HudTextModule) reach).lastReach = distance;
+            }
+        }
         AbstractModule module = AbstractModule.getModule("hud_combo");
         if (!(module instanceof HudTextModule) || !module.isEnabled()
             || !(target instanceof EntityLivingBase)) return;
@@ -102,14 +124,9 @@ public final class HudTextModule extends AbstractModule {
                 return mc.getCurrentServerData() == null ? "Server  Singleplayer"
                     : "Server  " + mc.getCurrentServerData().serverIP;
             case KEYSTROKES:
-                return "Keys  " + key("W", mc.gameSettings.keyBindForward.isKeyDown()) + " "
-                    + key("A", mc.gameSettings.keyBindLeft.isKeyDown()) + " "
-                    + key("S", mc.gameSettings.keyBindBack.isKeyDown()) + " "
-                    + key("D", mc.gameSettings.keyBindRight.isKeyDown()) + "  "
-                    + key("SPACE", mc.gameSettings.keyBindJump.isKeyDown());
+                return ""; // Drawn as a key grid by AetherHud.
             case CPS:
-                sampleClicks();
-                return "CPS  " + leftClicks.size() + " L  /  " + rightClicks.size() + " R";
+                return "CPS  " + CpsCounter.left() + " L  /  " + CpsCounter.right() + " R";
             case POTIONS:
                 StringBuilder effects = new StringBuilder("Effects");
                 int shown = 0;
@@ -134,7 +151,7 @@ public final class HudTextModule extends AbstractModule {
                 }
                 return armor.length() == 5 ? "Armor  none" : armor.toString();
             case DAY:
-                return "Day  " + (mc.theWorld.getWorldTime() / 24000L + 1L);
+                return "Day: " + (mc.theWorld.getWorldTime() / 24000L);
             case BLOCK:
                 MovingObjectPosition hit = mc.objectMouseOver;
                 return hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK
@@ -186,10 +203,8 @@ public final class HudTextModule extends AbstractModule {
                     nearest.fuse / 20.0, nearestDistance);
             }
             case REACH: {
-                MovingObjectPosition reachHit = mc.objectMouseOver;
-                if (reachHit == null || reachHit.hitVec == null) return "Reach  --";
-                double distance = mc.thePlayer.getPositionEyes(1.0F).distanceTo(reachHit.hitVec);
-                return String.format(Locale.ROOT, "Reach  %.2f", distance);
+                double rounded = Math.round(lastReach * 100.0D) / 100.0D;
+                return rounded + " Blocks";
             }
             case COMBO:
                 if (System.currentTimeMillis() - lastComboMillis > intValue("resetMillis", 2000)) {
@@ -205,15 +220,5 @@ public final class HudTextModule extends AbstractModule {
         return pressed ? "[" + label + "]" : label;
     }
 
-    private void sampleClicks() {
-        if (!Mouse.isCreated()) return;
-        long now = System.currentTimeMillis();
-        boolean left = Mouse.isButtonDown(0), right = Mouse.isButtonDown(1);
-        if (left && !leftDown) leftClicks.addLast(now);
-        if (right && !rightDown) rightClicks.addLast(now);
-        leftDown = left;
-        rightDown = right;
-        while (!leftClicks.isEmpty() && now - leftClicks.peekFirst() >= 1000L) leftClicks.removeFirst();
-        while (!rightClicks.isEmpty() && now - rightClicks.peekFirst() >= 1000L) rightClicks.removeFirst();
-    }
 }
+

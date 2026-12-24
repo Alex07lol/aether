@@ -15,8 +15,27 @@ public abstract class EntityLivingBaseMixin {
     private int aether$swingSpeed(int original) {
         AbstractModule module = AbstractModule.getModule(AnimationModule.ID);
         if (module != null && module.isEnabled()) {
-            return Math.max(1, Math.min(5, module.intValue("speed", 1)));
+            int speed = Math.max(1, Math.min(5, module.intValue("speed", 1)));
+            EntityLivingBase self = (EntityLivingBase) (Object) this;
+            // Vanilla's swing end shrinks with Haste; never jump past the threshold on the
+            // first tick, or the swing would reset to 0 with no visible progress.
+            int swingEnd = swingEnd(self);
+            if (swingEnd > 1) {
+                speed = Math.min(speed, swingEnd - 1);
+            }
+            return speed;
         }
         return original;
+    }
+
+    private static int swingEnd(EntityLivingBase entity) {
+        int end = 6;
+        if (entity.isPotionActive(net.minecraft.potion.Potion.digSpeed)) {
+            end -= 1 + entity.getActivePotionEffect(net.minecraft.potion.Potion.digSpeed).getAmplifier();
+        }
+        if (entity.isPotionActive(net.minecraft.potion.Potion.digSlowdown)) {
+            end += (1 + entity.getActivePotionEffect(net.minecraft.potion.Potion.digSlowdown).getAmplifier()) * 2;
+        }
+        return end;
     }
 }

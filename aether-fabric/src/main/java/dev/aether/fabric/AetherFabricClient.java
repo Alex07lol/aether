@@ -2,6 +2,7 @@ package dev.aether.fabric;
 
 import dev.aether.fabric.graphics.BlurSettings;
 import dev.aether.fabric.ui.AetherModsScreen;
+import dev.aether.fabric.ui.QuickMenu;
 import dev.aether.fabric.effect.AetherModuleEffects;
 import dev.aether.fabric.ui.KeyState;
 import dev.aether.fabric.ui.AetherMainMenuScreen;
@@ -61,6 +62,10 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new EntityTickCullModule());
         AbstractModule.registerModule(new ParticleCullModule());
         AbstractModule.registerModule(new ModelMemoryModule());
+        AbstractModule.registerModule(new FastCloudsModule());
+        AbstractModule.registerModule(new FastWeatherModule());
+        AbstractModule.registerModule(new LeafCullingModule());
+        if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
 
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.FPS,
             "hud_fps", "FPS", 1, 2));
@@ -79,7 +84,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.SERVER,
             "hud_server", "Server Address", 1, 23));
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.KEYSTROKES,
-            "hud_keystrokes", "Keystrokes", 1, 26));
+            "hud_keystrokes", "Keystrokes", 100, 100));
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.CPS,
             "hud_cps", "CPS Counter", 1, 29));
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.POTIONS,
@@ -127,7 +132,6 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new ClearGlassModule());
         AbstractModule.registerModule(new ItemPhysicsModule());
         AbstractModule.registerModule(new SoundTweaksModule());
-        AbstractModule.registerModule(new ClickEffectModule());
         AbstractModule.registerModule(new ChunkBordersModule());
         AbstractModule.registerModule(new ItemTweaksModule());
         AbstractModule.registerModule(new NameTagModule());
@@ -137,10 +141,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new TextureAnimationsModule());
         AbstractModule.registerModule(new TextureQualityModule());
         AbstractModule.registerModule(new EdgeSmoothingModule());
-        if (glRendering) {
-            // The screen blur owns OpenGL framebuffers; register it only where its pass runs.
-            AbstractModule.registerModule(new UiBlurModule());
-        }
+        AbstractModule.registerModule(new UiBlurModule());
         CapeModule cape = new CapeModule();
         AbstractModule.registerModule(cape);
         cape.enable();
@@ -154,7 +155,7 @@ public final class AetherFabricClient implements ClientModInitializer {
             + " level=" + BlurSettings.level + " strength=" + motionBlur.intValue("strength", 50));
     }
 
-    /** Whether the client draws through OpenGL (motion blur's history buffer only works there). */
+    /** Whether the client draws through OpenGL. */
     public static boolean isGlRendering() {
         return glRendering;
     }
@@ -164,6 +165,7 @@ public final class AetherFabricClient implements ClientModInitializer {
      * and then publishes the resulting settings to the renderer.
      */
     public static void onClientTick(Minecraft mc) {
+        dev.aether.fabric.cosmetic.SharedCapes.tick(mc);
         dev.aether.fabric.config.FabricModuleConfig.tick();
         syncSettings();
         // Recover Aether's title screen after a vanilla screen transition.
@@ -177,6 +179,11 @@ public final class AetherFabricClient implements ClientModInitializer {
             AetherModuleEffects.tick(mc, false);
             return;
         }
+        if (KeyState.pressed(Keyboard.KEY_RSHIFT) && mc.thePlayer != null) {
+            mc.displayGuiScreen(new QuickMenu());
+            AetherModuleEffects.tick(mc, false);
+            return;
+        }
         if (KeyState.pressed(MODULE_SCREEN_KEY)) {
             mc.displayGuiScreen(new AetherModsScreen(null));
             AetherModuleEffects.tick(mc, false);
@@ -185,16 +192,18 @@ public final class AetherFabricClient implements ClientModInitializer {
         for (AbstractModule module : AbstractModule.modules()) {
             int key = module.keybind();
             if (key != Keyboard.KEY_NONE && KeyState.pressed(key)) {
+                String id = module.metadata().id();
+                // Freelook and Snaplook use their key as a hold key while enabled in the GUI.
+                if ("freelook".equals(id) || "snaplook".equals(id)) {
+                    continue;
+                }
                 module.toggle();
             }
         }
         AetherModuleEffects.tick(mc, true);
     }
 
-    /**
-     * Opens the module list; every module also owns its own toggle key. Right Shift belongs to
-     * Right Ctrl opens Aether's independent module cards directly.
-     */
+    /** Right Ctrl opens Aether's module cards. */
     public static final int MODULE_SCREEN_KEY = Keyboard.KEY_RCONTROL;
 
     // Diagnostic: AETHER_FPS_LOG=1 prints the frame rate once a second (renderer comparisons).
@@ -218,7 +227,9 @@ public final class AetherFabricClient implements ClientModInitializer {
         BlurSettings.level = level;
         BlurSettings.mode = BlurSettings.MODE_CAPPED;
         BlurSettings.referenceFps = 240;
-        BlurSettings.enabled = glRendering && module.isEnabled() && level > 0;
+        boolean enabled = module.isEnabled() && level > 0;
+        if (!enabled && BlurSettings.enabled) dev.aether.fabric.graphics.BlurRenderer.reset();
+        BlurSettings.enabled = enabled;
     }
 
     private static final class AlphaMathLevel {

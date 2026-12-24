@@ -4,13 +4,15 @@ import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.movement.FreelookModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
+import net.minecraft.util.Vec3;
+import org.lwjgl.input.Keyboard;
 
 /**
- * Camera state for {@link FreelookModule}. The player's own rotation is frozen while freelook is
- * on; the camera yaw and pitch move with the mouse using vanilla's sensitivity curve, scaled by
- * the module's Sensitivity setting. The camera yaw is stored in vanilla's third-person base
- * orientation (player yaw + 180 degrees), which is what {@code EntityRenderer.orientCamera}
- * builds from the player's yaw.
+ * Camera state for {@link FreelookModule}. While the module is enabled and its key is held, the
+ * camera moves to third person and follows the mouse using vanilla's sensitivity curve, while
+ * the player's body rotation stays frozen. Releasing the key restores the previous third-person
+ * view. The camera yaw is stored in vanilla's third-person base orientation (player yaw + 180),
+ * which is what EntityRenderer.orientCamera builds from the player's yaw.
  */
 public final class FreelookState {
 
@@ -38,16 +40,45 @@ public final class FreelookState {
         return pitch;
     }
 
+    /** Effective view-entity yaw used by orientCamera and render billboards during Freelook. */
+    public static float renderYaw() {
+        return yaw - 180.0F;
+    }
+
+    public static float renderPitch() {
+        return pitch;
+    }
+
+    /** Effective view look vector for fog/sunrise color during Freelook. */
+    public static Vec3 lookVector() {
+        double yawRad = Math.toRadians(renderYaw());
+        double pitchRad = Math.toRadians(renderPitch());
+        double cosPitch = Math.cos(pitchRad);
+        return new Vec3(-Math.sin(yawRad) * cosPitch, -Math.sin(pitchRad),
+            Math.cos(yawRad) * cosPitch);
+    }
+
     /** Called by MouseHelperMixin once per frame with the raw mouse delta. */
     public static void addDelta(int dx, int dy) {
+        if (!active) {
+            return;
+        }
         deltaX += dx;
         deltaY += dy;
     }
 
-    /** Starts or stops freelook from the module state. Called once per client tick. */
-    public static void sync(Minecraft mc) {
+    /**
+     * Starts or stops freelook from the module state and its held key. Called once per client
+     * tick. Returns true while the camera is active.
+     */
+    public static synchronized boolean sync(Minecraft mc, boolean allowMovement) {
         AbstractModule module = AbstractModule.getModule(FreelookModule.ID);
-        boolean on = module != null && module.isEnabled() && mc != null && mc.thePlayer != null;
+        boolean on = module != null && module.isEnabled() && mc != null && mc.thePlayer != null
+            && allowMovement && mc.currentScreen == null;
+        if (on) {
+            int key = module.keybind();
+            on = key == Keyboard.KEY_NONE || Keyboard.isKeyDown(key);
+        }
         if (on) {
             if (!active) {
                 start(mc.thePlayer);
@@ -61,6 +92,7 @@ public final class FreelookState {
         } else {
             stop(mc);
         }
+        return active;
     }
 
     private static void start(EntityPlayerSP player) {
@@ -77,8 +109,8 @@ public final class FreelookState {
         deltaY = 0;
         if (originalThirdPerson != null && mc != null && mc.gameSettings != null) {
             mc.gameSettings.thirdPersonView = originalThirdPerson.intValue();
+            originalThirdPerson = null;
         }
-        originalThirdPerson = null;
     }
 
     /** Applies the frame's mouse delta. Returns true while the camera should override vanilla. */

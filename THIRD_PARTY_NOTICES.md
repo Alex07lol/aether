@@ -7,23 +7,18 @@ code is copied in from another project.
 
 * Upstream: https://github.com/Polyfrost/OneConfig — LGPLv3 **and** the Additional Terms Applicable to
   OneConfig (v1.1 or later).
-* What Aether uses: **the design and feature set only.** The typed-property model, dependency-gated
-  settings, profile semantics, keybind manager, HUD anchoring/grouping/presets/history and the Ctrl+K
-  command palette were re-implemented as Aether-native Java 8 code (see `docs/ONECONFIG_PORT.md`).
-  No OneConfig source file, asset or binary is copied, linked or bundled.
-* Consequence: the Additional Terms' attribution requirement applies to "views produced using the
-  library". Aether's UI is not produced by the OneConfig library, so that string is not a
-  requirement for it. This is an independent implementation, **not** an official OneConfig
-  integration, and it must never be described as one.
-* If upstream OneConfig code is ever copied into this repository, this section has to be replaced
-  with the applicable LGPLv3 + Additional Terms notices and the attribution line, and the LGPL
-  relinking obligations have to be satisfied for the derived files.
+* Current Fabric distribution: no OneConfig jar or support module is packaged. Aether's native
+  `AetherModsScreen` provides the module UI and reads Aether's own persisted settings. The unused
+  historical fork remains in `oneconfig/` with its upstream license; any separate distribution of
+  that modified fork would still need to comply with LGPLv3 and the OneConfig Additional Terms.
+* The earlier independent Java 8 implementation described in `docs/ONECONFIG_PORT.md` remains in
+  the Forge tree. No OneConfig source is copied into the Fabric menu.
 
 ## PolyCompose (Polyfrost)
 
-* Upstream: https://github.com/Polyfrost/PolyCompose. Not used, not bundled, no code copied: it is a
-  Compose Multiplatform host, and Aether's UI is drawn with its own LWJGL 2 canvas. It was inspected
-  only as part of the compatibility audit.
+* Upstream: https://github.com/Polyfrost/PolyCompose. The Fabric distribution no longer packages
+  PolyCompose. Earlier isolated Vulkan diagnostics used a modified jar; no such jar is packaged.
+  See `docs/VIDEO_OPTIMIZATION_RESEARCH.md` for the historical experiment.
 
 ## Astatine / Luka Vulkan
 
@@ -33,11 +28,10 @@ code is copied in from another project.
   derivative with its own modifications. Third-party components inside that tree keep their own
   terms: Iris (LGPLv3), ANTLR runtime (BSD), JCPP (Apache 2.0), JOML (MIT), glslang and the Vulkan
   headers/loader components.
-* What Aether uses: **nothing at runtime.** No source, shader, native library or asset from either
-  project is included. The Vulkan work in this repository is limited to renderer selection,
-  capability detection, native-library verification and diagnostics, written from scratch (see
-  `docs/VULKAN_AUDIT.md`). The booking of AGPL code against Aether's distribution model is analysed
-  in that document; the integration was not performed.
+* Current Fabric distribution: an Astatine jar is parked in `mods-disabled` and selected by the
+  launcher for Vulkan. Its license and corresponding source obligations apply to that distributed
+  binary. After removing OneConfig and PolyCompose from the Fabric runtime, an isolated Astatine
+  Vulkan menu probe completed. Renderer performance and broader gameplay remain separate checks.
 
 ## Other projects consulted (no code taken)
 
