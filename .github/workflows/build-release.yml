@@ -67,10 +67,24 @@ jobs:
       - name: Verify release assets
         shell: bash
         run: |
-          unzip -tq dist/release/AetherClient-win64.zip
-          cd dist/release
-          sha256sum -c AetherClient-win64.zip.sha256
-          test -s AetherLauncher.exe
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          zip_path = pathlib.Path('dist/release/AetherClient-win64.zip')
+          with zipfile.ZipFile(zip_path) as archive:
+              bad = archive.testzip()
+              if bad is not None:
+                  raise SystemExit(f'bad zip entry: {bad}')
+          expected = (zip_path.with_name(zip_path.name + '.sha256')).read_text().split()[0]
+          digest = hashlib.sha256()
+          with zip_path.open('rb') as source:
+              for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                  digest.update(chunk)
+          actual = digest.hexdigest()
+          if actual != expected:
+              raise SystemExit(f'sha256 mismatch: {actual} != {expected}')
+          print('release assets verified:', actual)
+          PY
+          test -s dist/release/AetherLauncher.exe
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

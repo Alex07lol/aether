@@ -46,7 +46,13 @@ cp "$GRADLE_CACHE/modules-2/files-2.1/net.ornithemc/calamus-intermediary-gen2/1.
    "$DIST/lib/"
 
 echo "extracting LWJGL natives..."
-( cd "$DIST/natives" && unzip -q -j -o "$GRADLE_CACHE/modules-2/files-2.1/org.lwjgl.lwjgl/lwjgl-platform/2.9.3/"*"/lwjgl-platform-2.9.3-natives-windows.jar" )
+LWJGL_NATIVES_JAR="$GRADLE_CACHE/modules-2/files-2.1/org.lwjgl.lwjgl/lwjgl-platform/2.9.3/"*"/lwjgl-platform-2.9.3-natives-windows.jar"
+NATIVES_TMP="$DIST/natives/.extract"
+rm -rf "$NATIVES_TMP"
+mkdir -p "$NATIVES_TMP"
+( cd "$NATIVES_TMP" && jar xf $LWJGL_NATIVES_JAR )
+find "$NATIVES_TMP" -type f -exec cp {} "$DIST/natives/" \;
+rm -rf "$NATIVES_TMP"
 
 echo "copying assets..."
 cp -r "$GRADLE_CACHE/fabric-loom/assets/." "$DIST/assets/"
