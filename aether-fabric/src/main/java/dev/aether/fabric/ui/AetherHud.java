@@ -59,37 +59,67 @@ public final class AetherHud {
         return enabledHudModules;
     }
 
-    private static void drawInfo(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
-        for (HudTextModule hud : enabledHudModules()) {
-            if (hud.kind() == HudTextModule.Kind.KEYSTROKES) {
-                drawKeystrokes(mc, hud, resolution, font);
-                continue;
-            }
-            String value = hud.text(mc);
-            if (value.isEmpty()) continue;
-            int x = Math.min(resolution.getScaledWidth() - font.getStringWidth(value) - 2,
-                resolution.getScaledWidth() * hud.intValue("xPercent", 1) / 100);
-            int y = Math.min(resolution.getScaledHeight() - 11,
-                resolution.getScaledHeight() * hud.intValue("yPercent", 2) / 100);
-            x = Math.max(2, x);
-            y = Math.max(2, y);
-            if (hud.boolValue("background", false)) {
-                Gui.drawRect(x - 2, y - 2, x + font.getStringWidth(value) + 3, y + 10,
-                    0xAA061D35);
-            }
-            font.drawStringWithShadow(value, x, y, hud.intValue("color", 0xFFFFFFFF));
+    /** Bounding box of a rendered HUD element in scaled screen coordinates. */
+    public static final class HudBounds {
+        public final int x;
+        public final int y;
+        public final int width;
+        public final int height;
+
+        public HudBounds(int x, int y, int width, int height) {
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
+        }
+
+        public boolean contains(int px, int py) {
+            return px >= x && px <= x + width && py >= y && py <= y + height;
         }
     }
 
-    private static void drawKeystrokes(Minecraft mc, HudTextModule hud, ScaledResolution resolution,
-                                      FontRenderer font) {
-        // Keep a 2 px margin on the right and bottom edges when the grid is clamped there.
-        int boxX = Math.min(resolution.getScaledWidth() - 78,
-            resolution.getScaledWidth() * hud.intValue("xPercent", 100) / 100);
-        int boxY = Math.min(resolution.getScaledHeight() - 94,
-            resolution.getScaledHeight() * hud.intValue("yPercent", 100) / 100);
-        boxX = Math.max(2, boxX);
-        boxY = Math.max(2, boxY);
+    private static void drawInfo(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
+        for (HudTextModule hud : enabledHudModules()) {
+            measureAndDraw(mc, hud, resolution, font, false, true);
+        }
+    }
+
+    /** Measures and optionally draws one HUD element, returning its screen bounds or null if hidden. */
+    public static HudBounds measureAndDraw(Minecraft mc, HudTextModule hud, ScaledResolution resolution,
+                                           FontRenderer font, boolean editorPreview, boolean draw) {
+        if (hud.kind() == HudTextModule.Kind.KEYSTROKES) {
+            int w = 74;
+            int h = hud.boolValue("mouseButtons", true) ? 92 : 70;
+            int boxX = Math.max(2, Math.min(resolution.getScaledWidth() - (w + 4),
+                resolution.getScaledWidth() * hud.intValue("xPercent", 100) / 100));
+            int boxY = Math.max(2, Math.min(resolution.getScaledHeight() - (h + 2),
+                resolution.getScaledHeight() * hud.intValue("yPercent", 100) / 100));
+            if (draw) {
+                drawKeystrokesAt(mc, hud, font, boxX, boxY);
+            }
+            return new HudBounds(boxX, boxY, w, h);
+        }
+        String value = hud.text(mc);
+        if (value.isEmpty()) {
+            if (!editorPreview) return null;
+            value = "[" + hud.metadata().name() + "]";
+        }
+        int tw = font.getStringWidth(value);
+        int x = Math.max(2, Math.min(resolution.getScaledWidth() - tw - 2,
+            resolution.getScaledWidth() * hud.intValue("xPercent", 1) / 100));
+        int y = Math.max(2, Math.min(resolution.getScaledHeight() - 11,
+            resolution.getScaledHeight() * hud.intValue("yPercent", 2) / 100));
+        if (draw) {
+            if (hud.boolValue("background", false)) {
+                Gui.drawRect(x - 2, y - 2, x + tw + 3, y + 10, 0xAA061D35);
+            }
+            font.drawStringWithShadow(value, x, y, hud.intValue("color", 0xFFFFFFFF));
+        }
+        return new HudBounds(x - 2, y - 2, tw + 5, 12);
+    }
+
+    private static void drawKeystrokesAt(Minecraft mc, HudTextModule hud, FontRenderer font,
+                                         int boxX, int boxY) {
         int color = hud.intValue("color", 0xFFFFFFFF);
         int idle = hud.boolValue("background", false) ? 0xAA061D35 : 0x66061D35;
         int active = 0xCC3A7BD5;

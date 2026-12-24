@@ -67,6 +67,12 @@ public final class AetherModsScreen extends GuiScreen {
     private static final int PANEL_W = 312;
     private static final int PANEL_GAP = 16;
     private static final int ROW_H = 48;
+    private static final int SCROLL_STEP_GRID = 76;
+    private static final int SCROLL_STEP_PANEL = 40;
+    private static final int WHEEL_SIZE = 120;
+    private static final int PICKER_W = 224;
+    private static final int PICKER_H = 212;
+    private static final float SCROLL_SPEED = 18.0F;
 
     private static final Font F_BRAND;
     private static final Font F_HEADING;
@@ -137,12 +143,22 @@ public final class AetherModsScreen extends GuiScreen {
     private Setting<?> editing;
     private Setting<?> dragging;
     private Setting<?> expanded;
+    private Setting<?> colorPicker;
+    private int colorDragMode;
+    private float pickerHue;
+    private float pickerSat;
+    private float pickerVal = 1.0F;
+    private int pickerAlpha = 255;
+    private BufferedImage colorWheelImage;
     private boolean searchFocused;
     private boolean waitingForKey;
     private String search = "";
     private String editText = "";
-    private int scroll;
-    private int panelScroll;
+    private float scrollPx;
+    private float targetScrollPx;
+    private float panelScrollPx;
+    private float targetPanelScrollPx;
+    private long lastScrollNs;
     private int hoveredCard = -1;
     private int texture = -1;
     private int drawnState = Integer.MIN_VALUE;
@@ -176,6 +192,7 @@ public final class AetherModsScreen extends GuiScreen {
 
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        updateScroll();
         scale = Math.min(width * 0.76F / W, height * 0.76F / H);
         left = (width - W * scale) / 2F;
         top = (height - H * scale) / 2F;
@@ -270,6 +287,7 @@ public final class AetherModsScreen extends GuiScreen {
         text(g, "WORKSPACE", x + 8, y, F_TINY, C_TEXT_MUTED);
         y += 12;
         y = drawSidebarRow(g, x, y, w, "Modules", null, category == null && selected == null);
+        y = drawSidebarRow(g, x, y, w, "HUD Editor", null, false);
         y = drawSidebarRow(g, x, y, w, "Cosmetics", null, false);
         y = drawSidebarRow(g, x, y, w, "Video Settings", null, false);
 
@@ -366,65 +384,112 @@ public final class AetherModsScreen extends GuiScreen {
         return (gridWidth() - CARD_GAP * (cols - 1)) / cols;
     }
 
+    private void updateScroll() {
+        long now = System.nanoTime();
+        float dt = lastScrollNs == 0L ? 0.016F
+            : Math.min(0.05F, Math.max(0.001F, (now - lastScrollNs) / 1_000_000_000F));
+        lastScrollNs = now;
+        float alpha = 1.0F - (float) Math.exp(-dt * SCROLL_SPEED);
+        scrollPx = stepScroll(scrollPx, targetScrollPx, alpha);
+        panelScrollPx = stepScroll(panelScrollPx, targetPanelScrollPx, alpha);
+    }
+
+    private static float stepScroll(float current, float target, float alpha) {
+        float diff = target - current;
+        if (Math.abs(diff) < 0.25F) return target;
+        return current + diff * alpha;
+    }
+
+    private float maxGridScroll(int moduleCount, int cols) {
+        int totalRows = (moduleCount + cols - 1) / cols;
+        if (totalRows <= 0) return 0F;
+        int totalH = totalRows * CARD_H + (totalRows - 1) * CARD_GAP;
+        return Math.max(0F, totalH - GRID_H);
+    }
+
+    private float maxPanelScroll(int settingCount, int listH) {
+        if (settingCount <= 0) return 0F;
+        int totalH = settingCount * ROW_H - 6;
+        return Math.max(0F, totalH - listH);
+    }
+
+    private void resetGridScroll() {
+        scrollPx = 0F;
+        targetScrollPx = 0F;
+    }
+
+    private void resetPanelScroll() {
+        panelScrollPx = 0F;
+        targetPanelScrollPx = 0F;
+    }
+
     private void drawGrid(Graphics2D g) {
         List<AbstractModule> modules = visible();
         int cols = gridCols();
         int cw = cardWidth();
-        int visibleRows = Math.max(1, GRID_H / (CARD_H + CARD_GAP));
-        int maxScroll = Math.max(0, (modules.size() + cols - 1) / cols - visibleRows);
-        scroll = Math.max(0, Math.min(scroll, maxScroll));
+        float maxScroll = maxGridScroll(modules.size(), cols);
+        targetScrollPx = Math.max(0F, Math.min(targetScrollPx, maxScroll));
+        scrollPx = Math.max(0F, Math.min(scrollPx, maxScroll));
 
         if (modules.isEmpty()) {
             text(g, "No modules match the current search or filter.", CONTENT_X, GRID_Y + 36, F_BODY, C_TEXT_SEC);
             return;
         }
 
-        for (int i = scroll * cols; i < modules.size(); i++) {
-            int slot = i - scroll * cols;
-            int row = slot / cols;
-            if (row >= visibleRows) break;
-            int cx = CONTENT_X + (slot % cols) * (cw + CARD_GAP);
-            int cy = GRID_Y + row * (CARD_H + CARD_GAP);
-            AbstractModule m = modules.get(i);
-            boolean hover = i == hoveredCard;
-            boolean enabled = m.isEnabled();
-            boolean isSelected = m == selected;
+        int stride = CARD_H + CARD_GAP;
+        int totalRows = (modules.size() + cols - 1) / cols;
+        int firstRow = Math.max(0, (int) Math.floor(scrollPx / stride));
+        int lastRow = Math.min(totalRows - 1, (int) Math.floor((scrollPx + GRID_H) / stride));
 
-            g.setColor(new Color(hover ? C_CARD_HOVER : C_CARD, true));
-            g.fillRoundRect(cx, cy, cw, CARD_H, 12, 12);
-            int borderColor = isSelected ? C_ACCENT
-                : enabled ? 0x686495ED
-                : C_BORDER;
-            g.setColor(new Color(borderColor, true));
-            g.drawRoundRect(cx, cy, cw, CARD_H, 12, 12);
+        g.setClip(CONTENT_X - 1, GRID_Y, gridWidth() + 2, GRID_H);
+        for (int row = firstRow; row <= lastRow; row++) {
+            int cy = Math.round(GRID_Y + row * stride - scrollPx);
+            for (int col = 0; col < cols; col++) {
+                int i = row * cols + col;
+                if (i >= modules.size()) break;
+                int cx = CONTENT_X + col * (cw + CARD_GAP);
+                AbstractModule m = modules.get(i);
+                boolean hover = i == hoveredCard;
+                boolean enabled = m.isEnabled();
+                boolean isSelected = m == selected;
 
-            // Top-left outline icon
-            icon(g, m, cx + 22, cy + 23, enabled ? C_ACCENT : C_TEXT_MUTED);
+                g.setColor(new Color(hover ? C_CARD_HOVER : C_CARD, true));
+                g.fillRoundRect(cx, cy, cw, CARD_H, 12, 12);
+                int borderColor = isSelected ? C_ACCENT
+                    : enabled ? 0x686495ED
+                    : C_BORDER;
+                g.setColor(new Color(borderColor, true));
+                g.drawRoundRect(cx, cy, cw, CARD_H, 12, 12);
 
-            // Top-right toggle switch
-            drawToggle(g, cx + cw - 44, cy + 14, enabled);
-            text(g, enabled ? "ON" : "OFF", cx + cw - 72, cy + 26, F_TINY, enabled ? C_ACCENT : C_TEXT_SEC);
+                // Top-left outline icon
+                icon(g, m, cx + 22, cy + 23, enabled ? C_ACCENT : C_TEXT_MUTED);
 
-            // Module name
-            text(g, fit(g, m.metadata().name(), cw - 24, F_CARD_TITLE),
-                cx + 12, cy + 56, F_CARD_TITLE, C_TEXT);
+                // Top-right toggle switch
+                drawToggle(g, cx + cw - 44, cy + 14, enabled);
+                text(g, enabled ? "ON" : "OFF", cx + cw - 72, cy + 26, F_TINY, enabled ? C_ACCENT : C_TEXT_SEC);
 
-            // Description (clear of gear icon if present)
-            boolean hasSettings = !m.settings().isEmpty();
-            String desc = m.metadata().description();
-            if (desc != null && !desc.isEmpty()) {
-                text(g, fit(g, desc, cw - (hasSettings ? 40 : 24), F_SMALL),
-                    cx + 12, cy + 76, F_SMALL, C_TEXT_SEC);
-            }
+                // Module name
+                text(g, fit(g, m.metadata().name(), cw - 24, F_CARD_TITLE),
+                    cx + 12, cy + 56, F_CARD_TITLE, C_TEXT);
 
-            // Category muted label
-            text(g, label(m.metadata().category()), cx + 12, cy + CARD_H - 12, F_TINY, C_TEXT_MUTED);
+                // Description (clear of gear icon if present)
+                boolean hasSettings = !m.settings().isEmpty();
+                String desc = m.metadata().description();
+                if (desc != null && !desc.isEmpty()) {
+                    text(g, fit(g, desc, cw - (hasSettings ? 40 : 24), F_SMALL),
+                        cx + 12, cy + 76, F_SMALL, C_TEXT_SEC);
+                }
 
-            // Settings gear ONLY when module has settings
-            if (hasSettings) {
-                drawGear(g, cx + cw - 20, cy + CARD_H - 18, hover ? C_TEXT_SEC : C_TEXT_MUTED);
+                // Category muted label
+                text(g, label(m.metadata().category()), cx + 12, cy + CARD_H - 12, F_TINY, C_TEXT_MUTED);
+
+                // Settings gear ONLY when module has settings
+                if (hasSettings) {
+                    drawGear(g, cx + cw - 20, cy + CARD_H - 18, hover ? C_TEXT_SEC : C_TEXT_MUTED);
+                }
             }
         }
+        g.setClip(null);
     }
 
     private void drawSettingsPanel(Graphics2D g) {
@@ -472,13 +537,17 @@ public final class AetherModsScreen extends GuiScreen {
         }
 
         int listH = py + ph - cursorY - 10;
-        int visibleRows = Math.max(1, listH / ROW_H);
-        int maxScroll = Math.max(0, settings.size() - visibleRows);
-        panelScroll = Math.max(0, Math.min(panelScroll, maxScroll));
+        float maxScroll = maxPanelScroll(settings.size(), listH);
+        targetPanelScrollPx = Math.max(0F, Math.min(targetPanelScrollPx, maxScroll));
+        panelScrollPx = Math.max(0F, Math.min(panelScrollPx, maxScroll));
 
-        for (int i = panelScroll; i < settings.size() && i < panelScroll + visibleRows; i++) {
+        int firstRow = Math.max(0, (int) Math.floor(panelScrollPx / ROW_H));
+        int lastRow = Math.min(settings.size() - 1, (int) Math.floor((panelScrollPx + listH) / ROW_H));
+
+        g.setClip(px + 10, cursorY, PANEL_W - 20, listH);
+        for (int i = firstRow; i <= lastRow; i++) {
             Setting<?> s = settings.get(i);
-            int ry = cursorY + (i - panelScroll) * ROW_H;
+            int ry = Math.round(cursorY + i * ROW_H - panelScrollPx);
             g.setColor(new Color(C_CARD, true));
             g.fillRoundRect(px + 12, ry, PANEL_W - 24, ROW_H - 6, 8, 8);
             text(g, fit(g, s.label(), 150, F_SMALL), px + 22, ry + 18, F_SMALL, C_TEXT);
@@ -487,9 +556,13 @@ public final class AetherModsScreen extends GuiScreen {
             }
             drawPanelControl(g, s, px + 180, ry, PANEL_W - 198);
         }
+        g.setClip(null);
 
         if (expanded != null) {
-            drawChoices(g, px, cursorY, visibleRows);
+            drawChoices(g, px, cursorY, listH);
+        }
+        if (colorPicker != null) {
+            drawColorPicker(g, px, cursorY, listH);
         }
     }
 
@@ -511,7 +584,7 @@ public final class AetherModsScreen extends GuiScreen {
         } else {
             g.setColor(new Color(C_SIDEBAR, true));
             g.fillRoundRect(cx, ry + 9, cw, 24, 6, 6);
-            g.setColor(new Color(expanded == s || editing == s ? C_ACCENT : C_BORDER, true));
+            g.setColor(new Color(expanded == s || editing == s || colorPicker == s ? C_ACCENT : C_BORDER, true));
             g.drawRoundRect(cx, ry + 9, cw, 24, 6, 6);
             String val = editing == s ? editText : String.valueOf(s.value());
             int textX = cx + 8;
@@ -529,15 +602,17 @@ public final class AetherModsScreen extends GuiScreen {
         }
     }
 
-    private void drawChoices(Graphics2D g, int px, int cursorY, int visibleRows) {
+    private void drawChoices(Graphics2D g, int px, int cursorY, int listH) {
         if (expanded.choices() == null) return;
-        int idx = selected.settings().indexOf(expanded) - panelScroll;
-        if (idx < 0 || idx >= visibleRows) return;
+        int idx = selected.settings().indexOf(expanded);
+        if (idx < 0) return;
+        int ry = Math.round(cursorY + idx * ROW_H - panelScrollPx);
+        if (ry + ROW_H <= cursorY || ry >= cursorY + listH) return;
         int cx = px + 180;
         int cw = PANEL_W - 198;
-        int cy = cursorY + idx * ROW_H + 34;
+        int cy = ry + 34;
         int ch = expanded.choices().size() * 24 + 6;
-        if (cy + ch > H - FOOTER_H - 12) cy = cursorY + idx * ROW_H - ch;
+        if (cy + ch > H - FOOTER_H - 12) cy = ry - ch;
 
         g.setColor(new Color(C_SIDEBAR, true));
         g.fillRoundRect(cx, cy, cw, ch, 8, 8);
@@ -552,6 +627,119 @@ public final class AetherModsScreen extends GuiScreen {
             text(g, fit(g, choice, cw - 14, F_TINY), cx + 8, cy + 18 + i * 24, F_TINY,
                 choice.equals(expanded.value()) ? C_ACCENT : C_TEXT);
         }
+    }
+
+    private int[] colorPickerBounds(int px, int cursorY) {
+        int idx = selected.settings().indexOf(colorPicker);
+        int ry = Math.round(cursorY + Math.max(0, idx) * ROW_H - panelScrollPx);
+        int popX = px + PANEL_W - PICKER_W - 12;
+        int popY = ry + 36;
+        if (popY + PICKER_H > H - FOOTER_H - 12) {
+            popY = Math.max(GRID_Y + 6, ry - PICKER_H - 2);
+        }
+        popY = Math.max(GRID_Y + 6, Math.min(popY, H - FOOTER_H - PICKER_H - 10));
+        return new int[]{popX, popY};
+    }
+
+    private BufferedImage wheelImage() {
+        if (colorWheelImage != null) return colorWheelImage;
+        int size = WHEEL_SIZE * SS;
+        BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        float center = (size - 1) / 2.0F;
+        float radius = size / 2.0F - 1.5F;
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                float dx = x - center;
+                float dy = y - center;
+                float dist = (float) Math.sqrt(dx * dx + dy * dy);
+                if (dist <= radius + 1.0F) {
+                    float sat = Math.min(1.0F, dist / radius);
+                    float hue = (float) ((Math.atan2(dy, dx) + Math.PI) / (2.0 * Math.PI));
+                    int rgb = Color.HSBtoRGB(hue, sat, 1.0F) & 0x00FFFFFF;
+                    int alpha = dist <= radius ? 255 : Math.max(0, Math.min(255, Math.round((radius + 1.0F - dist) * 255.0F)));
+                    img.setRGB(x, y, (alpha << 24) | rgb);
+                }
+            }
+        }
+        colorWheelImage = img;
+        return img;
+    }
+
+    private void syncPickerFromSetting(Setting<?> s) {
+        int argb = s.value() instanceof Integer ? (Integer) s.value() : 0xFFFFFFFF;
+        pickerAlpha = (argb >>> 24) & 0xFF;
+        float[] hsb = Color.RGBtoHSB((argb >>> 16) & 0xFF, (argb >>> 8) & 0xFF, argb & 0xFF, null);
+        pickerHue = hsb[0];
+        pickerSat = hsb[1];
+        pickerVal = hsb[2];
+    }
+
+    private void applyPickerToSetting() {
+        if (colorPicker == null) return;
+        int rgb = Color.HSBtoRGB(pickerHue, pickerSat, pickerVal) & 0x00FFFFFF;
+        set(colorPicker, (pickerAlpha << 24) | rgb);
+    }
+
+    private void drawColorPicker(Graphics2D g, int px, int cursorY, int listH) {
+        if (colorPicker == null) return;
+        int[] bounds = colorPickerBounds(px, cursorY);
+        int popX = bounds[0];
+        int popY = bounds[1];
+
+        g.setColor(new Color(0xFA15171C, true));
+        g.fillRoundRect(popX, popY, PICKER_W, PICKER_H, 10, 10);
+        g.setColor(new Color(C_ACCENT, true));
+        g.drawRoundRect(popX, popY, PICKER_W, PICKER_H, 10, 10);
+
+        int wx = popX + (PICKER_W - WHEEL_SIZE) / 2;
+        int wy = popY + 12;
+        g.drawImage(wheelImage(), wx, wy, WHEEL_SIZE, WHEEL_SIZE, null);
+
+        float angle = (float) (pickerHue * 2.0 * Math.PI - Math.PI);
+        float r = pickerSat * (WHEEL_SIZE / 2.0F - 2.0F);
+        int sx = Math.round(wx + WHEEL_SIZE / 2.0F + (float) Math.cos(angle) * r);
+        int sy = Math.round(wy + WHEEL_SIZE / 2.0F + (float) Math.sin(angle) * r);
+        g.setColor(new Color(0xFF101216, true));
+        g.fillOval(sx - 5, sy - 5, 10, 10);
+        g.setColor(Color.WHITE);
+        g.drawOval(sx - 4, sy - 4, 8, 8);
+
+        int barX = popX + 14;
+        int barW = PICKER_W - 28;
+        int valY = wy + WHEEL_SIZE + 12;
+        int fullHueRgb = Color.HSBtoRGB(pickerHue, pickerSat, 1.0F);
+        g.setPaint(new java.awt.GradientPaint(barX, valY, Color.BLACK, barX + barW, valY, new Color(fullHueRgb)));
+        g.fillRoundRect(barX, valY, barW, 10, 5, 5);
+        g.setPaint(null);
+        g.setColor(new Color(C_BORDER, true));
+        g.drawRoundRect(barX, valY, barW, 10, 5, 5);
+        int vx = barX + Math.round(pickerVal * barW);
+        g.setColor(Color.WHITE);
+        g.fillOval(vx - 5, valY, 10, 10);
+
+        int alphaY = valY + 18;
+        int pureRgb = Color.HSBtoRGB(pickerHue, pickerSat, pickerVal) & 0x00FFFFFF;
+        g.setColor(new Color(C_CARD, true));
+        g.fillRoundRect(barX, alphaY, barW, 10, 5, 5);
+        g.setPaint(new java.awt.GradientPaint(
+            barX, alphaY, new Color(pureRgb, true),
+            barX + barW, alphaY, new Color((255 << 24) | pureRgb, true)));
+        g.fillRoundRect(barX, alphaY, barW, 10, 5, 5);
+        g.setPaint(null);
+        g.setColor(new Color(C_BORDER, true));
+        g.drawRoundRect(barX, alphaY, barW, 10, 5, 5);
+        int ax = barX + Math.round((pickerAlpha / 255.0F) * barW);
+        g.setColor(Color.WHITE);
+        g.fillOval(ax - 5, alphaY, 10, 10);
+
+        int footerY = alphaY + 18;
+        int argb = (pickerAlpha << 24) | pureRgb;
+        g.setColor(new Color(argb, true));
+        g.fillRoundRect(barX, footerY, 20, 16, 4, 4);
+        g.setColor(new Color(C_BORDER, true));
+        g.drawRoundRect(barX, footerY, 20, 16, 4, 4);
+        text(g, String.format(Locale.ROOT, "#%08X", argb), barX + 28, footerY + 12, F_TINY, C_TEXT);
+        text(g, "Done", popX + PICKER_W - 40, footerY + 12, F_TINY, C_ACCENT);
     }
 
     private boolean supportsPreview(AbstractModule m) {
@@ -747,13 +935,14 @@ public final class AetherModsScreen extends GuiScreen {
         if (x < CONTENT_X || x > CONTENT_X + gw || y < GRID_Y || y > GRID_Y + GRID_H) return -1;
         int cols = gridCols();
         int cw = cardWidth();
+        int stride = CARD_H + CARD_GAP;
+        float contentY = (y - GRID_Y) + scrollPx;
         int col = (x - CONTENT_X) / (cw + CARD_GAP);
-        int row = (y - GRID_Y) / (CARD_H + CARD_GAP);
-        int visibleRows = Math.max(1, GRID_H / (CARD_H + CARD_GAP));
-        if (col >= cols || row >= visibleRows
-            || x - CONTENT_X - col * (cw + CARD_GAP) >= cw
-            || y - GRID_Y - row * (CARD_H + CARD_GAP) >= CARD_H) return -1;
-        int index = (row + scroll) * cols + col;
+        int row = (int) Math.floor(contentY / stride);
+        float inRowY = contentY - row * stride;
+        if (col >= cols || row < 0 || inRowY >= CARD_H
+            || x - CONTENT_X - col * (cw + CARD_GAP) >= cw) return -1;
+        int index = row * cols + col;
         return index < visible().size() ? index : -1;
     }
 
@@ -777,7 +966,7 @@ public final class AetherModsScreen extends GuiScreen {
         if (button == 0 && x >= sx && x <= sx + 230 && y >= sy && y <= sy + 30) {
             if (!search.isEmpty() && x >= sx + 204) {
                 search = "";
-                scroll = 0;
+                resetGridScroll();
             }
             searchFocused = true;
             dirty();
@@ -789,7 +978,11 @@ public final class AetherModsScreen extends GuiScreen {
         if (button == 0 && x >= 14 && x <= SIDEBAR_W - 14) {
             int rowY = TOP_H + 34;
             if (y >= rowY && y < rowY + 28) {
-                category = null; selected = null; scroll = 0; dirty(); return;
+                category = null; selected = null; colorPicker = null; resetGridScroll(); dirty(); return;
+            }
+            rowY += 32;
+            if (y >= rowY && y < rowY + 28) {
+                mc.displayGuiScreen(new GuiAetherHudEditor(this)); return;
             }
             rowY += 32;
             if (y >= rowY && y < rowY + 28) {
@@ -803,7 +996,7 @@ public final class AetherModsScreen extends GuiScreen {
             for (int idx = -1; idx < tabs.size(); idx++) {
                 if (y >= rowY && y < rowY + 28) {
                     category = idx < 0 ? null : tabs.get(idx);
-                    scroll = 0;
+                    resetGridScroll();
                     dirty();
                     return;
                 }
@@ -816,10 +1009,10 @@ public final class AetherModsScreen extends GuiScreen {
             int sortX = CONTENT_R - 112;
             int filterX = sortX - 100;
             if (x >= sortX && x <= CONTENT_R) {
-                sortMode = sortMode.next(); scroll = 0; dirty(); return;
+                sortMode = sortMode.next(); resetGridScroll(); dirty(); return;
             }
             if (x >= filterX && x < sortX - 8) {
-                filterMode = filterMode.next(); scroll = 0; dirty(); return;
+                filterMode = filterMode.next(); resetGridScroll(); dirty(); return;
             }
         }
 
@@ -837,14 +1030,14 @@ public final class AetherModsScreen extends GuiScreen {
             int cols = gridCols();
             int cw = cardWidth();
             int cx = CONTENT_X + (index % cols) * (cw + CARD_GAP);
-            int cy = GRID_Y + ((index - scroll * cols) / cols) * (CARD_H + CARD_GAP);
+            int cy = Math.round(GRID_Y + (index / cols) * (CARD_H + CARD_GAP) - scrollPx);
             if (button == 1) {
-                selected = m; panelScroll = 0; expanded = null;
+                selected = m; resetPanelScroll(); expanded = null; colorPicker = null;
             } else if (button == 0) {
                 if (x >= cx + cw - 76 && y <= cy + 36) {
                     m.toggle();
                 } else if (!m.settings().isEmpty()) {
-                    selected = m; panelScroll = 0; expanded = null;
+                    selected = m; resetPanelScroll(); expanded = null; colorPicker = null;
                 } else {
                     m.toggle();
                 }
@@ -873,21 +1066,76 @@ public final class AetherModsScreen extends GuiScreen {
 
         int cursorY = py + 84 + (supportsPreview(selected) ? 70 : 0);
         int ph = H - FOOTER_H - py - 10;
-        int visibleRows = Math.max(1, (py + ph - cursorY - 10) / ROW_H);
-        if (expanded != null && chooseAt(x, y, px, cursorY, visibleRows)) {
+        int listH = py + ph - cursorY - 10;
+        if (colorPicker != null && clickColorPicker(x, y, px, cursorY)) {
             return;
         }
-        if (x >= px + 180 && y >= cursorY) {
-            int row = (y - cursorY) / ROW_H;
-            if (row >= 0 && row < visibleRows) {
-                int idx = panelScroll + row;
-                if (idx < selected.settings().size()) {
-                    activate(selected.settings().get(idx), x, px + 180, PANEL_W - 198);
-                }
+        if (expanded != null && chooseAt(x, y, px, cursorY, listH)) {
+            return;
+        }
+        if (x >= px + 180 && y >= cursorY && y <= py + ph - 10) {
+            int idx = (int) Math.floor((y - cursorY + panelScrollPx) / ROW_H);
+            if (idx >= 0 && idx < selected.settings().size()) {
+                activate(selected.settings().get(idx), x, px + 180, PANEL_W - 198);
             }
         } else {
             expanded = null;
+            colorPicker = null;
         }
+    }
+
+    private boolean clickColorPicker(int x, int y, int px, int cursorY) {
+        int[] bounds = colorPickerBounds(px, cursorY);
+        int popX = bounds[0];
+        int popY = bounds[1];
+        if (x < popX || x > popX + PICKER_W || y < popY || y > popY + PICKER_H) {
+            colorPicker = null;
+            colorDragMode = 0;
+            return false;
+        }
+        int wx = popX + (PICKER_W - WHEEL_SIZE) / 2;
+        int wy = popY + 12;
+        int barX = popX + 14;
+        int barW = PICKER_W - 28;
+        int valY = wy + WHEEL_SIZE + 12;
+        int alphaY = valY + 18;
+        int footerY = alphaY + 18;
+
+        if (y >= wy && y <= wy + WHEEL_SIZE && x >= wx && x <= wx + WHEEL_SIZE) {
+            colorDragMode = 1;
+            updateWheelFromPoint(x, y, wx, wy);
+            return true;
+        }
+        if (x >= barX && x <= barX + barW && y >= valY - 3 && y <= valY + 13) {
+            colorDragMode = 2;
+            pickerVal = Math.max(0F, Math.min(1F, (x - barX) / (float) barW));
+            applyPickerToSetting();
+            return true;
+        }
+        if (x >= barX && x <= barX + barW && y >= alphaY - 3 && y <= alphaY + 13) {
+            colorDragMode = 3;
+            pickerAlpha = Math.round(Math.max(0F, Math.min(1F, (x - barX) / (float) barW)) * 255.0F);
+            applyPickerToSetting();
+            return true;
+        }
+        if (y >= footerY && x >= popX + PICKER_W - 56) {
+            colorPicker = null;
+            colorDragMode = 0;
+            return true;
+        }
+        return true;
+    }
+
+    private void updateWheelFromPoint(int x, int y, int wx, int wy) {
+        float cx = wx + WHEEL_SIZE / 2.0F;
+        float cy = wy + WHEEL_SIZE / 2.0F;
+        float radius = WHEEL_SIZE / 2.0F - 2.0F;
+        float dx = x - cx;
+        float dy = y - cy;
+        float dist = (float) Math.sqrt(dx * dx + dy * dy);
+        pickerSat = Math.max(0F, Math.min(1F, dist / radius));
+        pickerHue = (float) ((Math.atan2(dy, dx) + Math.PI) / (2.0 * Math.PI));
+        applyPickerToSetting();
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -895,14 +1143,16 @@ public final class AetherModsScreen extends GuiScreen {
         s.setValue(s.defaultValue());
     }
 
-    private boolean chooseAt(int x, int y, int px, int cursorY, int visibleRows) {
+    private boolean chooseAt(int x, int y, int px, int cursorY, int listH) {
         if (expanded == null || expanded.choices() == null) return false;
-        int idx = selected.settings().indexOf(expanded) - panelScroll;
-        if (idx < 0 || idx >= visibleRows) { expanded = null; return false; }
+        int idx = selected.settings().indexOf(expanded);
+        if (idx < 0) { expanded = null; return false; }
+        int ry = Math.round(cursorY + idx * ROW_H - panelScrollPx);
+        if (ry + ROW_H <= cursorY || ry >= cursorY + listH) { expanded = null; return false; }
         int cx = px + 180, cw = PANEL_W - 198;
-        int cy = cursorY + idx * ROW_H + 34;
+        int cy = ry + 34;
         int ch = expanded.choices().size() * 24 + 6;
-        if (cy + ch > H - FOOTER_H - 12) cy = cursorY + idx * ROW_H - ch;
+        if (cy + ch > H - FOOTER_H - 12) cy = ry - ch;
         if (x < cx || x > cx + cw || y < cy || y >= cy + ch) { expanded = null; return false; }
         int choice = (y - cy - 3) / 24;
         if (choice >= 0 && choice < expanded.choices().size()) set(expanded, expanded.choices().get(choice));
@@ -917,13 +1167,23 @@ public final class AetherModsScreen extends GuiScreen {
                 dragging = setting;
                 slide(setting, x, cx, cw);
                 break;
-            case CHOICE: expanded = expanded == setting ? null : setting; break;
-            case TEXT:
+            case CHOICE:
+                colorPicker = null;
+                expanded = expanded == setting ? null : setting;
+                break;
             case COLOR:
+                expanded = null;
+                editing = null;
+                if (colorPicker == setting) {
+                    colorPicker = null;
+                } else {
+                    colorPicker = setting;
+                    syncPickerFromSetting(setting);
+                }
+                break;
+            case TEXT:
                 editing = setting;
-                editText = setting.type() == Setting.SettingType.COLOR
-                    ? String.format(Locale.ROOT, "%08X", (Integer) setting.value())
-                    : String.valueOf(setting.value());
+                editText = String.valueOf(setting.value());
                 break;
             case KEYBIND: editing = setting; waitingForKey = true; break;
             default: break;
@@ -946,9 +1206,32 @@ public final class AetherModsScreen extends GuiScreen {
 
     @Override
     protected void mouseClickMove(int mouseX, int mouseY, int button, long elapsedTime) {
-        if (button == 0 && dragging != null) {
+        if (button != 0) return;
+        int lx = (int) ((mouseX - left) / scale);
+        int ly = (int) ((mouseY - top) / scale);
+        if (dragging != null) {
             int px = CONTENT_R - PANEL_W;
-            slide(dragging, (int) ((mouseX - left) / scale), px + 180, PANEL_W - 198);
+            slide(dragging, lx, px + 180, PANEL_W - 198);
+            dirty();
+        } else if (colorPicker != null && colorDragMode != 0 && selected != null) {
+            int px = CONTENT_R - PANEL_W;
+            int py = GRID_Y;
+            int cursorY = py + 84 + (supportsPreview(selected) ? 70 : 0);
+            int[] bounds = colorPickerBounds(px, cursorY);
+            int popX = bounds[0], popY = bounds[1];
+            int wx = popX + (PICKER_W - WHEEL_SIZE) / 2;
+            int wy = popY + 12;
+            int barX = popX + 14;
+            int barW = PICKER_W - 28;
+            if (colorDragMode == 1) {
+                updateWheelFromPoint(lx, ly, wx, wy);
+            } else if (colorDragMode == 2) {
+                pickerVal = Math.max(0F, Math.min(1F, (lx - barX) / (float) barW));
+                applyPickerToSetting();
+            } else if (colorDragMode == 3) {
+                pickerAlpha = Math.round(Math.max(0F, Math.min(1F, (lx - barX) / (float) barW)) * 255.0F);
+                applyPickerToSetting();
+            }
             dirty();
         }
     }
@@ -956,6 +1239,7 @@ public final class AetherModsScreen extends GuiScreen {
     @Override
     protected void mouseReleased(int mouseX, int mouseY, int state) {
         dragging = null;
+        colorDragMode = 0;
     }
 
     @Override
@@ -963,16 +1247,20 @@ public final class AetherModsScreen extends GuiScreen {
         super.handleMouseInput();
         int wheel = Mouse.getEventDWheel();
         if (wheel != 0) {
+            float steps = -wheel / 120.0F;
             int px = (int) ((Mouse.getEventX() * width / (float) mc.displayWidth - left) / scale);
             if (selected != null && px >= CONTENT_R - PANEL_W) {
-                int max = Math.max(0, selected.settings().size() - 6);
-                panelScroll = Math.max(0, Math.min(max, panelScroll + (wheel < 0 ? 1 : -1)));
+                int py = GRID_Y;
+                int ph = H - FOOTER_H - py - 10;
+                int cursorY = py + 84 + (supportsPreview(selected) ? 70 : 0);
+                int listH = py + ph - cursorY - 10;
+                float max = maxPanelScroll(selected.settings().size(), listH);
+                targetPanelScrollPx = Math.max(0F, Math.min(max, targetPanelScrollPx + steps * SCROLL_STEP_PANEL));
                 expanded = null;
+                colorPicker = null;
             } else {
-                int cols = gridCols();
-                int visibleRows = Math.max(1, GRID_H / (CARD_H + CARD_GAP));
-                int max = Math.max(0, (visible().size() + cols - 1) / cols - visibleRows);
-                scroll = Math.max(0, Math.min(max, scroll + (wheel < 0 ? 1 : -1)));
+                float max = maxGridScroll(visible().size(), gridCols());
+                targetScrollPx = Math.max(0F, Math.min(max, targetScrollPx + steps * SCROLL_STEP_GRID));
             }
             dirty();
         }
@@ -988,7 +1276,8 @@ public final class AetherModsScreen extends GuiScreen {
             return;
         }
         if (keyCode == Keyboard.KEY_ESCAPE) {
-            if (expanded != null) expanded = null;
+            if (colorPicker != null) colorPicker = null;
+            else if (expanded != null) expanded = null;
             else if (editing != null) editing = null;
             else if (selected != null) selected = null;
             else mc.displayGuiScreen(parent);
@@ -1011,7 +1300,7 @@ public final class AetherModsScreen extends GuiScreen {
         } else if (searchFocused) {
             if (keyCode == Keyboard.KEY_BACK && !search.isEmpty()) search = search.substring(0, search.length() - 1);
             else if (isAllowedCharacter(typedChar) && search.length() < 60 && !isCtrlKeyDown()) search += typedChar;
-            scroll = 0;
+            resetGridScroll();
         }
         dirty();
     }
@@ -1022,8 +1311,8 @@ public final class AetherModsScreen extends GuiScreen {
         int hash = 1;
         for (AbstractModule module : available) hash = 31 * hash + (module.isEnabled() ? 1 : 0);
         hash = 31 * hash + search.hashCode();
-        hash = 31 * hash + scroll;
-        hash = 31 * hash + panelScroll;
+        hash = 31 * hash + Math.round(scrollPx * SS);
+        hash = 31 * hash + Math.round(panelScrollPx * SS);
         hash = 31 * hash + hoveredCard;
         hash = 31 * hash + (searchFocused ? 1 : 0);
         hash = 31 * hash + sortMode.ordinal();
@@ -1032,6 +1321,7 @@ public final class AetherModsScreen extends GuiScreen {
         hash = 31 * hash + (selected == null ? 0 : selected.hashCode());
         hash = 31 * hash + editText.hashCode();
         hash = 31 * hash + (expanded == null ? 0 : expanded.hashCode());
+        hash = 31 * hash + (colorPicker == null ? 0 : colorPicker.hashCode());
         if (selected != null) for (Setting<?> setting : selected.settings())
             hash = 31 * hash + (setting.value() == null ? 0 : setting.value().hashCode());
         return hash;
