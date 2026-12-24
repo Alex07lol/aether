@@ -313,6 +313,44 @@ public final class Mc189Compat {
         setField(gameSettings, new String[] {"clouds", "field_181154_b"}, Integer.valueOf(value));
     }
 
+    /** Sets the sky colour (RGBA) for the sky renderer. ARGB int as #AARRGGBB. */
+    static void setSkyColour(Object gameSettings, float red, float green, float blue, float alpha) {
+        setField(gameSettings, new String[] {"skyColorRed", "field_74332_X", "skyColorGreen", "field_74332_W", "skyColorBlue", "field_74332_V", "skyColorAlpha", "field_74332_U"},
+            new Float[] {red, green, blue, alpha});
+    }
+
+    /** Returns the current sky colour components, or vanilla values when not reachable. */
+    static float[] getSkyColour(Object gameSettings) {
+        try {
+            float red = floatField(gameSettings, new String[] {"skyColorRed", "field_74332_X"});
+            float green = floatField(gameSettings, new String[] {"skyColorGreen", "field_74332_W"});
+            float blue = floatField(gameSettings, new String[] {"skyColorBlue", "field_74332_V"});
+            float alpha = floatField(gameSettings, new String[] {"skyColorAlpha", "field_74332_U"});
+            return new float[] {red, green, blue, alpha};
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /** Sets the fog colour (RGBA) for the fog renderer. ARGB int as #AARRGGBB. */
+    static void setFogColour(Object gameSettings, float red, float green, float blue, float alpha) {
+        setField(gameSettings, new String[] {"fogColorRed", "field_74333_A", "fogColorGreen", "field_74333_B", "fogColorBlue", "field_74333_C", "fogColorAlpha", "field_74333_D"},
+            new Float[] {red, green, blue, alpha});
+    }
+
+    /** Returns the current fog colour components, or vanilla values when not reachable. */
+    static float[] getFogColour(Object gameSettings) {
+        try {
+            float red = floatField(gameSettings, new String[] {"fogColorRed", "field_74333_A"});
+            float green = floatField(gameSettings, new String[] {"fogColorGreen", "field_74333_B"});
+            float blue = floatField(gameSettings, new String[] {"fogColorBlue", "field_74333_C"});
+            float alpha = floatField(gameSettings, new String[] {"fogColorAlpha", "field_74333_D"});
+            return new float[] {red, green, blue, alpha};
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     static int ambientOcclusion(Object gameSettings) {
         return intField(gameSettings, new String[] {"ambientOcclusion", "field_74348_k"});
     }
@@ -1037,6 +1075,17 @@ public final class Mc189Compat {
     }
 
     public static void stopShader() {
+        Object renderer = entityRenderer(minecraft());
+        invoke(renderer, new String[] {"stopUseShader", "func_181022_b"});
+    }
+
+    public static void loadMotionBlurShader() {
+        Object renderer = entityRenderer(minecraft());
+        invoke(renderer, new String[] {"loadShader", "func_175069_a"},
+            new Class<?>[] {ResourceLocation.class}, new ResourceLocation("aether:shaders/post/motion_blur"));
+    }
+
+    public static void stopMotionBlurShader() {
         Object renderer = entityRenderer(minecraft());
         invoke(renderer, new String[] {"stopUseShader", "func_181022_b"});
     }

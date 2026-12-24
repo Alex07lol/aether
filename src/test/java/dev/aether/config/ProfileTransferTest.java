@@ -24,6 +24,7 @@ public final class ProfileTransferTest {
         importsAreValidated(client);
         favouritesAndNames(client);
         filesAreWrittenSafely(client);
+        folderTransfer(client);
         System.out.println("ProfileTransferTest passed");
     }
 
@@ -150,6 +151,37 @@ public final class ProfileTransferTest {
         restored.applyConfig(document);
         TestSupport.assertTrue(restored.isFavorite("Base"), "and come back");
         TestSupport.assertTrue(restored.exists("Base"), "with the profiles themselves");
+    }
+
+    /**
+     * The Profiles page exports into a folder and imports from what it finds there, so the two
+     * halves have to agree on the file name and on what counts as a profile file.
+     */
+    private static void folderTransfer(AetherClient client) throws Exception {
+        Path folder = Paths.get("build", "test-config", "profile-folder");
+        Files.createDirectories(folder);
+        Files.deleteIfExists(folder.resolve(ProfileTransfer.fileNameFor("Folder Test")));
+
+        String safe = ProfileTransfer.fileNameFor("Ranked / PvP");
+        TestSupport.assertTrue(!safe.contains("/") && !safe.contains("\\"),
+            "a profile name cannot add a path separator: " + safe);
+        TestSupport.assertTrue(safe.endsWith(ProfileTransfer.FILE_SUFFIX),
+            "and gets the profile suffix: " + safe);
+
+        TestSupport.assertTrue(client.saveProfile("Folder Test"), "a profile to export");
+        Path exported = ProfileTransfer.exportToFolder(client.profiles(), "Folder Test", folder);
+        TestSupport.assertTrue(exported != null && folder.equals(exported.getParent()),
+            "the export lands in the given folder");
+        TestSupport.assertTrue(ProfileTransfer.folderProfiles(folder).contains(exported),
+            "and the page lists it as importable");
+
+        ProfileTransfer.ImportResult imported = ProfileTransfer.importFile(new ProfileStore(),
+            exported, null);
+        TestSupport.assertTrue(imported.isImported(), "the listed file imports: " + imported.summary());
+        TestSupport.assertTrue(ProfileTransfer.folderProfiles(folder.resolve("missing")).isEmpty(),
+            "a folder that does not exist lists nothing instead of failing");
+        TestSupport.assertTrue(ProfileTransfer.exportToFolder(client.profiles(), "Nobody", folder) == null,
+            "exporting a profile that does not exist writes no file");
     }
 
     private static void filesAreWrittenSafely(AetherClient client) throws Exception {

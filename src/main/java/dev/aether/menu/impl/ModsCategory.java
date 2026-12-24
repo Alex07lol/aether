@@ -5,107 +5,75 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
+import dev.aether.AetherClient;
+import dev.aether.animation.FrameClock;
 import dev.aether.config.ConfigSchema;
-import dev.aether.config.ModuleConfigIndex;
 import dev.aether.config.property.Property;
-import dev.aether.config.property.PropertyType;
-import dev.aether.forge189.font.AetherFontManager;
+import dev.aether.forge189.font.AetherFontManager.Face;
 import dev.aether.gui.AetherFont;
+import dev.aether.gui.UiText;
 import dev.aether.menu.AetherMenuScreen;
 import dev.aether.menu.MenuCategory;
-import dev.aether.menu.comp.UiCombo;
-import dev.aether.menu.comp.UiKeybindBox;
+import dev.aether.menu.comp.Flash;
+import dev.aether.menu.comp.ModulePreviewRenderer;
+import dev.aether.menu.comp.OptionPanel;
 import dev.aether.menu.comp.UiSearchBox;
-import dev.aether.menu.comp.UiSlider;
-import dev.aether.menu.comp.UiTextBox;
 import dev.aether.menu.comp.UiToggle;
 import dev.aether.module.ClientModule;
 import dev.aether.module.ClientModule.ModuleCategory;
 import dev.aether.module.ClientModule.ModuleState;
 import dev.aether.ui.ModuleSearch;
+import dev.aether.ui.Rect;
 import dev.aether.ui.UiCanvas;
 import dev.aether.ui.UiIcon;
-import dev.aether.ui.UiMotion;
 import dev.aether.ui.UiTheme;
 
 /**
- * The module browser, rebuilt around the typed configuration model.
- * <p>
- * The page is a mod browser in the OneConfig sense rather than a list of rows: filter chips for the
- * client's real categories plus enabled/disabled/starred states, a sort switch, and a grid of module
- * cards that carry the enable switch, the favourite star and a way into the module's own settings.
- * Opening a card shows that module's typed options from {@link ModuleConfigIndex} - sectioned,
- * dependency-gated, with a per-option reset marker, copy/paste and reset-all.
- * <p>
- * Everything is driven by metadata: the chip row comes from {@code userVisibleCategories()}, the
- * option rows from the module's {@link ConfigSchema} and the editor for each row from
- * {@link PropertyType}. There is no per-setting table in this class, so a module that adds a setting
- * gets a control automatically.
+ * The redesigned module browser:
+ * <ul>
+ *   <li>Contextual header with page title, subtitle, search input, module count and sort selector.</li>
+ *   <li>Responsive 1–4 column grid with visible-area culling, smooth scrolling and clean cards.</li>
+ *   <li>Module cards with meaningful outline icon, top-right toggle, title, description and
+ *       bottom-right settings gear (hidden when the module has no options).</li>
+ *   <li>Contextual right-side Module Settings Panel (docked when wide, overlay when compact)
+ *       with live previews and schema-driven {@link OptionPanel} controls.</li>
+ * </ul>
  */
 public final class ModsCategory extends MenuCategory {
 
-    private static final AetherFontManager.Face FACE = AetherFontManager.Face.MEDIUM;
+    private static final Face FACE_MEDIUM = Face.MEDIUM;
+    private static final Face FACE_SEMIBOLD = Face.SEMIBOLD;
 
-    /** Chip rows: height, horizontal padding, spacing, and the two row tops. */
-    private static final float CHIP_H = 18.0F;
-    private static final float CHIP_PAD = 20.0F;
-    private static final float CHIP_GAP = 5.0F;
-    private static final float CHIP_TOP = 9.0F;
-    private static final float STATE_TOP = CHIP_TOP + 24.0F;
-    /** The sort switch is wider than a chip so it reads as an action, not another filter. */
-    private static final float SORT_PAD = 12.0F;
+    /** Content header geometry. */
+    private static final float HEADER_TOP = 10.0F;
+    private static final float HEADER_AREA_H = 56.0F;
 
-    private static final float CARD_H = 78.0F;
-    private static final float CARD_GAP = 8.0F;
-    /** Below this content width the grid drops to a single column. */
-    private static final float TWO_COLUMN_MIN_W = 300.0F;
-    /** Distance from the content top to the first card row (both chip rows). */
-    private static final float LIST_TOP = 64.0F;
-    /** Height of the fade band that masks the list's top and bottom edges. */
-    private static final float LIST_FADE = 6.0F;
+    /** Card geometry & spacing. */
+    private static final float MIN_CARD_W = 148.0F;
+    private static final float CARD_H = 98.0F;
+    private static final float CARD_GAP = 10.0F;
+    private static final float CARD_RADIUS = 8.0F;
+    private static final float CARD_PAD = 11.0F;
 
-    /** Detail rows: one option, one section header. */
-    private static final float OPTION_H = 34.0F;
-    private static final float SECTION_H = 21.0F;
-    /** How long a confirmation line stays in the options header. */
+    /** Right-side contextual settings panel. */
+    private static final float PANEL_W = 248.0F;
+    private static final float PANEL_GAP = 12.0F;
+    private static final float DOCK_MIN_INNER_W = 600.0F;
+    private static final float PANEL_PAD = 12.0F;
+    private static final float PANEL_HEADER_H = 54.0F;
+    private static final float PANEL_ACTION_H = 22.0F;
+
     private static final long NOTICE_MS = 2200L;
 
-    /** Field height, and the widths of the text and number editors. */
-    private static final float FIELD_H = 16.0F;
-    private static final float TEXT_W = 110.0F;
-    private static final float NUMBER_W = 80.0F;
-    /** Range slider track, and the gap the reset marker sits in. */
-    private static final float SLIDER_W = 122.0F;
-    private static final float SLIDER_GAP = 18.0F;
-
-    private static final Comparator<ClientModule> BY_NAME = new Comparator<ClientModule>() {
-        public int compare(ClientModule left, ClientModule right) {
-            return left.metadata().name().compareToIgnoreCase(right.metadata().name());
-        }
-    };
-
-    private static final Comparator<ClientModule> BY_ENABLED_THEN_NAME = new Comparator<ClientModule>() {
-        public int compare(ClientModule left, ClientModule right) {
-            boolean leftOn = left.state() == ModuleState.ENABLED;
-            boolean rightOn = right.state() == ModuleState.ENABLED;
-            if (leftOn != rightOn) {
-                return leftOn ? -1 : 1;
-            }
-            return BY_NAME.compare(left, right);
-        }
-    };
-
-    /** Which modules the browser shows. */
     private enum Filter {
-        ALL("All states"),
+        ALL("All"),
         ENABLED("Enabled"),
         DISABLED("Disabled"),
         FAVORITES("Starred");
 
-        private final String label;
+        final String label;
 
         Filter(String label) {
             this.label = label;
@@ -114,43 +82,30 @@ public final class ModsCategory extends MenuCategory {
         boolean accepts(ClientModule module, boolean starred) {
             boolean enabled = module.state() == ModuleState.ENABLED;
             switch (this) {
-                case ENABLED:
-                    return enabled;
-                case DISABLED:
-                    return !enabled;
-                case FAVORITES:
-                    return starred;
-                default:
-                    return true;
+                case ENABLED: return enabled;
+                case DISABLED: return !enabled;
+                case FAVORITES: return starred;
+                default: return true;
             }
         }
     }
 
-    /** The options page's header actions, laid out right to left in this order. */
-    private enum Action {
-        RESET(UiIcon.REFRESH),
-        PASTE(UiIcon.ADD),
-        COPY(UiIcon.FOLDER),
-        STAR(UiIcon.STAR);
-
-        private final char icon;
-
-        Action(char icon) {
-            this.icon = icon;
-        }
-    }
-
-    /** How the grid is ordered; the query's relevance order wins while a search is active. */
     private enum Sort {
-        NAME("A to Z", BY_NAME),
-        ENABLED_FIRST("Enabled first", BY_ENABLED_THEN_NAME);
+        NAME_ASC("Sort: A-Z"),
+        NAME_DESC("Sort: Z-A"),
+        ENABLED_FIRST("Sort: Enabled"),
+        DISABLED_FIRST("Sort: Disabled"),
+        RECENT("Sort: Recent");
 
-        private final String label;
-        private final Comparator<ClientModule> order;
+        final String label;
 
-        Sort(String label, Comparator<ClientModule> order) {
+        Sort(String label) {
             this.label = label;
-            this.order = order;
+        }
+
+        Sort next() {
+            Sort[] vals = values();
+            return vals[(ordinal() + 1) % vals.length];
         }
     }
 
@@ -160,67 +115,101 @@ public final class ModsCategory extends MenuCategory {
         public void run() {
             refresh();
         }
-    });
+    }, "Search modules...");
 
     private ModuleCategory category;
     private Filter filter = Filter.ALL;
-    private Sort sort = Sort.NAME;
+    private Sort sort = Sort.NAME_ASC;
 
-    /** The module whose options are open, or null while the browser shows. */
-    private String openModuleId;
-    private float detailFade;
-
-    /** Per-card enable fade, keyed by module id. */
-    private final Map<String, Float> enableAnim = new HashMap<String, Float>();
-
-    /** The settings clipboard (copy in one module, paste into another). */
-    private static Map<String, String> clipboard;
-    private static String clipboardModule;
-
-    /** A short confirmation line drawn in the detail header ("Copied 12 options"). */
-    private String notice;
-    private long noticeUntil;
-
-    // Detail-scene control state
-    private String capturePropertyId;
-    private String pickerPropertyId;
+    /** Per-card animation state: hover 0..1 and toggle 0..1. */
+    private final Map<String, Float> toggleAnim = new HashMap<String, Float>();
+    private final Map<String, Float> hoverAnim = new HashMap<String, Float>();
     private final UiToggle toggleControl = new UiToggle();
-    private final Map<String, UiSlider> sliders = new HashMap<String, UiSlider>();
-    private final Map<String, UiCombo> combos = new HashMap<String, UiCombo>();
-    /** Every text-editing control on the options page, keyed by {@code module|property}. */
-    private final Map<String, UiTextBox> textFields = new HashMap<String, UiTextBox>();
-    private final Map<String, UiKeybindBox> keybinds = new HashMap<String, UiKeybindBox>();
 
-    /** Text measurement is pure for the bundled atlases, so widths and trims are measured once. */
-    private final Map<String, Float> widths = new HashMap<String, Float>();
-    private final Map<String, String> trims = new HashMap<String, String>();
-    private final Picker picker = new Picker();
+    /** Right-side contextual settings panel state. */
+    private String openModuleId;
+    private float panelAnim;
+    private float panelScroll;
+    private float panelScrollTarget;
+    private float panelMaxScroll;
 
-    private float draggingX;
-    private float draggingW;
-    private UiSlider draggingSlider;
+    /** Tooltip hover tracking for truncated descriptions. */
+    private String tooltipText;
+    private float tooltipX;
+    private float tooltipY;
+    private String hoveredDescId;
+    private long hoveredDescSince;
 
-    public ModsCategory(AetherMenuScreen screen, dev.aether.AetherClient client) {
+    /** Settings clipboard & confirmation flash. */
+    private static Map<String, String> clipboard;
+    private final Flash flash = new Flash(NOTICE_MS);
+
+    private final OptionPanel panel = new OptionPanel(new OptionPanel.Binding() {
+        public void write(Property property, Object value) {
+            if (openModuleId != null) {
+                client.config().set(openModuleId, property.id(), value);
+                client.preferences().markModified(openModuleId);
+            }
+        }
+
+        public void reset(Property property) {
+            if (openModuleId != null) {
+                client.config().reset(openModuleId, property.id());
+                client.config().pull(openModuleId);
+                client.preferences().markModified(openModuleId);
+            }
+        }
+
+        public void save() {
+            saveQuietly();
+        }
+
+        public void notice(String message) {
+            flash.show(message);
+        }
+
+        public void beginKeyCapture() {
+            client.input().capturingKey(true);
+        }
+
+        public void endKeyCapture() {
+            client.input().capturingKey(false);
+        }
+    }, "This module has no configurable options.");
+
+    public ModsCategory(AetherMenuScreen screen, AetherClient client) {
         super(screen, client);
         refresh();
     }
 
-    /* ── model ──────────────────────────────────────────────────────────── */
-
     @Override
     public String title() {
-        return "Modules";
+        return category == null ? "Modules" : category.label();
+    }
+
+    public ModuleCategory selectedCategory() {
+        return category;
     }
 
     @Override
     public boolean hasSearch() {
-        return openModule() == null;
+        return true;
+    }
+
+    @Override
+    public String footerStatus() {
+        int enabled = 0;
+        for (ClientModule m : client.modules().userVisible()) {
+            if (m.state() == ModuleState.ENABLED) {
+                enabled++;
+            }
+        }
+        return visible.size() + " modules shown · " + enabled + " enabled";
     }
 
     @Override
     public void onShow() {
         super.onShow();
-        closeDetail();
         refresh();
     }
 
@@ -228,24 +217,43 @@ public final class ModsCategory extends MenuCategory {
     public void update() {
         super.update();
         searchBox.update();
+        boolean animate = client.preferences().uiAnimations();
+        float dt = FrameClock.deltaMillis();
+        float toggleStep = animate ? Math.min(1.0F, 1.0F - (float) Math.exp(-dt / 42.0F)) : 1.0F;
+        float hoverStep = animate ? Math.min(1.0F, 1.0F - (float) Math.exp(-dt / 36.0F)) : 1.0F;
+
         for (ClientModule module : visible) {
             String id = module.metadata().id();
-            Float current = enableAnim.get(id);
             float target = module.state() == ModuleState.ENABLED ? 1.0F : 0.0F;
-            float next = current == null ? target : current + (target - current) * 0.28F;
-            enableAnim.put(id, Float.valueOf(next));
+            Float cur = toggleAnim.get(id);
+            float next = cur == null ? target : cur + (target - cur) * toggleStep;
+            if (Math.abs(target - next) < 0.005F) next = target;
+            toggleAnim.put(id, Float.valueOf(next));
+
+            float hTarget = id.equals(hoveredDescId) ? 1.0F : 0.0F;
+            Float hCur = hoverAnim.get(id);
+            float hNext = hCur == null ? hTarget : hCur + (hTarget - hCur) * hoverStep;
+            if (Math.abs(hTarget - hNext) < 0.005F) hNext = hTarget;
+            hoverAnim.put(id, Float.valueOf(hNext));
         }
-        float target = openModuleId == null ? 0.0F : 1.0F;
-        detailFade += (target - detailFade) * 0.35F;
-        if (openModuleId == null && detailFade < 0.01F) {
-            detailFade = 0.0F;
+
+        float pTarget = openModuleId == null ? 0.0F : 1.0F;
+        if (!animate) {
+            panelAnim = pTarget;
+        } else {
+            panelAnim += (pTarget - panelAnim) * Math.min(1.0F, 1.0F - (float) Math.exp(-dt / 55.0F));
+            if (Math.abs(pTarget - panelAnim) < 0.005F) panelAnim = pTarget;
         }
-        if (draggingSlider != null) {
-            draggingSlider.drag(draggingX, draggingW, screen.mouseX(), screen.mouseDown());
+
+        if (!animate) {
+            panelScroll = panelScrollTarget;
+        } else {
+            panelScroll += (panelScrollTarget - panelScroll) * Math.min(1.0F, 1.0F - (float) Math.exp(-dt / 60.0F));
         }
-        if (notice != null && System.currentTimeMillis() > noticeUntil) {
-            notice = null;
-        }
+        panelScrollTarget = Math.max(0.0F, Math.min(panelMaxScroll, panelScrollTarget));
+        panelScroll = Math.max(0.0F, Math.min(panelMaxScroll, panelScroll));
+
+        panel.update(screen.mouseX(), screen.mouseDown());
     }
 
     private ClientModule openModule() {
@@ -256,29 +264,10 @@ public final class ModsCategory extends MenuCategory {
         return openModuleId == null ? null : client.config().findSchema(openModuleId);
     }
 
-    /** Width of {@code text} at {@code size}, measured once per label. */
-    private float textWidth(float size, String text) {
-        String key = size + "|" + text;
-        Float cached = widths.get(key);
-        if (cached == null) {
-            cached = Float.valueOf(AetherFont.width(size, FACE, text));
-            widths.put(key, cached);
-        }
-        return cached.floatValue();
+    private boolean isDocked() {
+        return innerW() >= DOCK_MIN_INNER_W;
     }
 
-    /** {@code text} trimmed with an ellipsis to {@code maxWidth}, measured once per width. */
-    private String trimmed(float size, String text, float maxWidth) {
-        String key = size + "|" + Math.round(maxWidth) + "|" + text;
-        String cached = trims.get(key);
-        if (cached == null) {
-            cached = AetherFont.trim(size, FACE, text, maxWidth);
-            trims.put(key, cached);
-        }
-        return cached;
-    }
-
-    /** Recomputes the visible modules from the query, the category chip and the state filter. */
     private void refresh() {
         search.source(client.modules().userVisible());
         search.query(searchBox.text());
@@ -290,1067 +279,612 @@ public final class ModsCategory extends MenuCategory {
                 results.add(module);
             }
         }
-        // A query keeps the ranking's order (relevance first); otherwise the sort applies.
         if (searchBox.text().trim().isEmpty()) {
-            Collections.sort(results, sort.order);
+            Collections.sort(results, comparatorFor(sort));
         }
         visible.clear();
         visible.addAll(results);
         clampScroll();
     }
 
-    /* ── geometry ───────────────────────────────────────────────────────── */
+    private Comparator<ClientModule> comparatorFor(final Sort mode) {
+        return new Comparator<ClientModule>() {
+            public int compare(ClientModule a, ClientModule b) {
+                switch (mode) {
+                    case NAME_DESC:
+                        return b.metadata().name().compareToIgnoreCase(a.metadata().name());
+                    case ENABLED_FIRST: {
+                        boolean ea = a.state() == ModuleState.ENABLED;
+                        boolean eb = b.state() == ModuleState.ENABLED;
+                        if (ea != eb) return ea ? -1 : 1;
+                        return a.metadata().name().compareToIgnoreCase(b.metadata().name());
+                    }
+                    case DISABLED_FIRST: {
+                        boolean ea = a.state() == ModuleState.ENABLED;
+                        boolean eb = b.state() == ModuleState.ENABLED;
+                        if (ea != eb) return ea ? 1 : -1;
+                        return a.metadata().name().compareToIgnoreCase(b.metadata().name());
+                    }
+                    case RECENT: {
+                        long ta = client.preferences().lastModified(a.metadata().id());
+                        long tb = client.preferences().lastModified(b.metadata().id());
+                        if (ta != tb) return tb > ta ? 1 : -1;
+                        return a.metadata().name().compareToIgnoreCase(b.metadata().name());
+                    }
+                    case NAME_ASC:
+                    default:
+                        return a.metadata().name().compareToIgnoreCase(b.metadata().name());
+                }
+            }
+        };
+    }
+
+    /* ── layout geometry ────────────────────────────────────────────────── */
+
+    private float gridWidth() {
+        if (openModuleId != null && isDocked()) {
+            return Math.max(160.0F, innerW() - PANEL_W - PANEL_GAP);
+        }
+        return innerW();
+    }
 
     private int columns() {
-        return innerW() >= TWO_COLUMN_MIN_W ? 2 : 1;
+        float w = gridWidth();
+        return Math.max(1, Math.min(4, (int) ((w + CARD_GAP) / (MIN_CARD_W + CARD_GAP))));
     }
 
-    private float cardW() {
-        int columns = columns();
-        return (innerW() - CARD_GAP * (columns - 1)) / columns;
+    private float cardWidth() {
+        int cols = columns();
+        return (gridWidth() - CARD_GAP * (cols - 1)) / cols;
     }
 
-    /** The card at {@code index} in reading order; drawing and clicking both use this box. */
+    private float listTopY() {
+        return contentY() + HEADER_AREA_H;
+    }
+
+    private float listHeight() {
+        return Math.max(40.0F, contentH() - HEADER_AREA_H);
+    }
+
     private Rect cardRect(int index) {
-        int columns = columns();
-        float w = cardW();
-        return new Rect(innerX() + (index % columns) * (w + CARD_GAP),
-            contentY() + LIST_TOP - scroll + (index / columns) * (CARD_H + CARD_GAP), w, CARD_H);
+        int cols = columns();
+        float w = cardWidth();
+        float x = innerX() + (index % cols) * (w + CARD_GAP);
+        float y = listTopY() - scroll + (index / cols) * (CARD_H + CARD_GAP);
+        return new Rect(x, y, w, CARD_H);
     }
 
-    private void updateListHeight() {
-        int columns = Math.max(1, columns());
-        int rows = (visible.size() + columns - 1) / columns;
-        setContentHeight(LIST_TOP + rows * (CARD_H + CARD_GAP) + LIST_FADE);
+    private void updateGridHeight() {
+        int cols = columns();
+        int rows = (visible.size() + cols - 1) / cols;
+        float total = HEADER_AREA_H + rows * (CARD_H + CARD_GAP) + 8.0F;
+        setContentHeight(total);
     }
 
-    /* ── drawing: the browser ───────────────────────────────────────────── */
+    private Rect searchRect() {
+        float sw = Math.min(180.0F, Math.max(110.0F, innerW() * 0.32F));
+        searchBox.setWidth(sw);
+        return new Rect(innerX() + innerW() - sw, contentY() + HEADER_TOP, sw, UiSearchBox.HEIGHT);
+    }
+
+    private Rect sortRect() {
+        float w = Math.max(76.0F, AetherFont.width(8.0F, FACE_MEDIUM, sort.label) + 18.0F);
+        return new Rect(innerX() + innerW() - w, contentY() + 36.0F, w, 16.0F);
+    }
+
+    private Rect filterRect() {
+        Rect sr = sortRect();
+        String label = "Filter: " + filter.label;
+        float w = Math.max(58.0F, AetherFont.width(8.0F, FACE_MEDIUM, label) + 16.0F);
+        return new Rect(sr.x - w - 6.0F, sr.y, w, 16.0F);
+    }
+
+    /* ── drawing ────────────────────────────────────────────────────────── */
 
     @Override
     public void draw(double mx, double my) {
-        if (detailFade > 0.02F) {
-            drawDetail(mx, my, detailFade);
+        updateGridHeight();
+        tooltipText = null;
+
+        boolean overlayBlocked = openModuleId != null && !isDocked() && panelAnim > 0.05F;
+        double gridMx = overlayBlocked ? -10000.0 : mx;
+        double gridMy = overlayBlocked ? -10000.0 : my;
+
+        drawContentHeader(gridMx, gridMy);
+        drawGrid(gridMx, gridMy);
+
+        if (panelAnim > 0.01F && openModuleId != null) {
+            drawSettingsPanel(mx, my);
         }
-        if (openModuleId == null) {
-            drawBrowser(mx, my);
+        if (tooltipText != null && client.preferences().showTooltips()) {
+            drawTooltip(tooltipText, tooltipX, tooltipY);
         }
     }
 
-    private void drawBrowser(double mx, double my) {
-        updateListHeight();
-        drawCategoryChips(mx, my);
-        drawStateChips(mx, my);
+    private void drawContentHeader(double mx, double my) {
+        float x = innerX();
+        float y = contentY() + HEADER_TOP;
 
-        UiCanvas.scissor(contentX(), contentY() + LIST_TOP - LIST_FADE, contentW(), contentH() - LIST_TOP + LIST_FADE);
+        // Page title + subtitle
+        String heading = category == null ? "Modules" : category.label();
+        AetherFont.draw(15.0F, FACE_SEMIBOLD, heading, x, y - 1.0F, UiTheme.text());
+        String sub = category == null ? "Customize your experience"
+            : "Configure " + category.label().toLowerCase() + " modules";
+        AetherFont.draw(8.5F, Face.REGULAR, sub, x, y + 17.0F, UiTheme.textSoft());
+
+        // Search box
+        Rect sr = searchRect();
+        searchBox.draw(sr.x, sr.y, mx, my);
+
+        // Sub-header row: count on left, filter + sort pills on right
+        float subY = contentY() + 38.0F;
+        String countLabel = (category == null ? "All modules" : category.label()) + " · " + visible.size();
+        AetherFont.draw(8.5F, FACE_MEDIUM, countLabel, x, subY, UiTheme.textSoft());
+
+        Rect sortBox = sortRect();
+        boolean sortHot = sortBox.contains(mx, my);
+        UiCanvas.roundRect(sortBox.x, sortBox.y, sortBox.w, sortBox.h, 4.0F,
+            sortHot ? UiTheme.cardHover() : UiTheme.card());
+        UiCanvas.outline(sortBox.x, sortBox.y, sortBox.w, sortBox.h, 4.0F, UiTheme.border(), 1.0F);
+        AetherFont.drawCentered(8.0F, FACE_MEDIUM, sort.label, sortBox.x,
+            sortBox.y + (sortBox.h - AetherFont.height(8.0F)) / 2.0F, sortBox.w,
+            sortHot ? UiTheme.text() : UiTheme.textSoft());
+
+        Rect filterBox = filterRect();
+        boolean filterHot = filterBox.contains(mx, my);
+        boolean filterActive = filter != Filter.ALL;
+        UiCanvas.roundRect(filterBox.x, filterBox.y, filterBox.w, filterBox.h, 4.0F,
+            filterHot ? UiTheme.cardHover() : UiTheme.card());
+        UiCanvas.outline(filterBox.x, filterBox.y, filterBox.w, filterBox.h, 4.0F,
+            filterActive ? UiTheme.withAlpha(UiTheme.accent(), 140) : UiTheme.border(), 1.0F);
+        AetherFont.drawCentered(8.0F, FACE_MEDIUM, "Filter: " + filter.label, filterBox.x,
+            filterBox.y + (filterBox.h - AetherFont.height(8.0F)) / 2.0F, filterBox.w,
+            filterActive ? UiTheme.accent() : filterHot ? UiTheme.text() : UiTheme.textSoft());
+    }
+
+    private void drawGrid(double mx, double my) {
+        float top = listTopY();
+        float h = listHeight();
+        float gw = gridWidth();
+
+        UiCanvas.scissor(innerX() - 2.0F, top, gw + 8.0F, h);
         try {
-            for (int i = 0; i < visible.size(); i++) {
-                Rect card = cardRect(i);
-                if (card.y > contentY() + contentH() || card.y + card.h < contentY() + LIST_TOP - LIST_FADE) {
-                    continue;
+            if (visible.isEmpty()) {
+                String msg = searchBox.text().trim().isEmpty()
+                    ? "No modules in this filter."
+                    : "No modules match \"" + searchBox.text().trim() + "\".";
+                AetherFont.drawCentered(9.5F, msg, innerX(), top + 36.0F, gw, UiTheme.textFaint());
+            } else {
+                String nextHoveredDesc = null;
+                for (int i = 0; i < visible.size(); i++) {
+                    Rect card = cardRect(i);
+                    if (card.bottom() < top || card.y > top + h) {
+                        continue; // visible-area culling
+                    }
+                    ClientModule module = visible.get(i);
+                    if (drawCard(module, card, mx, my)) {
+                        nextHoveredDesc = module.metadata().id();
+                    }
                 }
-                drawCard(visible.get(i), card, mx, my);
+                if (nextHoveredDesc == null) {
+                    hoveredDescId = null;
+                    hoveredDescSince = 0L;
+                } else if (!nextHoveredDesc.equals(hoveredDescId)) {
+                    hoveredDescId = nextHoveredDesc;
+                    hoveredDescSince = System.currentTimeMillis();
+                }
             }
         } finally {
             UiCanvas.clearScissor();
         }
-        if (visible.isEmpty()) {
-            drawEmptyState();
-        }
-        drawEdgeFades(LIST_TOP - LIST_FADE);
-    }
 
-    private List<Chip> categoryChips() {
-        List<Chip> chips = new ArrayList<Chip>();
-        float y = contentY() + CHIP_TOP - scroll;
-        float x = innerX();
-        float allW = chipWidth("All");
-        chips.add(new Chip("All", new Rect(x, y, allW, CHIP_H), null, null));
-        x += allW + CHIP_GAP;
-        for (ModuleCategory item : client.modules().userVisibleCategories()) {
-            String label = categoryLabel(item);
-            float w = chipWidth(label);
-            chips.add(new Chip(label, new Rect(x, y, w, CHIP_H), item, null));
-            x += w + CHIP_GAP;
-        }
-        return chips;
-    }
-
-    private void drawCategoryChips(double mx, double my) {
-        for (Chip chip : categoryChips()) {
-            boolean active = chip.category == null ? category == null : category == chip.category;
-            drawChip(chip.rect, chip.label, active, mx, my);
+        // Scrollbar indicator when scrollable
+        if (maxScroll > 1.0F) {
+            float barX = innerX() + gw + 4.0F;
+            float thumbH = Math.max(18.0F, h * (h / (h + maxScroll)));
+            float thumbY = top + (h - thumbH) * (scroll / maxScroll);
+            UiCanvas.roundRect(barX, thumbY, 2.5F, thumbH, 1.25F, UiTheme.withAlpha(UiTheme.textFaint(), 120));
         }
     }
 
-    private List<Chip> stateChips() {
-        List<Chip> chips = new ArrayList<Chip>();
-        float y = contentY() + STATE_TOP - scroll;
-        float x = innerX();
-        for (Filter value : Filter.values()) {
-            String label = stateLabel(value);
-            float w = chipWidth(label);
-            chips.add(new Chip(label, new Rect(x, y, w, CHIP_H), null, value));
-            x += w + CHIP_GAP;
-        }
-        return chips;
-    }
-
-    private String stateLabel(Filter value) {
-        return value == Filter.FAVORITES
-            ? value.label + " " + client.preferences().favorites().size() : value.label;
-    }
-
-    /** The sort switch at the right end of the state row. */
-    private Rect sortRect() {
-        float w = chipWidth(sort.label) + SORT_PAD;
-        return new Rect(innerX() + innerW() - w, contentY() + STATE_TOP - scroll, w, CHIP_H);
-    }
-
-    private void drawStateChips(double mx, double my) {
-        for (Chip chip : stateChips()) {
-            drawChip(chip.rect, chip.label, filter == chip.filter, mx, my);
-        }
-        Rect sortSwitch = sortRect();
-        boolean hot = sortSwitch.contains(mx, my);
-        UiCanvas.roundRect(sortSwitch.x, sortSwitch.y, sortSwitch.w, sortSwitch.h, 6.0F,
-            UiTheme.withAlpha(UiTheme.card(), hot ? 255 : 210));
-        String label = sort.label;
-        AetherFont.draw(8.0F, FACE, label, sortSwitch.x + (sortSwitch.w - textWidth(8.0F, label)) / 2.0F,
-            sortSwitch.y + (CHIP_H - AetherFont.height(8.0F)) / 2.0F,
-            hot ? UiTheme.textSoft() : UiTheme.textFaint());
-    }
-
-    private float chipWidth(String label) {
-        return textWidth(8.5F, label) + CHIP_PAD;
-    }
-
-    private void drawChip(Rect rect, String label, boolean active, double mx, double my) {
-        boolean hot = !active && rect.contains(mx, my);
-        if (active) {
-            UiCanvas.gradientRoundRect(rect.x, rect.y, rect.w, rect.h, 6.0F,
-                UiTheme.withAlpha(UiTheme.accent(), 240), UiTheme.withAlpha(UiTheme.accentDeep(), 240));
-        } else {
-            UiCanvas.roundRect(rect.x, rect.y, rect.w, rect.h, 6.0F,
-                UiTheme.withAlpha(UiTheme.card(), hot ? 255 : 215));
-        }
-        AetherFont.draw(8.5F, FACE, label, rect.x + (rect.w - textWidth(8.5F, label)) / 2.0F,
-            rect.y + (rect.h - AetherFont.height(8.5F)) / 2.0F,
-            active ? UiTheme.readableOn(UiTheme.accent()) : hot ? UiTheme.text() : UiTheme.textSoft());
-    }
-
-    private void drawCard(ClientModule module, Rect card, double mx, double my) {
+    /** @return true if the card's truncated description is currently hovered. */
+    private boolean drawCard(ClientModule module, Rect card, double mx, double my) {
+        String id = module.metadata().id();
         boolean enabled = module.state() == ModuleState.ENABLED;
-        Float animValue = enableAnim.get(module.metadata().id());
-        float on = animValue == null ? (enabled ? 1.0F : 0.0F) : animValue.floatValue();
+        boolean selected = id.equals(openModuleId);
         boolean hot = card.contains(mx, my);
 
-        UiCanvas.roundRect(card.x, card.y, card.w, card.h, 9.0F,
-            hot ? UiTheme.cardHover() : UiTheme.withAlpha(UiTheme.card(), 235));
-        if (on > 0.02F) {
-            UiCanvas.roundRect(card.x, card.y + 9.0F, 2.5F, card.h - 18.0F, 1.25F,
-                UiTheme.withAlpha(UiTheme.accent(), Math.round(235 * on)));
+        Float animObj = toggleAnim.get(id);
+        float t = animObj == null ? (enabled ? 1.0F : 0.0F) : animObj.floatValue();
+
+        int bg = hot ? UiTheme.cardHover() : UiTheme.card();
+        int borderColor = selected
+            ? UiTheme.accent()
+            : enabled
+                ? UiTheme.withAlpha(UiTheme.accent(), hot ? 140 : 95)
+                : (hot ? UiTheme.blend(UiTheme.border(), UiTheme.text(), 0.12F) : UiTheme.border());
+
+        UiCanvas.roundRect(card.x, card.y, card.w, card.h, CARD_RADIUS, bg);
+        UiCanvas.outline(card.x, card.y, card.w, card.h, CARD_RADIUS, borderColor, 1.0F);
+
+        // Top-left: meaningful outline icon
+        char icon = UiIcon.forModule(id, module.metadata().category());
+        int iconColor = enabled ? UiTheme.accent() : (hot ? UiTheme.textSoft() : UiTheme.textFaint());
+        AetherFont.drawIcon(icon, 14.0F, card.x + CARD_PAD, card.y + CARD_PAD, iconColor);
+
+        // Top-right: toggle switch
+        Rect toggleBox = toggleRect(card);
+        toggleControl.drawProgress(toggleBox.x, toggleBox.y, 0.85F, t, toggleBox.contains(mx, my));
+
+        // Middle-left: module name
+        float textW = card.w - CARD_PAD * 2.0F;
+        String name = UiText.trim(10.5F, FACE_MEDIUM, module.metadata().name(), textW);
+        AetherFont.draw(10.5F, FACE_MEDIUM, name, card.x + CARD_PAD, card.y + 38.0F,
+            enabled ? UiTheme.text() : UiTheme.blend(UiTheme.text(), UiTheme.textSoft(), 0.25F));
+
+        // Bottom-left: short description (clear of gear icon if present)
+        int optionCount = client.config().optionCount(id);
+        boolean hasSettings = optionCount > 0;
+        float descMaxW = card.w - CARD_PAD * 2.0F - (hasSettings ? 20.0F : 0.0F);
+        String fullDesc = module.metadata().description();
+        String trimmedDesc = fullDesc == null || fullDesc.isEmpty() ? ""
+            : UiText.trim(8.0F, Face.REGULAR, fullDesc, descMaxW);
+        if (!trimmedDesc.isEmpty()) {
+            AetherFont.draw(8.0F, Face.REGULAR, trimmedDesc, card.x + CARD_PAD, card.y + 56.0F,
+                UiTheme.textSoft());
         }
 
-        // Icon tile: accent gradient when the module is on, flat otherwise.
-        float tile = 30.0F;
-        float tileX = card.x + 12.0F;
-        float tileY = card.y + 12.0F;
-        if (on > 0.02F) {
-            UiCanvas.gradientRoundRect(tileX, tileY, tile, tile, 8.0F,
-                UiTheme.withAlpha(UiTheme.accent(), Math.round(235 * on)),
-                UiTheme.withAlpha(UiTheme.accentDeep(), Math.round(235 * on)));
-        } else {
-            UiCanvas.roundRect(tileX, tileY, tile, tile, 8.0F, UiTheme.withAlpha(UiTheme.cardHover(), 255));
-        }
-        String initial = module.metadata().name().substring(0, 1).toUpperCase(Locale.ENGLISH);
-        AetherFont.drawCentered(11.0F, FACE, initial, tileX,
-            tileY + (tile - AetherFont.height(11.0F)) / 2.0F, tile,
-            on > 0.5F ? UiTheme.readableOn(UiTheme.accent()) : UiTheme.textSoft());
+        // Category label subtle footer
+        AetherFont.draw(7.0F, Face.REGULAR, module.metadata().category().label(),
+            card.x + CARD_PAD, card.y + card.h - 17.0F, UiTheme.textFaint());
 
-        float textX = tileX + tile + 10.0F;
-        float textW = card.x + card.w - textX - 14.0F;
-        AetherFont.draw(11.0F, FACE, trimmed(11.0F, module.metadata().name(), textW),
-            textX, card.y + 11.0F, enabled ? UiTheme.text() : UiTheme.textSoft());
-        String description = module.metadata().description();
-        if (!description.isEmpty()) {
-            AetherFont.draw(7.5F, trimmed(7.5F, description, textW),
-                textX, card.y + 25.0F, UiTheme.textFaint());
+        // Bottom-right: gear icon ONLY if module has settings
+        if (hasSettings) {
+            Rect gearBox = gearRect(card);
+            boolean gearHot = gearBox.contains(mx, my);
+            AetherFont.drawIcon(UiIcon.GEAR, 11.0F, gearBox.x + 2.0F, gearBox.y + 2.0F,
+                gearHot ? UiTheme.accent() : (hot ? UiTheme.textSoft() : UiTheme.textFaint()));
         }
 
-        // Footer: category then option count on the left, star on the right, so nothing collides
-        // with the switch above.
-        String category = categoryLabel(module.metadata().category()).toUpperCase(Locale.ENGLISH);
-        AetherFont.draw(6.5F, category, textX, card.y + card.h - 18.0F,
-            UiTheme.withAlpha(UiTheme.textFaint(), 220));
-        int options = client.config().optionCount(module.metadata().id());
-        if (options > 0) {
-            String count = "· " + options + (options == 1 ? " option" : " options");
-            AetherFont.draw(6.5F, count, textX + textWidth(6.5F, category) + 6.0F,
-                card.y + card.h - 18.0F, UiTheme.withAlpha(UiTheme.textFaint(), 190));
+        // Tooltip if description was truncated and hovered
+        boolean truncated = fullDesc != null && !trimmedDesc.equals(fullDesc);
+        if (truncated && hot && !toggleBox.contains(mx, my)) {
+            if (id.equals(hoveredDescId) && System.currentTimeMillis() - hoveredDescSince >= 100L) {
+                tooltipText = fullDesc;
+                tooltipX = (float) mx + 8.0F;
+                tooltipY = (float) my + 12.0F;
+            }
+            return true;
         }
-
-        // Switch and star, drawn from the same zones the click path tests.
-        Rect switchZone = switchRect(card);
-        toggleControl.update(enabled);
-        toggleControl.draw(switchZone.x + 2.0F, card.y + 11.0F, 0.78F, enabled, switchZone.contains(mx, my));
-
-        boolean starred = client.preferences().isFavorite(module.metadata().id());
-        Rect starZone = starRect(card);
-        AetherFont.drawIcon(UiIcon.STAR, 10.0F, starZone.x + 8.0F, card.y + card.h - 19.0F,
-            starred ? UiTheme.accent() : starZone.contains(mx, my) ? UiTheme.textSoft()
-                : UiTheme.withAlpha(UiTheme.textFaint(), 170));
+        return false;
     }
 
-    private void drawEmptyState() {
-        String line = filter == Filter.FAVORITES
-            ? "No starred modules yet - press the star on a card."
-            : "No modules match this filter.";
-        AetherFont.drawCentered(9.0F, line, innerX(), contentY() + LIST_TOP + 26.0F, innerW(),
-            UiTheme.textFaint());
+    /* ── contextual right-side settings panel ───────────────────────────── */
+
+    private Rect panelRect() {
+        float w = PANEL_W;
+        float h = contentH() - 16.0F;
+        float x = innerX() + innerW() - w * panelAnim + (1.0F - panelAnim) * 20.0F;
+        float y = contentY() + 8.0F;
+        return new Rect(x, y, w, h);
     }
 
-    private void drawEdgeFades(float topOffset) {
-        float fx = contentX();
-        float fw = contentW();
-        int sheet = UiTheme.sheet();
-        for (int i = 0; i < 6; i++) {
-            int alpha = Math.round(255 * (1.0F - (i + 0.5F) / 6.0F));
-            int band = UiTheme.withAlpha(sheet, alpha);
-            UiCanvas.roundRect(fx, contentY() + topOffset + i * 2.0F, fw, 2.0F, 0.0F, band);
-            UiCanvas.roundRect(fx, contentY() + contentH() - (i + 1) * 2.0F, fw, 2.0F, 0.0F, band);
-        }
-    }
-
-    /* ── drawing: the module's options ──────────────────────────────────── */
-
-    private void drawDetail(double mx, double my, float fade) {
+    private void drawSettingsPanel(double mx, double my) {
         ClientModule module = openModule();
         ConfigSchema schema = openSchema();
         if (module == null || schema == null) {
-            closeDetail();
+            closePanel();
             return;
         }
-        float px = innerX();
-        float py = contentY() + 6.0F;
-        float pw = innerW();
-        float ph = contentH() - 12.0F;
-
-        UiCanvas.roundRect(px, py, pw, ph, 10.0F, UiTheme.withAlpha(UiTheme.sheet(), Math.round(248 * fade)));
-
-        // Header.
-        Rect back = new Rect(px + 8.0F, py + 8.0F, 18.0F, 18.0F);
-        AetherFont.drawIcon(UiIcon.CHEVRON_LEFT, 12.0F, px + 10.0F, py + 10.0F,
-            back.contains(mx, my) ? UiTheme.text() : UiTheme.textSoft());
-        AetherFont.draw(11.0F, FACE, trimmed(11.0F, module.metadata().name(), pw - 150.0F),
-            px + 28.0F, py + 7.0F, UiTheme.text());
-        String description = module.metadata().description();
-        if (!description.isEmpty()) {
-            AetherFont.draw(7.0F, trimmed(7.0F, description, pw - 150.0F),
-                px + 28.0F, py + 21.0F, UiTheme.textFaint());
+        if (!isDocked()) {
+            UiCanvas.roundRect(contentX(), contentY(), contentW(), contentH(), 0.0F,
+                UiTheme.withAlpha(0x080A0E, Math.round(125 * panelAnim)));
         }
 
-        // Actions, right to left: reset all, paste, copy, star.
-        boolean canPaste = clipboard != null && !clipboard.isEmpty();
-        drawAction(Action.RESET, px, py, pw, false, mx, my);
-        drawAction(Action.PASTE, px, py, pw, canPaste, mx, my);
-        drawAction(Action.COPY, px, py, pw, false, mx, my);
-        drawAction(Action.STAR, px, py, pw, client.preferences().isFavorite(module.metadata().id()), mx, my);
+        Rect p = panelRect();
+        UiCanvas.softShadow(p.x, p.y, p.w, p.h, 8.0F,
+            UiTheme.withAlpha(0x000000, Math.round(90 * panelAnim)), 3);
+        UiCanvas.roundRect(p.x, p.y, p.w, p.h, 8.0F,
+            UiTheme.withAlpha(UiTheme.sidebar(), Math.round(252 * panelAnim)));
+        UiCanvas.outline(p.x, p.y, p.w, p.h, 8.0F, UiTheme.border(), 1.0F);
 
-        if (notice != null) {
-            AetherFont.drawRight(7.0F, FACE, notice, actionRect(px, py, pw, Action.STAR).x - 8.0F,
-                py + 13.0F, UiTheme.textFaint());
-        }
-
-        // Options: laid out once, then drawn from those boxes.
-        float top = py + 38.0F;
-        float bodyH = ph - 44.0F;
-        OptionsLayout layout = layoutOptions(schema, px, pw);
-        setContentHeight(layout.height);
-
-        UiCanvas.scissor(px + 1.0F, top, pw - 2.0F, bodyH);
+        UiCanvas.scissor(p.x, p.y, p.w, p.h);
         try {
-            for (OptionRow row : layout.rows) {
-                if (row.section != null) {
-                    if (row.row.y > top - SECTION_H && row.row.y < top + bodyH) {
-                        AetherFont.draw(7.0F, FACE, row.section.toUpperCase(Locale.ENGLISH),
-                            row.headerRule.x, row.row.y + 4.0F, UiTheme.textFaint());
-                        UiCanvas.roundRect(row.headerRule.x, row.headerRule.y, row.headerRule.w,
-                            row.headerRule.h, 0.0F, UiTheme.withAlpha(UiTheme.edge(), 140));
-                    }
-                    continue;
-                }
-                if (row.row.y + OPTION_H > top && row.row.y < top + bodyH) {
-                    drawOption(schema, row, px, pw, mx, my);
-                }
+            // Header: close button, name, toggle
+            Rect closeBox = panelCloseRect(p);
+            boolean closeHot = closeBox.contains(mx, my);
+            AetherFont.drawIcon(UiIcon.DISMISS, 10.0F, closeBox.x + 3.0F, closeBox.y + 3.0F,
+                closeHot ? UiTheme.text() : UiTheme.textSoft());
+
+            boolean enabled = module.state() == ModuleState.ENABLED;
+            Rect toggleBox = panelToggleRect(p);
+            Float animObj = toggleAnim.get(module.metadata().id());
+            float t = animObj == null ? (enabled ? 1.0F : 0.0F) : animObj.floatValue();
+            toggleControl.drawProgress(toggleBox.x, toggleBox.y, 0.85F, t, toggleBox.contains(mx, my));
+
+            float titleX = closeBox.right() + 4.0F;
+            float titleW = toggleBox.x - titleX - 8.0F;
+            AetherFont.draw(11.5F, FACE_SEMIBOLD,
+                UiText.trim(11.5F, FACE_SEMIBOLD, module.metadata().name(), titleW),
+                titleX, p.y + 11.0F, UiTheme.text());
+
+            String desc = module.metadata().description();
+            if (desc != null && !desc.isEmpty()) {
+                AetherFont.draw(8.0F, Face.REGULAR,
+                    UiText.trim(8.0F, Face.REGULAR, desc, p.w - PANEL_PAD * 2.0F),
+                    p.x + PANEL_PAD, p.y + 29.0F, UiTheme.textSoft());
+            }
+
+            // Action bar: Reset defaults, Star, Copy, Paste
+            float actY = p.y + PANEL_HEADER_H - 12.0F;
+            Rect resetBox = panelResetRect(p, actY);
+            boolean resetHot = resetBox.contains(mx, my);
+            UiCanvas.roundRect(resetBox.x, resetBox.y, resetBox.w, resetBox.h, 4.0F,
+                resetHot ? UiTheme.cardHover() : UiTheme.card());
+            UiCanvas.outline(resetBox.x, resetBox.y, resetBox.w, resetBox.h, 4.0F, UiTheme.border(), 1.0F);
+            AetherFont.drawCentered(7.5F, FACE_MEDIUM, "Reset defaults", resetBox.x,
+                resetBox.y + (resetBox.h - AetherFont.height(7.5F)) / 2.0F, resetBox.w,
+                resetHot ? UiTheme.text() : UiTheme.textSoft());
+
+            boolean starred = client.preferences().isFavorite(module.metadata().id());
+            Rect starBox = panelActionRect(p, actY, 0);
+            AetherFont.drawIcon(UiIcon.STAR, 10.0F, starBox.x + 3.0F, starBox.y + 3.0F,
+                starred ? UiTheme.accent() : (starBox.contains(mx, my) ? UiTheme.text() : UiTheme.textFaint()));
+
+            Rect copyBox = panelActionRect(p, actY, 1);
+            AetherFont.drawIcon(UiIcon.FOLDER, 10.0F, copyBox.x + 3.0F, copyBox.y + 3.0F,
+                copyBox.contains(mx, my) ? UiTheme.text() : UiTheme.textFaint());
+
+            Rect pasteBox = panelActionRect(p, actY, 2);
+            boolean canPaste = clipboard != null && !clipboard.isEmpty();
+            AetherFont.drawIcon(UiIcon.ADD, 10.0F, pasteBox.x + 3.0F, pasteBox.y + 3.0F,
+                canPaste ? (pasteBox.contains(mx, my) ? UiTheme.accent() : UiTheme.textSoft()) : UiTheme.textFaint());
+
+            String notice = flash.message();
+            if (notice != null) {
+                AetherFont.draw(7.5F, FACE_MEDIUM, notice, resetBox.right() + 6.0F, actY + 4.0F, UiTheme.success());
+            }
+
+            float cursorY = actY + PANEL_ACTION_H + 8.0F;
+            UiCanvas.roundRect(p.x + PANEL_PAD, cursorY - 4.0F, p.w - PANEL_PAD * 2.0F, 1.0F, 0.0F, UiTheme.border());
+
+            // Live preview (when meaningful for this module)
+            if (ModulePreviewRenderer.supports(module)) {
+                ModulePreviewRenderer.draw(module, schema, p.x + PANEL_PAD, cursorY,
+                    p.w - PANEL_PAD * 2.0F, ModulePreviewRenderer.PREVIEW_H);
+                cursorY += ModulePreviewRenderer.PREVIEW_H + 8.0F;
+            }
+
+            // Schema-driven OptionPanel body
+            float bodyH = Math.max(40.0F, p.bottom() - cursorY - 6.0F);
+            OptionPanel.Layout layout = panel.layout(schema, p.x + 2.0F, cursorY - panelScroll, p.w - 4.0F);
+            panelMaxScroll = Math.max(0.0F, layout.height - bodyH);
+            UiCanvas.scissor(p.x + 2.0F, cursorY, p.w - 4.0F, bodyH);
+            try {
+                panel.draw(schema, layout, cursorY, bodyH, mx, my);
+            } finally {
+                UiCanvas.clearScissor();
             }
         } finally {
             UiCanvas.clearScissor();
         }
-        if (layout.rows.isEmpty()) {
-            AetherFont.drawCentered(9.0F, "This module has no options.", px, top + 24.0F, pw,
-                UiTheme.textFaint());
-        }
     }
 
-    private void drawAction(Action action, float px, float py, float pw, boolean active,
-                            double mx, double my) {
-        Rect rect = actionRect(px, py, pw, action);
-        AetherFont.drawIcon(action.icon, 11.0F, rect.x, rect.y + 4.0F,
-            active ? UiTheme.accent() : rect.contains(mx, my) ? UiTheme.text() : UiTheme.textSoft());
+    private void drawTooltip(String text, float x, float y) {
+        float maxW = 190.0F;
+        String shown = AetherFont.trim(8.0F, text, (int) maxW);
+        float tw = AetherFont.width(8.0F, shown) + 14.0F;
+        float th = 18.0F;
+        float tx = Math.min(x, screen.windowX() + screen.windowW() - tw - 8.0F);
+        float ty = Math.min(y, screen.windowY() + screen.windowH() - th - 8.0F);
+        UiCanvas.roundRect(tx, ty, tw, th, 4.0F, UiTheme.sheet());
+        UiCanvas.outline(tx, ty, tw, th, 4.0F, UiTheme.border(), 1.0F);
+        AetherFont.draw(8.0F, shown, tx + 7.0F, ty + (th - AetherFont.height(8.0F)) / 2.0F, UiTheme.text());
     }
 
-    private void drawOption(ConfigSchema schema, OptionRow row, float px, float pw, double mx, double my) {
-        Property property = row.property;
-        if (row.row.contains(mx, my)) {
-            UiCanvas.roundRect(row.row.x, row.row.y, row.row.w, row.row.h, 6.0F,
-                UiTheme.withAlpha(UiTheme.card(), 200));
-        }
-        if (row.marker != null) {
-            UiCanvas.circle(px + 8.0F, row.row.y + 11.0F, 2.0F, UiTheme.accent());
-        }
-        AetherFont.draw(9.0F, FACE, trimmed(9.0F, property.label(), pw - 200.0F),
-            px + 15.0F, row.row.y + 5.0F, UiTheme.text());
-        if (!property.description().isEmpty()) {
-            AetherFont.draw(6.8F, trimmed(6.8F, property.description(), pw - 200.0F),
-                px + 15.0F, row.row.y + 18.0F, UiTheme.textFaint());
-        }
-        if (row.marker != null) {
-            AetherFont.drawIcon(UiIcon.REFRESH, 9.0F, row.marker.x + 3.0F, row.marker.y + 1.0F,
-                row.marker.contains(mx, my) ? UiTheme.text() : UiTheme.textFaint());
-        }
-        drawControl(schema, property, row.control, mx, my);
+    /* ── hitboxes ───────────────────────────────────────────────────────── */
+
+    private static Rect toggleRect(Rect card) {
+        float tw = UiToggle.TRACK_W * 0.85F;
+        float th = UiToggle.TRACK_H * 0.85F;
+        return new Rect(card.x + card.w - CARD_PAD - tw, card.y + CARD_PAD, tw, th);
     }
 
-    private void drawControl(ConfigSchema schema, Property property, Rect control, double mx, double my) {
-        String moduleId = schema.id();
-        String key = moduleId + "|" + property.id();
-        switch (property.type()) {
-            case BOOLEAN: {
-                boolean on = Boolean.TRUE.equals(property.value());
-                toggleControl.update(on);
-                toggleControl.draw(control.x, control.y, 0.8F, on, control.contains(mx, my));
-                break;
-            }
-            case INTEGER:
-            case RANGE:
-            case NUMBER_FIELD: {
-                if (property.isBounded()) {
-                    UiSlider slider = sliderFor(moduleId, key, property);
-                    slider.draw(control.x, control.y, control.w, mx, my);
-                    if (slider.dragging()) {
-                        draggingSlider = slider;
-                        draggingX = control.x;
-                        draggingW = control.w;
-                    }
-                } else {
-                    numberFor(moduleId, key, property).draw(control.x, control.y, mx, my);
-                }
-                break;
-            }
-            case TEXT: {
-                textFor(moduleId, key, property).draw(control.x, control.y, mx, my);
-                break;
-            }
-            case CHOICE: {
-                comboFor(moduleId, key, property).draw(control.x, control.y, mx, my);
-                break;
-            }
-            case KEYBIND: {
-                boolean capturing = property.id().equals(capturePropertyId);
-                keybindFor(moduleId, key, property).draw(control.x, control.y, capturing, mx, my);
-                break;
-            }
-            case COLOR: {
-                int color = intValue(property.value(), 0xFFFFFFFF);
-                boolean open = property.id().equals(pickerPropertyId);
-                boolean hot = control.contains(mx, my);
-                UiCanvas.roundRect(control.x, control.y, control.w, control.h, 4.0F, color);
-                UiCanvas.outline(control.x, control.y, control.w, control.h, 4.0F,
-                    open ? UiTheme.withAlpha(UiTheme.accent(), 220)
-                        : hot ? UiTheme.textSoft() : UiTheme.edge(), 1.0F);
-                if (open) {
-                    drawPicker(control, property, mx, my);
-                }
-                break;
-            }
-            default: {
-                // Kinds without a dedicated editor (lists, file paths) name their editor instead of
-                // pretending to edit the value.
-                AetherFont.drawRight(7.5F, FACE, property.type().control(), control.x + control.w,
-                    control.y, UiTheme.textFaint());
-                break;
-            }
-        }
+    private static Rect gearRect(Rect card) {
+        return new Rect(card.x + card.w - CARD_PAD - 15.0F, card.y + card.h - 21.0F, 15.0F, 15.0F);
     }
 
-    /* ── the colour picker ──────────────────────────────────────────────── */
-
-    /** The colour popover box, anchored under its swatch. */
-    private static Rect pickerBox(Rect swatch) {
-        return new Rect(swatch.x - 46.0F, swatch.y + 24.0F, 100.0F, 100.0F);
+    private static Rect panelCloseRect(Rect p) {
+        return new Rect(p.x + PANEL_PAD - 2.0F, p.y + 10.0F, 16.0F, 16.0F);
     }
 
-    private void drawPicker(Rect swatch, Property property, double mx, double my) {
-        Rect box = pickerBox(swatch);
-        Rect strip = Picker.hueStrip(box);
-        int color = intValue(property.value(), 0xFFFFFFFF);
-        float hue = hueOf(color);
-        int hueColor = java.awt.Color.HSBtoRGB(hue, 1.0F, 1.0F) | 0xFF000000;
-
-        UiCanvas.roundRect(box.x - 8.0F, box.y - 8.0F, box.w + 28.0F, box.h + 16.0F, 8.0F,
-            UiTheme.withAlpha(0x101116, 250));
-        UiCanvas.scissor(box.x, box.y, box.w, box.h);
-        UiCanvas.gradientRoundRect(box.x, box.y, box.w, box.h, 0.0F, hueColor, 0xFFFFFFFF);
-        UiCanvas.gradientRoundRect(box.x, box.y, box.w, box.h, 0.0F, 0x00000000, 0xFF000000);
-        UiCanvas.clearScissor();
-
-        int[] stops = {0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF, 0xFFFF0000};
-        float bandH = box.h / 6.0F;
-        for (int i = 0; i < 6; i++) {
-            UiCanvas.gradientRoundRect(strip.x, box.y + i * bandH, strip.w, bandH + 0.5F, 0.0F,
-                stops[i], stops[i + 1]);
-        }
-        float[] hsv = new float[3];
-        java.awt.Color.RGBtoHSB((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF, hsv);
-        float markerX = box.x + hsv[1] * box.w;
-        float markerY = box.y + (1.0F - hsv[2]) * box.h;
-        UiCanvas.circle(markerX, markerY, 3.0F, 0xFFFFFFFF);
-        UiCanvas.circle(markerX, markerY, 2.0F, color);
-        UiCanvas.roundRect(strip.x - 2.0F, box.y + hue * box.h - 1.5F, strip.w + 4.0F, 3.0F, 1.5F,
-            0xFFFFFFFF);
-
-        picker.update(box, property, hue, mx, my);
+    private static Rect panelToggleRect(Rect p) {
+        float tw = UiToggle.TRACK_W * 0.85F;
+        float th = UiToggle.TRACK_H * 0.85F;
+        return new Rect(p.x + p.w - PANEL_PAD - tw, p.y + 11.0F, tw, th);
     }
 
-    private static final class Picker {
-        private boolean pickingSv;
-        private boolean pickingHue;
-        private float hue = 1.0F;
-        private Property bound;
-
-        /** The saturation/value square: the whole box. */
-        static Rect svArea(Rect box) {
-            return box;
-        }
-
-        /** The hue strip to the right of the square. */
-        static Rect hueStrip(Rect box) {
-            return new Rect(box.x + box.w + 6.0F, box.y, 12.0F, box.h);
-        }
-
-        void update(Rect box, Property property, float currentHue, double mx, double my) {
-            this.bound = property;
-            this.hue = currentHue;
-            if (!org.lwjgl.input.Mouse.isButtonDown(0)) {
-                pickingSv = false;
-                pickingHue = false;
-                return;
-            }
-            if (pickingSv && svArea(box).contains(mx, my)) {
-                float s = (float) ((mx - box.x) / box.w);
-                float v = (float) (1.0D - (my - box.y) / box.h);
-                int picked = java.awt.Color.HSBtoRGB(hue, Math.max(0.02F, s), Math.max(0.02F, v));
-                bound.set(Integer.valueOf(picked | 0xFF000000));
-            } else if (pickingHue && hueStrip(box).contains(mx, my)) {
-                this.hue = (float) ((my - box.y) / box.h);
-                int current = intValue(bound.value(), 0xFFFFFFFF);
-                float[] hsv = new float[3];
-                java.awt.Color.RGBtoHSB((current >> 16) & 0xFF, (current >> 8) & 0xFF, current & 0xFF, hsv);
-                int picked = java.awt.Color.HSBtoRGB(hue, Math.max(0.15F, hsv[1]), Math.max(0.15F, hsv[2]));
-                bound.set(Integer.valueOf(picked | 0xFF000000));
-            }
-        }
-
-        boolean click(Rect box, double mx, double my) {
-            if (svArea(box).contains(mx, my)) {
-                pickingSv = true;
-                return true;
-            }
-            if (hueStrip(box).contains(mx, my)) {
-                pickingHue = true;
-                return true;
-            }
-            return false;
-        }
+    private static Rect panelResetRect(Rect p, float y) {
+        return new Rect(p.x + PANEL_PAD, y, 76.0F, 17.0F);
     }
 
-    /* ── layout: one pass, consumed by drawing and by input ─────────────── */
-
-    /** A rectangle in menu units. */
-    private static final class Rect {
-        final float x;
-        final float y;
-        final float w;
-        final float h;
-
-        Rect(float x, float y, float w, float h) {
-            this.x = x;
-            this.y = y;
-            this.w = w;
-            this.h = h;
-        }
-
-        boolean contains(double mx, double my) {
-            return inside(mx, my, this.x, this.y, this.w, this.h);
-        }
-    }
-
-    /** One chip in either chip row, with the destination it selects. */
-    private static final class Chip {
-        final String label;
-        final Rect rect;
-        final ModuleCategory category;
-        final Filter filter;
-
-        Chip(String label, Rect rect, ModuleCategory category, Filter filter) {
-            this.label = label;
-            this.rect = rect;
-            this.category = category;
-            this.filter = filter;
-        }
-    }
-
-    /** One laid-out option row: a section header when {@code section} is set, otherwise an editor. */
-    private static final class OptionRow {
-        final Property property;
-        final String section;
-        final Rect row;
-        final Rect headerRule;
-        final Rect marker;
-        final Rect control;
-
-        OptionRow(Property property, String section, Rect row, Rect headerRule, Rect marker, Rect control) {
-            this.property = property;
-            this.section = section;
-            this.row = row;
-            this.headerRule = headerRule;
-            this.marker = marker;
-            this.control = control;
-        }
-    }
-
-    /** A module's whole options page, laid out once per frame. */
-    private static final class OptionsLayout {
-        final List<OptionRow> rows;
-        final float height;
-
-        OptionsLayout(List<OptionRow> rows, float height) {
-            this.rows = rows;
-            this.height = height;
-        }
-    }
-
-    /** The enable switch zone on a card. */
-    private static Rect switchRect(Rect card) {
-        return new Rect(card.x + card.w - 46.0F, card.y + 7.0F, 44.0F, 22.0F);
-    }
-
-    /** The favourite star zone on a card. */
-    private static Rect starRect(Rect card) {
-        return new Rect(card.x + card.w - 32.0F, card.y + card.h - 27.0F, 20.0F, 20.0F);
-    }
-
-    /** Header action button, right to left in {@link Action} order. */
-    private static Rect actionRect(float px, float py, float pw, Action action) {
-        return new Rect(px + pw - 30.0F - action.ordinal() * 24.0F, py + 7.0F, 18.0F, 18.0F);
-    }
-
-    /**
-     * Lays a module's options out once: section headers, row boxes, reset markers and editor boxes.
-     * Drawing and clicking both iterate the result, so a geometry change cannot move a control
-     * without moving its hit zone.
-     */
-    private OptionsLayout layoutOptions(ConfigSchema schema, float px, float pw) {
-        float right = px + pw - 14.0F;
-        float top = contentY() + 6.0F + 38.0F - scroll;
-        List<OptionRow> rows = new ArrayList<OptionRow>();
-        float y = top;
-        String section = null;
-        for (Property property : schema.ordered()) {
-            if (!property.section().isEmpty() && !property.section().equals(section)) {
-                section = property.section();
-                rows.add(new OptionRow(property, section,
-                    new Rect(px + 10.0F, y, pw - 20.0F, SECTION_H),
-                    new Rect(px + 14.0F, y + 15.0F, pw - 28.0F, 1.0F),
-                    null, null));
-                y += SECTION_H;
-            }
-            Rect control = controlRect(property, right, y);
-            Rect marker = property.isDefault() ? null : new Rect(control.x - 20.0F, y + 7.0F, 15.0F, 15.0F);
-            rows.add(new OptionRow(property, null,
-                new Rect(px + 10.0F, y, pw - 20.0F, OPTION_H - 2.0F), null, marker, control));
-            y += OPTION_H;
-        }
-        return new OptionsLayout(rows, y - top + 8.0F);
-    }
-
-    /** The editor box for one property, right-anchored at {@code right}. */
-    private static Rect controlRect(Property property, float right, float ry) {
-        switch (property.type()) {
-            case BOOLEAN:
-                return new Rect(right - 34.0F, ry + 9.0F, 34.0F, FIELD_H);
-            case TEXT:
-                return new Rect(right - TEXT_W, ry + 8.0F, TEXT_W, FIELD_H);
-            case CHOICE:
-                return new Rect(right - UiCombo.WIDTH, ry + 8.0F, UiCombo.WIDTH, FIELD_H);
-            case KEYBIND:
-                return new Rect(right - UiKeybindBox.WIDTH, ry + 8.0F, UiKeybindBox.WIDTH, FIELD_H);
-            case COLOR:
-                return new Rect(right - 18.0F, ry + 9.0F, 18.0F, FIELD_H);
-            case INTEGER:
-            case RANGE:
-            case NUMBER_FIELD:
-                return property.isBounded()
-                    ? new Rect(right - SLIDER_W - SLIDER_GAP, ry + 20.0F, SLIDER_W, 4.0F)
-                    : new Rect(right - NUMBER_W, ry + 8.0F, NUMBER_W, FIELD_H);
-            default:
-                // No editor: the row names the kind of control the property wants instead.
-                return new Rect(right - 60.0F, ry + 11.0F, 60.0F, 10.0F);
-        }
-    }
-
-    /* ── controls (one live instance per option) ────────────────────────── */
-
-    private UiSlider sliderFor(final String moduleId, String key, final Property property) {
-        UiSlider slider = sliders.get(key);
-        if (slider == null) {
-            slider = new UiSlider(property.min(), property.max(), property.step(), "",
-                new UiSlider.Read() {
-                    public double read() {
-                        return numberValue(property.value());
-                    }
-                },
-                new UiSlider.Write() {
-                    public void write(double value) {
-                        applyValue(moduleId, property, numeric(property, value));
-                    }
-                });
-            sliders.put(key, slider);
-        }
-        return slider;
-    }
-
-    private UiCombo comboFor(final String moduleId, String key, final Property property) {
-        UiCombo combo = combos.get(key);
-        if (combo == null) {
-            final List<String> choices = new ArrayList<String>(property.options());
-            combo = new UiCombo(choices, new UiCombo.IntReader() {
-                public int read() {
-                    return choices.indexOf(String.valueOf(property.value()));
-                }
-            }, new UiCombo.IntWriter() {
-                public void write(int index) {
-                    if (index >= 0 && index < choices.size()) {
-                        applyValue(moduleId, property, choices.get(index));
-                    }
-                }
-            });
-            combos.put(key, combo);
-        }
-        return combo;
-    }
-
-    private UiTextBox textFor(final String moduleId, String key, final Property property) {
-        final UiTextBox[] holder = new UiTextBox[1];
-        UiTextBox box = textFields.get(key);
-        if (box == null) {
-            box = new UiTextBox(TEXT_W, FIELD_H, "", new Runnable() {
-                public void run() {
-                    applyValue(moduleId, property, holder[0].text());
-                }
-            });
-            holder[0] = box;
-            box.setText(String.valueOf(property.value()));
-            textFields.put(key, box);
-        }
-        return box;
-    }
-
-    private UiTextBox numberFor(final String moduleId, String key, final Property property) {
-        final UiTextBox[] holder = new UiTextBox[1];
-        UiTextBox box = textFields.get(key);
-        if (box == null) {
-            box = new UiTextBox(NUMBER_W, FIELD_H, "", new Runnable() {
-                public void run() {
-                    try {
-                        double value = Double.parseDouble(holder[0].text().trim());
-                        applyValue(moduleId, property, numeric(property, value));
-                    } catch (NumberFormatException ignored) {
-                        holder[0].setText(String.valueOf(property.value()));
-                    }
-                }
-            });
-            holder[0] = box;
-            box.setText(String.valueOf(property.value()));
-            textFields.put(key, box);
-        }
-        return box;
-    }
-
-    private UiKeybindBox keybindFor(final String moduleId, String key, final Property property) {
-        UiKeybindBox box = keybinds.get(key);
-        if (box == null) {
-            box = new UiKeybindBox(new UiKeybindBox.KeyReader() {
-                public int keyCode() {
-                    return intValue(property.value(), 0);
-                }
-            }, new Runnable() {
-                public void run() {
-                    capturePropertyId = property.id();
-                    client.input().capturingKey(true);
-                }
-            });
-            keybinds.put(key, box);
-        }
-        return box;
-    }
-
-    private void applyValue(String moduleId, Property property, Object value) {
-        try {
-            if (client.config().set(moduleId, property.id(), value)) {
-                saveQuietly();
-            }
-        } catch (IllegalArgumentException rejected) {
-            showNotice(rejected.getMessage());
-        }
-    }
-
-    private void showNotice(String message) {
-        this.notice = message;
-        this.noticeUntil = System.currentTimeMillis() + NOTICE_MS;
-    }
-
-    private void saveQuietly() {
-        try {
-            client.save();
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void endCapture() {
-        if (capturePropertyId != null) {
-            capturePropertyId = null;
-            client.input().capturingKey(false);
-        }
-    }
-
-    private void closeDetail() {
-        endCapture();
-        openModuleId = null;
-        detailFade = 0.0F;
-        resetOptionState();
-    }
-
-    /* ── header extras ──────────────────────────────────────────────────── */
-
-    @Override
-    public void drawHeaderExtras(double mx, double my) {
-        if (hasSearch()) {
-            searchBox.draw(contentX() + contentW() - 175.0F, windowY() + 6.5F, mx, my);
-        }
-    }
-
-    @Override
-    public boolean clickHeaderExtras(double mx, double my, int button) {
-        if (!hasSearch()) {
-            return false;
-        }
-        return searchBox.click(contentX() + contentW() - 175.0F, windowY() + 6.5F, mx, my, button);
-    }
-
-    @Override
-    public boolean keyHeaderExtras(char typedChar, int keyCode) {
-        return hasSearch() && searchBox.key(typedChar, keyCode);
-    }
-
-    @Override
-    public boolean capturesKeyboard() {
-        if (searchBox.focused() || capturePropertyId != null) {
-            return true;
-        }
-        for (UiTextBox box : textFields.values()) {
-            if (box.focused()) {
-                return true;
-            }
-        }
-        return false;
+    private static Rect panelActionRect(Rect p, float y, int slotFromRight) {
+        return new Rect(p.x + p.w - PANEL_PAD - 16.0F - slotFromRight * 20.0F, y, 16.0F, 16.0F);
     }
 
     /* ── input ──────────────────────────────────────────────────────────── */
 
     @Override
-    public boolean click(double mx, double my, int button) {
-        if (openModuleId != null && detailFade > 0.5F) {
-            return clickDetail(mx, my, button);
+    public boolean clickHeaderExtras(double mx, double my, int button) {
+        Rect sr = searchRect();
+        if (searchBox.click(sr.x, sr.y, mx, my, button)) {
+            return true;
         }
-        return clickBrowser(mx, my, button);
+        return false;
     }
 
-    private boolean clickBrowser(double mx, double my, int button) {
-        if (button != 0) {
-            return true;
+    @Override
+    public boolean keyHeaderExtras(char typedChar, int keyCode) {
+        return searchBox.key(typedChar, keyCode);
+    }
+
+    @Override
+    public boolean capturesKeyboard() {
+        return searchBox.focused() || panel.capturesKeyboard();
+    }
+
+    @Override
+    public boolean click(double mx, double my, int button) {
+        if (searchRect().contains(mx, my)) {
+            return searchBox.click(searchRect().x, searchRect().y, mx, my, button);
         }
-        for (Chip chip : categoryChips()) {
-            if (chip.rect.contains(mx, my)) {
-                category = chip.category;
+        searchBox.clickOutside(mx, my);
+
+        if (openModuleId != null && panelAnim > 0.5F) {
+            Rect p = panelRect();
+            if (p.contains(mx, my)) {
+                return clickPanel(p, mx, my, button);
+            }
+            if (!isDocked()) {
+                closePanel();
+                return true;
+            }
+        }
+
+        if (button == 0) {
+            if (sortRect().contains(mx, my)) {
+                sort = sort.next();
+                refresh();
+                return true;
+            }
+            if (filterRect().contains(mx, my)) {
+                Filter[] vals = Filter.values();
+                filter = vals[(filter.ordinal() + 1) % vals.length];
                 refresh();
                 return true;
             }
         }
-        for (Chip chip : stateChips()) {
-            if (chip.rect.contains(mx, my)) {
-                filter = chip.filter;
-                refresh();
-                return true;
-            }
-        }
-        if (sortRect().contains(mx, my)) {
-            sort = sort == Sort.NAME ? Sort.ENABLED_FIRST : Sort.NAME;
-            refresh();
+
+        float top = listTopY();
+        float h = listHeight();
+        if (my < top || my > top + h) {
             return true;
         }
+
         for (int i = 0; i < visible.size(); i++) {
             Rect card = cardRect(i);
-            if (!card.contains(mx, my)) {
+            if (card.bottom() < top || card.y > top + h || !card.contains(mx, my)) {
                 continue;
             }
             ClientModule module = visible.get(i);
-            if (switchRect(card).contains(mx, my)) {
-                client.modules().setEnabled(module.metadata().id(),
-                    module.state() != ModuleState.ENABLED);
-                client.config().pull(module.metadata().id());
-                saveQuietly();
+            String id = module.metadata().id();
+            if (button == 1) {
+                openModule(id);
                 return true;
             }
-            if (starRect(card).contains(mx, my)) {
-                client.preferences().toggleFavorite(module.metadata().id());
-                saveQuietly();
-                refresh();
+            if (button == 0) {
+                if (toggleRect(card).contains(mx, my)) {
+                    toggleModule(id);
+                    return true;
+                }
+                if (client.config().optionCount(id) > 0) {
+                    openModule(id);
+                    return true;
+                }
+                toggleModule(id);
                 return true;
             }
-            openModule(module.metadata().id());
-            return true;
         }
         return true;
     }
 
-    private void runAction(Action action, ClientModule module) {
-        String moduleId = module.metadata().id();
-        switch (action) {
-            case RESET: {
-                int reset = client.config().resetModule(moduleId);
-                saveQuietly();
-                showNotice(reset == 0 ? "Nothing to reset" : "Reset " + reset + " options");
-                break;
-            }
-            case PASTE: {
-                int applied = client.config().pasteModule(moduleId, clipboard);
-                saveQuietly();
-                showNotice(clipboard == null ? "Clipboard empty" : "Pasted " + applied + " options");
-                break;
-            }
-            case COPY:
-                clipboard = client.config().copyModule(moduleId);
-                clipboardModule = module.metadata().name();
-                showNotice("Copied " + clipboard.size() + " options from " + clipboardModule);
-                break;
-            case STAR:
-                client.preferences().toggleFavorite(moduleId);
-                saveQuietly();
-                break;
-            default:
-                break;
-        }
-    }
-
-    /** Clears everything the options page owns; entries from a previous module are never reused. */
-    private void resetOptionState() {
-        scroll = 0.0F;
-        scrollTarget = 0.0F;
-        pickerPropertyId = null;
-        sliders.clear();
-        combos.clear();
-        textFields.clear();
-        keybinds.clear();
-    }
-
-    private void openModule(String moduleId) {
-        endCapture();
-        openModuleId = moduleId;
-        detailFade = 0.0F;
-        resetOptionState();
-        searchBox.setFocused(false);
-        client.config().pull(moduleId);
-    }
-
-    private boolean clickDetail(double mx, double my, int button) {
+    private boolean clickPanel(Rect p, double mx, double my, int button) {
         ClientModule module = openModule();
         ConfigSchema schema = openSchema();
         if (module == null || schema == null) {
-            closeDetail();
+            closePanel();
             return true;
         }
-        float px = innerX();
-        float py = contentY() + 6.0F;
-        float pw = innerW();
-        float ph = contentH() - 12.0F;
-
-        if (button == 0 && new Rect(px + 8.0F, py + 8.0F, 18.0F, 18.0F).contains(mx, my)) {
-            stepBack();
-            return true;
-        }
-        // Header actions.
+        String id = module.metadata().id();
         if (button == 0) {
-            for (Action action : Action.values()) {
-                if (actionRect(px, py, pw, action).contains(mx, my)) {
-                    runAction(action, module);
-                    return true;
-                }
+            if (panelCloseRect(p).contains(mx, my)) {
+                closePanel();
+                return true;
             }
-        }
-
-        OptionsLayout layout = layoutOptions(schema, px, pw);
-
-        // The colour popover covers the options while open.
-        if (pickerPropertyId != null) {
-            for (OptionRow row : layout.rows) {
-                if (row.section != null || !row.property.id().equals(pickerPropertyId)) {
-                    continue;
-                }
-                if (picker.click(pickerBox(row.control), mx, my)) {
-                    saveQuietly();
-                    return true;
-                }
-                if (button == 0) {
-                    pickerPropertyId = null;
-                    saveQuietly();
-                    return true;
-                }
+            if (panelToggleRect(p).contains(mx, my)) {
+                toggleModule(id);
+                return true;
             }
-        }
-
-        String moduleId = module.metadata().id();
-        for (OptionRow row : layout.rows) {
-            if (row.section != null || row.row.y + OPTION_H < py + 38.0F || row.row.y > py + ph) {
-                continue;
+            float actY = p.y + PANEL_HEADER_H - 12.0F;
+            if (panelResetRect(p, actY).contains(mx, my)) {
+                int reset = client.config().resetModule(id);
+                saveQuietly();
+                flash.show(reset == 0 ? "Already default" : "Reset " + reset + " options");
+                return true;
             }
-            Property property = row.property;
-            if (button == 0 && row.marker != null && row.marker.contains(mx, my)) {
-                client.config().reset(moduleId, property.id());
-                client.config().pull(moduleId);
+            if (panelActionRect(p, actY, 0).contains(mx, my)) {
+                client.preferences().toggleFavorite(id);
                 saveQuietly();
                 return true;
             }
-            String key = moduleId + "|" + property.id();
-            switch (property.type()) {
-                case BOOLEAN:
-                    if (button == 0 && row.control.contains(mx, my)) {
-                        applyValue(moduleId, property, Boolean.valueOf(!Boolean.TRUE.equals(property.value())));
-                        return true;
-                    }
-                    break;
-                case INTEGER:
-                case RANGE:
-                case NUMBER_FIELD:
-                    if (property.isBounded()) {
-                        UiSlider slider = sliderFor(moduleId, key, property);
-                        if (slider.click(row.control.x, row.control.y, row.control.w, mx, my, button)) {
-                            draggingSlider = slider;
-                            draggingX = row.control.x;
-                            draggingW = row.control.w;
-                            return true;
-                        }
-                    } else if (numberFor(moduleId, key, property)
-                        .click(row.control.x, row.control.y, mx, my, button)) {
-                        return true;
-                    }
-                    break;
-                case TEXT:
-                    if (textFor(moduleId, key, property).click(row.control.x, row.control.y, mx, my, button)) {
-                        return true;
-                    }
-                    break;
-                case CHOICE:
-                    if (comboFor(moduleId, key, property).click(row.control.x, row.control.y, mx, my, button)) {
-                        saveQuietly();
-                        return true;
-                    }
-                    break;
-                case KEYBIND:
-                    if (keybindFor(moduleId, key, property).click(row.control.x, row.control.y, mx, my, button)) {
-                        return true;
-                    }
-                    break;
-                case COLOR:
-                    if (button == 0 && row.control.contains(mx, my)) {
-                        pickerPropertyId = property.id().equals(pickerPropertyId) ? null : property.id();
-                        return true;
-                    }
-                    break;
-                default:
-                    break;
+            if (panelActionRect(p, actY, 1).contains(mx, my)) {
+                clipboard = client.config().copyModule(id);
+                flash.show("Copied " + clipboard.size() + " options");
+                return true;
+            }
+            if (panelActionRect(p, actY, 2).contains(mx, my)) {
+                int applied = client.config().pasteModule(id, clipboard);
+                saveQuietly();
+                flash.show(clipboard == null ? "Clipboard empty" : "Pasted " + applied + " options");
+                return true;
             }
         }
-        for (UiTextBox box : textFields.values()) {
-            box.clickOutside();
+
+        float cursorY = p.y + PANEL_HEADER_H - 12.0F + PANEL_ACTION_H + 8.0F;
+        if (ModulePreviewRenderer.supports(module)) {
+            cursorY += ModulePreviewRenderer.PREVIEW_H + 8.0F;
         }
+        float bodyH = Math.max(40.0F, p.bottom() - cursorY - 6.0F);
+        OptionPanel.Layout layout = panel.layout(schema, p.x + 2.0F, cursorY - panelScroll, p.w - 4.0F);
+        panel.click(schema, layout, cursorY, bodyH, mx, my, button);
         return true;
+    }
+
+    @Override
+    public void onWheel(double mx, double my, int delta) {
+        if (openModuleId != null && panelAnim > 0.5F && panelRect().contains(mx, my)) {
+            panelScrollTarget = Math.max(0.0F, Math.min(panelMaxScroll, panelScrollTarget - delta * 22.0F));
+            return;
+        }
+        super.onWheel(mx, my, delta);
     }
 
     @Override
     public void release(double mx, double my, int button) {
-        if (draggingSlider != null) {
-            draggingSlider.drag(draggingX, draggingW, mx, false);
-            draggingSlider = null;
-            saveQuietly();
-        }
-        if (pickerPropertyId != null) {
-            saveQuietly();
-        }
+        panel.release(mx);
     }
 
     @Override
     public boolean key(char typedChar, int keyCode) {
-        if (capturePropertyId != null) {
-            ConfigSchema schema = openSchema();
-            if (keyCode != 1 && schema != null) {
-                Property property = schema.find(capturePropertyId);
-                if (property != null) {
-                    applyValue(schema.id(), property, Integer.valueOf(keyCode));
-                }
-            }
-            endCapture();
+        ConfigSchema schema = openSchema();
+        if (schema != null && panel.key(schema, typedChar, keyCode)) {
             return true;
         }
-        if (openModuleId != null) {
-            for (UiTextBox box : textFields.values()) {
-                if (box.key(typedChar, keyCode)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-        // Typing on the browser refocuses the search field, like the reference.
         if (!searchBox.focused() && typedChar >= 32 && typedChar < 127) {
             searchBox.setFocused(true);
+            searchBox.key(typedChar, keyCode);
+            return true;
         }
         return false;
     }
 
     @Override
     public boolean stepBack() {
-        if (capturePropertyId != null) {
-            endCapture();
-            return true;
-        }
-        if (pickerPropertyId != null) {
-            pickerPropertyId = null;
-            saveQuietly();
+        if (panel.stepBack()) {
             return true;
         }
         if (openModuleId != null) {
-            closeDetail();
-            refresh();
+            closePanel();
             return true;
         }
         if (searchBox.focused()) {
@@ -1360,62 +894,35 @@ public final class ModsCategory extends MenuCategory {
         return false;
     }
 
-    /* ── helpers ────────────────────────────────────────────────────────── */
-
-    private static boolean inside(double mx, double my, float x, float y, float w, float h) {
-        return mx >= x && mx < x + w && my >= y && my < y + h;
+    private void toggleModule(String id) {
+        ClientModule m = client.modules().get(id);
+        client.modules().setEnabled(id, m.state() != ModuleState.ENABLED);
+        client.preferences().markModified(id);
+        client.config().pull(id);
+        saveQuietly();
     }
 
-    private static int intValue(Object value, int fallback) {
-        return value instanceof Number ? ((Number) value).intValue() : fallback;
-    }
-
-    private static double numberValue(Object value) {
-        return value instanceof Number ? ((Number) value).doubleValue() : 0.0D;
-    }
-
-    /** Writes a number in the property's own storage type, so a float setting stays a float. */
-    private static Object numeric(Property property, double value) {
-        switch (property.type()) {
-            case INTEGER:
-            case LONG:
-                return Integer.valueOf((int) Math.round(value));
-            default:
-                return Double.valueOf(value);
+    private void openModule(String moduleId) {
+        if (moduleId.equals(openModuleId)) {
+            return;
         }
+        openModuleId = moduleId;
+        panelScroll = 0.0F;
+        panelScrollTarget = 0.0F;
+        panel.dispose();
+        searchBox.setFocused(false);
+        client.config().pull(moduleId);
     }
 
-    private static float hueOf(int argb) {
-        float[] hsv = new float[3];
-        java.awt.Color.RGBtoHSB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, hsv);
-        return hsv[0];
+    private void closePanel() {
+        openModuleId = null;
+        panelScroll = 0.0F;
+        panelScrollTarget = 0.0F;
+        panel.dispose();
     }
 
-    private static String categoryLabel(ModuleCategory category) {
-        switch (category) {
-            case GENERAL: return "General";
-            case PERFORMANCE: return "Performance";
-            case GRAPHICS: return "Graphics";
-            case RENDER: return "Render";
-            case INTERFACE: return "Interface";
-            case MOVEMENT: return "Movement";
-            case AUDIO: return "Audio";
-            case HUD: return "HUD";
-            case PVP: return "PvP";
-            case COSMETICS: return "Cosmetics";
-            case ACCESSIBILITY: return "Accessibility";
-            case THEMES: return "Themes";
-            default: return category.name();
-        }
-    }
+    /* ── entry points & debug hooks ─────────────────────────────────────── */
 
-    /* ── entry points ───────────────────────────────────────────────────── */
-
-    /**
-     * Opens one module's options by id - the destination the Ctrl+K palette uses.
-     *
-     * @return true when the module exists, false when the id is unknown
-     */
     public boolean openSettings(String moduleId) {
         ClientModule module = client.modules().get(moduleId);
         if (module == null || !module.metadata().userFacing()) {
@@ -1426,9 +933,6 @@ public final class ModsCategory extends MenuCategory {
         return true;
     }
 
-    /* ── headless test / visual-debug hooks ─────────────────────────────── */
-
-    /** Preselects a module category chip (the theme selector's entry point). */
     public void focusCategory(ModuleCategory category) {
         this.category = category;
         refresh();
@@ -1442,7 +946,7 @@ public final class ModsCategory extends MenuCategory {
     public void debugSelectCategory(String label) {
         List<ModuleCategory> categories = client.modules().userVisibleCategories();
         for (int i = 0; i < categories.size(); i++) {
-            if (categoryLabel(categories.get(i)).equalsIgnoreCase(label)) {
+            if (categories.get(i).label().equalsIgnoreCase(label)) {
                 category = categories.get(i);
                 refresh();
                 return;
@@ -1456,14 +960,10 @@ public final class ModsCategory extends MenuCategory {
 
     public void debugToggleFirst() {
         if (!visible.isEmpty()) {
-            ClientModule module = visible.get(0);
-            client.modules().setEnabled(module.metadata().id(), module.state() != ModuleState.ENABLED);
-            client.config().pull(module.metadata().id());
-            saveQuietly();
+            toggleModule(visible.get(0).metadata().id());
         }
     }
 
-    /** Stars the first card and shows the Starred filter - the screenshot walker's star state. */
     public void debugStarFirst() {
         if (!visible.isEmpty()) {
             String id = visible.get(0).metadata().id();
@@ -1476,7 +976,6 @@ public final class ModsCategory extends MenuCategory {
         }
     }
 
-    /** Drops the Starred filter so the walker can open a card's options afterwards. */
     public void debugShowAll() {
         filter = Filter.ALL;
         refresh();
@@ -1494,6 +993,6 @@ public final class ModsCategory extends MenuCategory {
 
     @Override
     public void dispose() {
-        endCapture();
+        panel.dispose();
     }
 }

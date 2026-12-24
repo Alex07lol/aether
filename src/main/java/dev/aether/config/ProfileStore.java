@@ -297,6 +297,32 @@ public final class ProfileStore {
         return snapshot == null ? Collections.<String, String>emptyMap() : snapshot;
     }
 
+    /**
+     * Computes which keys a profile would change relative to {@code current}.
+     * <p>
+     * Returns null when the profile does not exist. Otherwise returns a map of the keys
+     * the profile would alter, each mapped to a two-element array {@code [profile value,
+     * current value]}; keys the profile does not touch, or whose values already match,
+     * are omitted. A current value of null means the key is absent from the live state.
+     */
+    public Map<String, String[]> diff(String name, Map<String, String> current) {
+        Map<String, String> snapshot = this.profiles.get(key(name));
+        if (snapshot == null) {
+            return null;
+        }
+        Map<String, String[]> result = new LinkedHashMap<String, String[]>();
+        for (Map.Entry<String, String> entry : snapshot.entrySet()) {
+            String profileValue = entry.getValue();
+            String currentValue = (current == null) ? null : current.get(entry.getKey());
+            String left = profileValue == null ? "" : profileValue;
+            String right = currentValue == null ? "" : currentValue;
+            if (!left.equals(right)) {
+                result.put(entry.getKey(), new String[] { left, right });
+            }
+        }
+        return result;
+    }
+
     /** Applies a stored snapshot through the registry's own config path, if it exists. */
     public boolean applyStored(String name, ModuleRegistry modules) {
         return apply(name, modules);

@@ -34,10 +34,12 @@ public final class HudRegistry {
         private final int defaultY;
         private final float defaultScale;
         private final float defaultOpacity;
+        private final boolean defaultEnabled;
         private boolean locked;
 
         Descriptor(String id, String name, String category, String description,
-                   int defaultX, int defaultY, float defaultScale, float defaultOpacity) {
+                   int defaultX, int defaultY, float defaultScale, float defaultOpacity,
+                   boolean defaultEnabled) {
             this.id = id;
             this.name = name;
             this.category = category;
@@ -46,6 +48,7 @@ public final class HudRegistry {
             this.defaultY = defaultY;
             this.defaultScale = defaultScale;
             this.defaultOpacity = defaultOpacity;
+            this.defaultEnabled = defaultEnabled;
         }
 
         public String id() {
@@ -80,6 +83,11 @@ public final class HudRegistry {
             return defaultOpacity;
         }
 
+        /** Whether the element was drawn when the editor captured its defaults. */
+        public boolean defaultEnabled() {
+            return defaultEnabled;
+        }
+
         /** A locked element is drawn but cannot be dragged until it is unlocked. */
         public boolean locked() {
             return locked;
@@ -111,9 +119,10 @@ public final class HudRegistry {
             ClientModule module = byId.get(element.id());
             String name = module == null ? humanise(element.id()) : module.metadata().name();
             String description = module == null ? "" : module.metadata().description();
-            String category = module == null ? "Internal" : categoryLabel(module.metadata().category());
+            String category = module == null ? "Internal" : module.metadata().category().label();
+            boolean enabled = module == null || module.state() == ClientModule.ModuleState.ENABLED;
             registry.descriptors.put(element.id(), new Descriptor(element.id(), name, category, description,
-                element.x(), element.y(), element.scale(), element.opacity()));
+                element.x(), element.y(), element.scale(), element.opacity(), enabled));
         }
         return registry;
     }
@@ -211,24 +220,5 @@ public final class HudRegistry {
             return id;
         }
         return Character.toUpperCase(words.charAt(0)) + words.substring(1);
-    }
-
-    private static String categoryLabel(ClientModule.ModuleCategory category) {
-        switch (category) {
-            case HUD: return "HUD";
-            case PVP: return "PvP";
-            case PERFORMANCE: return "Performance";
-            case GRAPHICS: return "Graphics";
-            case RENDER: return "Render";
-            case INTERFACE: return "Interface";
-            case COSMETICS: return "Cosmetics";
-            case THEMES: return "Themes";
-            case ACCESSIBILITY: return "Accessibility";
-            case MOVEMENT: return "Movement";
-            case AUDIO: return "Audio";
-            case GENERAL:
-            default:
-                return "General";
-        }
     }
 }

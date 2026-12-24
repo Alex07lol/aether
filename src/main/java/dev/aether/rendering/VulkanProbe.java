@@ -109,11 +109,33 @@ public final class VulkanProbe {
                 : RendererCapabilities.Reason.NATIVE_LIBRARY_MISSING;
             return RendererCapabilities.unavailable(RendererMode.VULKAN, reason, prepared.message());
         }
+        boolean loaded = NativeLoader.loadIntoJvm(prepared.path());
+        if (!loaded) {
+            return RendererCapabilities.unavailable(RendererMode.VULKAN,
+                RendererCapabilities.Reason.NATIVE_LIBRARY_MISSING,
+                "the renderer native library could not be loaded into the JVM");
+        }
+        VulkanNativeBridge.loaded = true;
         if (!loaderPresent()) {
             return RendererCapabilities.unavailable(RendererMode.VULKAN,
                 RendererCapabilities.Reason.VULKAN_LOADER_MISSING, "no Vulkan loader found");
         }
-        return RendererCapabilities.available(RendererMode.VULKAN, "", "",
-            "renderer binary verified; device initialisation happens at launch");
+        int deviceCount = VulkanNativeBridge.probe();
+        if (deviceCount < 0) {
+            return RendererCapabilities.unavailable(RendererMode.VULKAN,
+                RendererCapabilities.Reason.VULKAN_LOADER_MISSING,
+                "the native library could not initialise a Vulkan instance");
+        }
+        if (deviceCount == 0) {
+            return RendererCapabilities.unavailable(RendererMode.VULKAN,
+                RendererCapabilities.Reason.VULKAN_LOADER_MISSING,
+                "no Vulkan device found");
+        }
+        String deviceName = VulkanNativeBridge.deviceName();
+        String version = VulkanNativeBridge.version();
+        return RendererCapabilities.available(RendererMode.VULKAN,
+            deviceName.isEmpty() ? "Vulkan device" : deviceName,
+            version.isEmpty() ? "" : version,
+            "Vulkan native renderer verified; " + deviceCount + " device(s) found");
     }
 }

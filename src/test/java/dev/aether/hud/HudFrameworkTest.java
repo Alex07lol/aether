@@ -182,6 +182,26 @@ public final class HudFrameworkTest {
         HudHistory.Snapshot snapshot = HudHistory.capture(layout);
         TestSupport.assertEquals(1, snapshot.size(), "a snapshot holds every element");
         TestSupport.assertTrue(HudHistory.idsOf(snapshot).contains("fps"), "by id");
+
+        // The editor remembers before every gesture, including clicks that change nothing;
+        // a repeated snapshot must not become a Ctrl+Z that appears to do nothing.
+        HudHistory deduped = new HudHistory();
+        HudLayout flat = new HudLayout(4);
+        flat.add("fps", 4, 4);
+        flat.add("cps", 4, 20);
+        deduped.remember(flat);
+        deduped.remember(flat);
+        TestSupport.assertEquals(1, deduped.undoDepth(),
+            "an unchanged layout records no extra undo step");
+        flat.move("fps", 9, 9, false);
+        // The editor remembers at the start of the next gesture, i.e. after this move.
+        deduped.remember(flat);
+        TestSupport.assertEquals(2, deduped.undoDepth(), "a real change records exactly one step");
+        TestSupport.assertTrue(deduped.undo(flat), "and that change undoes");
+        TestSupport.assertEquals(4, flat.get("fps").x(), "the moved element came back");
+        TestSupport.assertEquals(20, flat.get("cps").y(), "the untouched element stayed put");
+        TestSupport.assertEquals(0, deduped.undoDepth(),
+            "undo drops the snapshot matching the live layout rather than doing nothing");
     }
 
     private static void presets() {

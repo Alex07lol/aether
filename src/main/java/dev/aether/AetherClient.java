@@ -51,6 +51,8 @@ public final class AetherClient {
     private AetherTheme cachedTheme;
     private final ThemeManager themes = new ThemeManager();
     private final JsonConfigStore configStore;
+    /** Where the Profiles page exports to and imports from. */
+    private final Path profileFolder;
     private final PlatformInfo platform;
     private final CosmeticLibrary cosmetics;
     private final ClientPreferences preferences = new ClientPreferences();
@@ -76,7 +78,7 @@ public final class AetherClient {
     private final HudPresets hudPresets = new HudPresets();
 
     /** The renderer choice, its capability probe and its diagnostics. */
-    private final RendererManager renderer = new RendererManager();
+    private RendererManager renderer;
 
     /** Client-wide options, so the palette and the settings model can see them. */
     private final ConfigSchema clientSchema = ConfigSchema.builder("aether", "Aether Client")
@@ -85,6 +87,9 @@ public final class AetherClient {
             RendererMode.OPENGL.name(), RendererMode.VULKAN.name())
             .description("OpenGL is the stable renderer; Vulkan needs the Aether native runtime.")
             .section("Rendering").order(0))
+        .add(Property.choice("theme", "Theme", themes.active().name(), themeNames())
+            .description("The palette every Aether surface is drawn in.")
+            .section("General").order(0))
         .add(Property.bool("save_on_close", "Save on close", true)
             .description("Write the configuration when the menu closes.")
             .section("General").order(1))
@@ -94,6 +99,12 @@ public final class AetherClient {
         .add(Property.bool("invert_scroll", "Invert scroll", false)
             .description("Scroll like a trackpad instead of like vanilla Minecraft.")
             .section("General").order(3))
+        .add(Property.bool("ui_animations", "UI animations", true)
+            .description("Smooth transitions for hovers, toggles and panels.")
+            .section("General").order(4))
+        .add(Property.bool("ui_blur", "Background blur", false)
+            .description("Subtle blur behind the menu window when supported.")
+            .section("Rendering").order(1))
         .build();
 
     private final CommandPalette palette;
@@ -110,6 +121,7 @@ public final class AetherClient {
             ? configFile.toAbsolutePath().getParent() : configFile.getParent();
         this.cosmetics = new CosmeticLibrary(baseDirectory.resolve("cosmetics"));
         this.screenshots = new ScreenshotManager(modules, new ScreenshotStore(baseDirectory.resolve("screenshots")));
+        this.profileFolder = baseDirectory.resolve("profiles");
         BuiltInModules.registerAll(modules, hudLayout);
 
         // The defaults are captured here, after the modules declare their HUD elements and before
@@ -120,6 +132,10 @@ public final class AetherClient {
         registerModuleKeybinds();
         this.palette = new CommandPalette().addPages().addConfig(configIndex).addKeybinds(keybindRegistry);
         this.palette.reset();
+        // The native Vulkan library is bundled inside the jar at native/windows-x64, not
+        // unpacked as a standalone file on disk, so the spec-based probe cannot locate it.
+        // Fall back to the honest no-arg probe (NATIVE_RENDERER_NOT_BUNDLED).
+        this.renderer = new RendererManager();
     }
 
     public void start() throws IOException {
@@ -229,6 +245,11 @@ public final class AetherClient {
         return profiles;
     }
 
+    /** The folder beside the config file that profile exports are written to and imports read from. */
+    public Path profileFolder() {
+        return profileFolder;
+    }
+
     /** Saved locations, stored inside the same config file. */
     public WaypointManager waypoints() {
         return waypoints;
@@ -274,6 +295,12 @@ public final class AetherClient {
             preferences.setShowTooltips(Boolean.parseBoolean(String.valueOf(value)));
         } else if ("invert_scroll".equals(propertyId)) {
             preferences.setInvertScroll(Boolean.parseBoolean(String.valueOf(value)));
+        } else if ("ui_animations".equals(propertyId)) {
+            preferences.setUiAnimations(Boolean.parseBoolean(String.valueOf(value)));
+        } else if ("ui_blur".equals(propertyId)) {
+            preferences.setUiBlur(Boolean.parseBoolean(String.valueOf(value)));
+        } else if ("theme".equals(propertyId)) {
+            themes.select(themeIdFor(String.valueOf(value)));
         }
         refreshClientSchema();
     }
@@ -296,6 +323,38 @@ public final class AetherClient {
         if (invertScroll != null) {
             invertScroll.set(Boolean.valueOf(preferences.invertScroll()));
         }
+        Property uiAnimations = clientSchema.find("ui_animations");
+        if (uiAnimations != null) {
+            uiAnimations.set(Boolean.valueOf(preferences.uiAnimations()));
+        }
+        Property uiBlur = clientSchema.find("ui_blur");
+        if (uiBlur != null) {
+            uiBlur.set(Boolean.valueOf(preferences.uiBlur()));
+        }
+        Property theme = clientSchema.find("theme");
+        if (theme != null) {
+            theme.set(themes.active().name());
+        }
+    }
+
+    /** @return every theme's display name, the form the theme property stores and shows. */
+    private String[] themeNames() {
+        ThemeDefinition[] all = themes.themes();
+        String[] names = new String[all.length];
+        for (int i = 0; i < all.length; i++) {
+            names[i] = all[i].name();
+        }
+        return names;
+    }
+
+    /** Maps a theme id or display name back to the id the manager selects. */
+    private String themeIdFor(String value) {
+        for (ThemeDefinition theme : themes.themes()) {
+            if (theme.id().equals(value) || theme.name().equalsIgnoreCase(value)) {
+                return theme.id();
+            }
+        }
+        return value;
     }
 
     /* ── keybinds ───────────────────────────────────────────────────────── */
@@ -322,7 +381,7 @@ public final class AetherClient {
                 int code = setting.defaultValue() instanceof Number
                     ? ((Number) setting.defaultValue()).intValue() : 0;
                 keybindRegistry.register(id, module.metadata().name() + " - " + setting.label(),
-                    categoryLabel(module.metadata().category()), KeybindBinding.fromLegacy(code));
+                    module.metadata().category().label(), KeybindBinding.fromLegacy(code));
                 keybindSettings.put(id, new String[] {module.metadata().id(), setting.id()});
             }
         }
@@ -467,24 +526,5 @@ public final class AetherClient {
     /** @return the renderer decision, for a log line at launch. */
     public String rendererSummary() {
         return renderer.launchDescription();
-    }
-
-    private static String categoryLabel(ClientModule.ModuleCategory category) {
-        switch (category) {
-            case HUD: return "HUD";
-            case PVP: return "PvP";
-            case PERFORMANCE: return "Performance";
-            case GRAPHICS: return "Graphics";
-            case RENDER: return "Render";
-            case INTERFACE: return "Interface";
-            case COSMETICS: return "Cosmetics";
-            case MOVEMENT: return "Movement";
-            case AUDIO: return "Audio";
-            case ACCESSIBILITY: return "Accessibility";
-            case THEMES: return "Themes";
-            case GENERAL:
-            default:
-                return "General";
-        }
     }
 }

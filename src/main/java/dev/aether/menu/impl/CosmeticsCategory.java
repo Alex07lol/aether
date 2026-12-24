@@ -564,13 +564,6 @@ public final class CosmeticsCategory extends MenuCategory {
         onWheel(0, 0, -2);
     }
 
-    private void saveQuietly() {
-        try {
-            client.save();
-        } catch (Exception ignored) {
-        }
-    }
-
     /** Bridge shim so the card thumbnails can draw GL textures without new imports. */
     private static final class Mc189CompatBridge {
         static void bindTexture(int glId) {

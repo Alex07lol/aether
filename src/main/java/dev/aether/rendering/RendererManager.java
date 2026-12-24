@@ -45,6 +45,16 @@ public final class RendererManager {
         this(RendererCapabilities.openGl("", ""), VulkanProbe.probe());
     }
 
+    /**
+     * Constructs a manager that probes for the native Vulkan renderer using the given spec and
+     * directories. If the spec is null or the native library cannot be verified, falls back to
+     * the no-arg probe (which reports NATIVE_RENDERER_NOT_BUNDLED).
+     */
+    public RendererManager(NativeLibrarySpec spec, java.nio.file.Path resourceDirectory,
+                           java.nio.file.Path cacheRoot) {
+        this(RendererCapabilities.openGl("", ""), VulkanProbe.probe(spec, resourceDirectory, cacheRoot));
+    }
+
     public RendererManager(RendererCapabilities openGl, RendererCapabilities vulkan) {
         this.openGl = openGl == null ? RendererCapabilities.openGl("", "") : openGl;
         this.vulkan = vulkan == null

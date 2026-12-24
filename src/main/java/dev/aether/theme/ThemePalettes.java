@@ -14,10 +14,19 @@ package dev.aether.theme;
  */
 public final class ThemePalettes {
     /**
-     * Translucent black and white - the palette the client ships on, and the one the Leaf screen
-     * art is recoloured for. Every surface is nearly black, every accent is the same white as the
-     * text, so state is carried by the art (a toggle's knob, a card's brightness) rather than by
-     * hue. The other palettes stay selectable for players who want colour.
+     * Neutral graphite with a restrained cornflower blue accent (#6495ED) - the default
+     * Aether palette designed for high readability, low eye strain and crisp hierarchy.
+     */
+    private static final ThemePalette GRAPHITE = new ThemePalette(
+        ColorRgb.of(16, 18, 22),
+        ColorRgb.of(28, 31, 38),
+        ColorRgb.of(100, 149, 237),
+        ColorRgb.of(240, 242, 245),
+        ColorRgb.of(44, 48, 57)
+    );
+
+    /**
+     * Translucent black and white - the monochrome palette.
      */
     private static final ThemePalette MONO = new ThemePalette(
         ColorRgb.of(6, 7, 10),
@@ -70,7 +79,12 @@ public final class ThemePalettes {
     private ThemePalettes() {
     }
 
-    /** @return the translucent black + white palette, which is also the client default. */
+    /** @return the default neutral graphite palette. */
+    public static ThemePalette graphite() {
+        return GRAPHITE;
+    }
+
+    /** @return the monochrome black + white palette. */
     public static ThemePalette mono() {
         return MONO;
     }

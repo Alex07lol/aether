@@ -19,6 +19,11 @@ import java.util.Map;
  * <p>
  * The stacks are bounded, so a long editing session cannot grow without limit, and a new edit clears
  * the redo branch the way every other editor does.
+ * <p>
+ * The editor remembers before every gesture, including gestures that turn out to change nothing, so
+ * two states are treated as absent rather than as steps: a snapshot identical to the top of the
+ * stack is not recorded, and undo/redo skip snapshots that match the live layout. In both cases a
+ * Ctrl+Z either visibly changes the HUD or reports that there is nothing to undo.
  */
 public final class HudHistory {
 
@@ -65,6 +70,32 @@ public final class HudHistory {
         public int layer() {
             return layer;
         }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof Geometry)) {
+                return false;
+            }
+            Geometry that = (Geometry) other;
+            return x == that.x && y == that.y
+                && Float.compare(scale, that.scale) == 0
+                && Float.compare(opacity, that.opacity) == 0
+                && layer == that.layer
+                && (id == null ? that.id == null : id.equals(that.id));
+        }
+
+        @Override
+        public int hashCode() {
+            int result = id == null ? 0 : id.hashCode();
+            result = 31 * result + x;
+            result = 31 * result + y;
+            result = 31 * result + Float.floatToIntBits(scale);
+            result = 31 * result + Float.floatToIntBits(opacity);
+            return 31 * result + layer;
+        }
     }
 
     /** A whole-layout state. */
@@ -81,6 +112,19 @@ public final class HudHistory {
 
         public int size() {
             return elements.size();
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            return other instanceof Snapshot && elements.equals(((Snapshot) other).elements);
+        }
+
+        @Override
+        public int hashCode() {
+            return elements.hashCode();
         }
     }
 
@@ -99,9 +143,21 @@ public final class HudHistory {
         return new Snapshot(elements);
     }
 
-    /** Records the layout as it is now, before the caller changes it. */
+    /**
+     * Records the layout as it is now, before the caller changes it.
+     * <p>
+     * A gesture that changed nothing - a wheel tick already clamped at the limit, a click on a
+     * slider that did not move - records nothing, because the top of the stack already holds that
+     * exact state. Without this the editor's per-gesture calls would push no-op steps and make
+     * Ctrl+Z appear to do nothing.
+     */
     public void remember(HudLayout layout) {
-        undoStack.push(capture(layout));
+        Snapshot current = capture(layout);
+        Snapshot top = undoStack.peek();
+        if (top != null && top.equals(current)) {
+            return;
+        }
+        undoStack.push(current);
         while (undoStack.size() > CAPACITY) {
             undoStack.removeLast();
         }
@@ -114,13 +170,20 @@ public final class HudHistory {
      * @return true when something was undone
      */
     public boolean undo(HudLayout layout) {
-        if (undoStack.isEmpty() || layout == null) {
+        if (layout == null) {
             return false;
         }
-        Snapshot previous = undoStack.pop();
-        redoStack.push(capture(layout));
-        restore(layout, previous);
-        return true;
+        Snapshot current = capture(layout);
+        while (!undoStack.isEmpty()) {
+            Snapshot previous = undoStack.pop();
+            if (previous.equals(current)) {
+                continue;
+            }
+            redoStack.push(current);
+            restore(layout, previous);
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -129,13 +192,20 @@ public final class HudHistory {
      * @return true when something was redone
      */
     public boolean redo(HudLayout layout) {
-        if (redoStack.isEmpty() || layout == null) {
+        if (layout == null) {
             return false;
         }
-        Snapshot next = redoStack.pop();
-        undoStack.push(capture(layout));
-        restore(layout, next);
-        return true;
+        Snapshot current = capture(layout);
+        while (!redoStack.isEmpty()) {
+            Snapshot next = redoStack.pop();
+            if (next.equals(current)) {
+                continue;
+            }
+            undoStack.push(current);
+            restore(layout, next);
+            return true;
+        }
+        return false;
     }
 
     /**

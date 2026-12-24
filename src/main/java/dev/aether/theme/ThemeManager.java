@@ -15,10 +15,11 @@ package dev.aether.theme;
  */
 public final class ThemeManager {
 
-    /** The palette the client starts on: translucent black and white. */
-    public static final String DEFAULT_THEME_ID = "theme.monochrome";
+    /** The palette the client starts on: neutral graphite with restrained blue accent. */
+    public static final String DEFAULT_THEME_ID = "theme.graphite";
 
     private final ThemePalette[] palettes = {
+        ThemePalettes.graphite(),
         ThemePalettes.mono(),
         ThemePalettes.aetherBlue(),
         ThemePalettes.midnight(),
@@ -27,6 +28,7 @@ public final class ThemeManager {
         ThemePalettes.light(),
     };
     private final String[] ids = {
+        "theme.graphite",
         "theme.monochrome",
         "theme.aether_blue",
         "theme.midnight",
@@ -35,6 +37,7 @@ public final class ThemeManager {
         "theme.light",
     };
     private final String[] names = {
+        "Graphite",
         "Monochrome",
         "Aether Blue",
         "Midnight",

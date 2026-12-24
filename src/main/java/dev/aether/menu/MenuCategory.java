@@ -50,7 +50,7 @@ public abstract class MenuCategory {
         return screen.windowH();
     }
 
-    /** Absolute left edge of the content area (right of the rail). */
+    /** Absolute left edge of the content area (right of the sidebar). */
     public float contentX() {
         return screen.windowX() + AetherMenuScreen.RAIL_W;
     }
@@ -64,16 +64,21 @@ public abstract class MenuCategory {
     }
 
     public float contentH() {
-        return screen.windowH() - AetherMenuScreen.HEADER_H;
+        return screen.windowH() - AetherMenuScreen.HEADER_H - AetherMenuScreen.FOOTER_H;
     }
 
-    /** The 15px inner margin the grammar lays content out from. */
+    /** Optional footer status string shown in the bottom bar. */
+    public String footerStatus() {
+        return "";
+    }
+
+    /** The 14px inner margin the layout lays content out from. */
     public float innerX() {
-        return contentX() + 15.0F;
+        return contentX() + 14.0F;
     }
 
     public float innerW() {
-        return contentW() - 30.0F;
+        return contentW() - 28.0F;
     }
 
     /** True when the point (GUI pixels) is inside the content area. */
@@ -122,7 +127,11 @@ public abstract class MenuCategory {
 
     /** Advances animations; called before draw every frame. */
     public void update() {
-        this.transition = Math.min(1.0F, this.transition + FrameClock.deltaMillis() / 220.0F);
+        if (!client.preferences().uiAnimations()) {
+            this.transition = 1.0F;
+        } else {
+            this.transition = Math.min(1.0F, this.transition + FrameClock.deltaMillis() / 135.0F);
+        }
         updateScroll();
     }
 
@@ -181,6 +190,14 @@ public abstract class MenuCategory {
     /** Convenience: opens a rounded clip over the content area for scrolled drawing. */
     protected void clipContent() {
         UiCanvas.scissor(contentX(), contentY(), contentW(), contentH());
+    }
+
+    /** Persists the client configuration; a failed write is not something a screen can act on. */
+    protected void saveQuietly() {
+        try {
+            client.save();
+        } catch (Exception ignored) {
+        }
     }
 
     /** The title the header shows for this category. */

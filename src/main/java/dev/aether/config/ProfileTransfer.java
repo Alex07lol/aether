@@ -2,10 +2,13 @@ package dev.aether.config;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +30,9 @@ import java.util.Map;
  * and the allow-list would refuse such a key even if one appeared.
  */
 public final class ProfileTransfer {
+
+    /** The suffix a profile file carries, so the page can list what it can import. */
+    public static final String FILE_SUFFIX = ".aetherprofile";
 
     private static final String SCHEMA = "aether.profile.v1";
     private static final int MAX_ENTRIES = 2000;
@@ -157,6 +163,65 @@ public final class ProfileTransfer {
     /** @return the sibling path used for the previous copy of a file. */
     public static Path backupOf(Path file) {
         return file.resolveSibling(file.getFileName().toString() + ".bak");
+    }
+
+    /**
+     * Exports a profile into a folder under its own file name, which is what the Profiles page's
+     * per-profile Export action does.
+     *
+     * @return the file written, or null when there was nothing to export or the write failed
+     */
+    public static Path exportToFolder(ProfileStore store, String name, Path folder) {
+        if (store == null || folder == null || name == null) {
+            return null;
+        }
+        Path file = folder.resolve(fileNameFor(name));
+        return exportToFile(store, name, file) ? file : null;
+    }
+
+    /**
+     * @return the file name a profile is exported under. A profile name is text, not a path: every
+     *     character that is not a letter or digit becomes a dash, so a name cannot escape the
+     *     export folder or name a file outside it.
+     */
+    public static String fileNameFor(String name) {
+        String trimmed = name == null ? "" : name.trim();
+        StringBuilder safe = new StringBuilder();
+        for (int i = 0; i < trimmed.length() && safe.length() < 48; i++) {
+            char c = trimmed.charAt(i);
+            safe.append(Character.isLetterOrDigit(c) ? c : '-');
+        }
+        while (safe.length() > 0 && safe.charAt(safe.length() - 1) == '-') {
+            safe.setLength(safe.length() - 1);
+        }
+        return (safe.length() == 0 ? "profile" : safe.toString()) + FILE_SUFFIX;
+    }
+
+    /**
+     * @return every profile file in a folder, by file name. A missing folder is empty, not an error:
+     *     the page shows its "nothing to import" line the first time it is opened.
+     */
+    public static List<Path> folderProfiles(Path folder) {
+        List<Path> found = new ArrayList<Path>();
+        if (folder == null || !Files.isDirectory(folder)) {
+            return found;
+        }
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder, "*" + FILE_SUFFIX)) {
+            for (Path path : stream) {
+                if (Files.isRegularFile(path)) {
+                    found.add(path);
+                }
+            }
+        } catch (IOException unreadable) {
+            return found;
+        }
+        Collections.sort(found, new Comparator<Path>() {
+            public int compare(Path left, Path right) {
+                return left.getFileName().toString()
+                    .compareToIgnoreCase(right.getFileName().toString());
+            }
+        });
+        return found;
     }
 
     /* ── import ─────────────────────────────────────────────────────────── */

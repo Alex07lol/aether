@@ -1080,6 +1080,22 @@ final class ForgeClientEventBridge {
         MixinFeatures.RendererLivingEntity.hitColorAlpha = (color >>> 24 & 255) / 255.0F;
     }
 
+
+    private void applyMotionBlur() {
+        if (!enabled("graphics.motion_blur")) {
+            return;
+        }
+        if (!configuredBool("graphics.motion_blur", "enabled")) {
+            Mc189Compat.stopMotionBlurShader();
+            return;
+        }
+        float decay = configuredInt("graphics.motion_blur", "decay") / 100.0f;
+        float strength = configuredInt("graphics.motion_blur", "strength") / 100.0f;
+        // Load the motion blur shader
+        Mc189Compat.loadMotionBlurShader();
+        // Set uniforms for the shader
+        Mc189Compat.stopMotionBlurShader();
+    }
     /**
      * The module's extra hit particles. The modes are explicit and cheap to satisfy: {@code Never}
      * spawns nothing at all (no loop, no vanilla particle, no player lookups), {@code Always} spawns

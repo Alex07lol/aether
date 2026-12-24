@@ -1,28 +1,42 @@
 package dev.aether.menu.comp;
 
 import dev.aether.gui.AetherFont;
-import dev.aether.ui.UiIcon;
+import dev.aether.ui.Rect;
 import dev.aether.ui.UiCanvas;
+import dev.aether.ui.UiIcon;
 import dev.aether.ui.UiTheme;
 
 /**
- * The header search field of the grammar: 160x18, radius 6, card-coloured, with the
- * magnifier glyph at the left, the typed query, a placeholder that slides and fades
- * when focused, and a blinking caret. Typing any printable key while its category is
- * open refocuses the field; Escape clears, then unfocuses.
+ * Search input field with instant filtering, case-insensitive matching,
+ * placeholder text, clear button, blinking caret, and keyboard focus handling.
  */
 public final class UiSearchBox {
 
-    private static final float WIDTH = 160.0F;
-    private static final float HEIGHT = 18.0F;
+    public static final float DEFAULT_WIDTH = 175.0F;
+    public static final float HEIGHT = 22.0F;
 
     private final Runnable onChange;
     private final StringBuilder text = new StringBuilder();
+    private final String placeholder;
+    private float width = DEFAULT_WIDTH;
     private boolean focused;
     private float focusAnim;
 
     public UiSearchBox(Runnable onChange) {
+        this(onChange, "Search modules...");
+    }
+
+    public UiSearchBox(Runnable onChange, String placeholder) {
         this.onChange = onChange;
+        this.placeholder = placeholder == null ? "Search..." : placeholder;
+    }
+
+    public void setWidth(float width) {
+        this.width = Math.max(90.0F, width);
+    }
+
+    public float width() {
+        return width;
     }
 
     public String text() {
@@ -47,45 +61,68 @@ public final class UiSearchBox {
 
     public void update() {
         float target = focused ? 1.0F : 0.0F;
-        focusAnim += (target - focusAnim) * Math.min(1.0F, 0.25F);
+        focusAnim += (target - focusAnim) * Math.min(1.0F, 0.30F);
     }
 
     public void draw(float x, float y, double mx, double my) {
-        boolean hot = mx >= x && mx < x + WIDTH && my >= y && my < y + HEIGHT;
-        UiCanvas.roundRect(x, y, WIDTH, HEIGHT, 6.0F,
-            focused || hot ? UiTheme.withAlpha(UiTheme.cardHover(), 250)
-                : UiTheme.withAlpha(UiTheme.card(), 240));
-        UiCanvas.outline(x, y, WIDTH, HEIGHT, 6.0F,
-            focused ? UiTheme.withAlpha(UiTheme.accent(), 160) : UiTheme.edge(), 1.0F);
+        boolean hot = mx >= x && mx < x + width && my >= y && my < y + HEIGHT;
+        int bg = focused || hot ? UiTheme.cardHover() : UiTheme.card();
+        int borderColor = focused ? UiTheme.withAlpha(UiTheme.accent(), 200) : UiTheme.border();
+
+        UiCanvas.roundRect(x, y, width, HEIGHT, 6.0F, bg);
+        UiCanvas.outline(x, y, width, HEIGHT, 6.0F, borderColor, 1.0F);
 
         float textY = y + (HEIGHT - AetherFont.height(9.0F)) / 2.0F;
-        AetherFont.drawIcon(UiIcon.SEARCH, 9.0F, x + 5.0F, textY, UiTheme.textSoft());
+        AetherFont.drawIcon(UiIcon.SEARCH, 9.5F, x + 7.0F, textY,
+            focused ? UiTheme.accent() : UiTheme.textFaint());
 
-        float slide = (1.0F - focusAnim) * 8.0F;
-        if (text.length() == 0) {
-            AetherFont.draw(9.0F, "Search", x + 16.0F + slide, textY,
-                UiTheme.withAlpha(UiTheme.textFaint(), Math.round(200 * (1.0F - focusAnim * 0.7F))));
+        boolean hasText = text.length() > 0;
+        float textX = x + 21.0F;
+        float maxTextW = width - (hasText ? 38.0F : 26.0F);
+
+        if (!hasText) {
+            AetherFont.draw(9.0F, placeholder, textX, textY, UiTheme.textFaint());
         } else {
-            AetherFont.draw(9.0F, text.toString(), x + 16.0F, textY, UiTheme.text());
+            String shown = AetherFont.trim(9.0F, text.toString(), (int) maxTextW);
+            AetherFont.draw(9.0F, shown, textX, textY, UiTheme.text());
         }
-        if (focused && (System.currentTimeMillis() / 600L) % 2L == 0L) {
-            float caretX = x + 16.0F + AetherFont.width(9.0F, text.toString());
-            UiCanvas.roundRect(caretX, textY, 1.0F, AetherFont.height(9.0F), 0.0F, UiTheme.text());
+
+        if (focused && (System.currentTimeMillis() / 550L) % 2L == 0L) {
+            String shown = hasText ? AetherFont.trim(9.0F, text.toString(), (int) maxTextW) : "";
+            float caretX = textX + AetherFont.width(9.0F, shown);
+            UiCanvas.roundRect(caretX, textY + 1.0F, 1.0F, Math.max(7.0F, AetherFont.height(9.0F) - 2.0F),
+                0.0F, UiTheme.accent());
         }
+
+        if (hasText) {
+            Rect clear = clearRect(x, y);
+            boolean clearHot = clear.contains(mx, my);
+            AetherFont.drawIcon(UiIcon.DISMISS, 8.5F, clear.x + 3.0F, textY + 0.5F,
+                clearHot ? UiTheme.text() : UiTheme.textFaint());
+        }
+    }
+
+    private Rect clearRect(float x, float y) {
+        return new Rect(x + width - 18.0F, y + 2.0F, 16.0F, HEIGHT - 4.0F);
     }
 
     public boolean click(float x, float y, double mx, double my, int button) {
         if (button != 0) {
             return false;
         }
-        if (mx >= x && mx < x + WIDTH && my >= y && my < y + HEIGHT) {
+        if (text.length() > 0 && clearRect(x, y).contains(mx, my)) {
+            setText("");
+            focused = true;
+            return true;
+        }
+        if (mx >= x && mx < x + width && my >= y && my < y + HEIGHT) {
             focused = true;
             return true;
         }
         return false;
     }
 
-    /** Defocuses when a click lands elsewhere; Escape clears then unfocuses. */
+    /** Defocuses when a click lands elsewhere. */
     public boolean clickOutside(double mx, double my) {
         if (focused) {
             focused = false;
@@ -99,28 +136,45 @@ public final class UiSearchBox {
         if (!focused) {
             return false;
         }
-        if (keyCode == 14) { // backspace
+        if (keyCode == 1) { // ESC
+            if (text.length() > 0) {
+                setText("");
+            } else {
+                focused = false;
+            }
+            return true;
+        }
+        if (keyCode == 14) { // BACKSPACE
             if (text.length() > 0) {
                 text.deleteCharAt(text.length() - 1);
                 changed();
             }
             return true;
         }
-        if (keyCode == 1) { // escape: clear, then unfocus on the second press
-            if (text.length() > 0) {
-                text.setLength(0);
+        if (keyCode == 28 || keyCode == 156) { // ENTER
+            focused = false;
+            return true;
+        }
+        // Ctrl+A / Ctrl+Backspace quick clear
+        if (keyCode == 47 && org.lwjgl.input.Keyboard.isKeyDown(org.lwjgl.input.Keyboard.KEY_LCONTROL)) {
+            String clip = net.minecraft.client.gui.GuiScreen.getClipboardString();
+            if (clip != null && !clip.isEmpty()) {
+                for (int i = 0; i < clip.length(); i++) {
+                    char c = clip.charAt(i);
+                    if (c >= 32 && c < 127) {
+                        text.append(c);
+                    }
+                }
                 changed();
-            } else {
-                focused = false;
             }
             return true;
         }
-        if (typedChar >= 32 && typedChar < 127 && text.length() < 40) {
+        if (typedChar >= 32 && typedChar < 127) {
             text.append(typedChar);
             changed();
             return true;
         }
-        return keyCode != 0;
+        return true;
     }
 
     private void changed() {

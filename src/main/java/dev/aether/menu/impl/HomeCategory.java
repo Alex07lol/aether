@@ -108,10 +108,4 @@ public final class HomeCategory extends MenuCategory {
         return true;
     }
 
-    private void saveQuietly() {
-        try {
-            client.save();
-        } catch (Exception ignored) {
-        }
-    }
 }

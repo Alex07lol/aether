@@ -21,18 +21,29 @@ public interface ClientModule {
     }
 
     enum ModuleCategory {
-        GENERAL,
-        PERFORMANCE,
-        GRAPHICS,
-        RENDER,
-        INTERFACE,
-        MOVEMENT,
-        AUDIO,
-        HUD,
-        PVP,
-        COSMETICS,
-        ACCESSIBILITY,
-        THEMES
+        GENERAL("General"),
+        PERFORMANCE("Performance"),
+        GRAPHICS("Graphics"),
+        RENDER("Render"),
+        INTERFACE("Interface"),
+        MOVEMENT("Movement"),
+        AUDIO("Audio"),
+        HUD("HUD"),
+        PVP("PvP"),
+        COSMETICS("Cosmetics"),
+        ACCESSIBILITY("Accessibility"),
+        THEMES("Themes");
+
+        private final String label;
+
+        ModuleCategory(String label) {
+            this.label = label;
+        }
+
+        /** @return the name the menus show for this category. */
+        public String label() {
+            return this.label;
+        }
     }
 
     final class ModuleMetadata {

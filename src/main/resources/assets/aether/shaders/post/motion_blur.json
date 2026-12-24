@@ -1,0 +1,4 @@
+{
+  "enable": false,
+  "texture": "back",
+  "fragment": "uniform sampler2D texture;\nuniform float time;\nuniform vec2 resolution;\nuniform float motion_scale;\nvarying vec2 vTexCoords;\nvoid main() {\n  vec4 color = vec4(0.0);\n  float accumulated = 0.0;\n  for (int i = 0; i < 4; i++) {\n    float weight = 1.0 - float(i) * 0.3;\n    vec2 prevTex = vTexCoords + vec2(motion_scale * float(i) * -0.1, motion_scale * float(i) * 0.1);\n    color += texture2D(texture, prevTex) * weight;\n    accumulated += weight;\n  }\n  gl_FragColor = color / accumulated;\n}"

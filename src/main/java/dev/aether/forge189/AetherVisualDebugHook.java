@@ -54,7 +54,7 @@ public final class AetherVisualDebugHook {
         NAV_SETTINGS, SHOOT_SETTINGS,
         NAV_PALETTE, PALETTE_OPEN, SHOOT_PALETTE,
         SHOOT_PALETTE_QUERY,
-        OPEN_HUD, SHOOT_HUD,
+        OPEN_HUD, SHOOT_HUD, SHOOT_HUD_PROPERTIES,
         CLOSE_ALL, LOAD_WORLD, WAIT_WORLD, SHOOT_INGAME,
         DONE
     }
@@ -363,6 +363,15 @@ public final class AetherVisualDebugHook {
             case SHOOT_HUD:
                 if (--settleTicks <= 0 && mc.currentScreen instanceof dev.aether.menu.AetherHudEditorScreen) {
                     shoot(mc, "debug-aether-hud");
+                    ((dev.aether.menu.AetherHudEditorScreen) mc.currentScreen).debugSelectFirst();
+                    step = Step.SHOOT_HUD_PROPERTIES;
+                    settleTicks = 20;
+                }
+                break;
+
+            case SHOOT_HUD_PROPERTIES:
+                if (--settleTicks <= 0 && mc.currentScreen instanceof dev.aether.menu.AetherHudEditorScreen) {
+                    shoot(mc, "debug-aether-hud-properties");
                     step = Step.CLOSE_ALL;
                     settleTicks = 10;
                 }

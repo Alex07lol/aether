@@ -54,7 +54,7 @@ public final class ThemeManagerTest {
         // Definitions carry their palette and id, in a stable order.
         ThemeDefinition[] themes = manager.themes();
         TestSupport.assertEquals(manager.count(), themes.length, "every theme materialises");
-        TestSupport.assertEquals(ThemePalettes.mono(), themes[0].palette(),
+        TestSupport.assertEquals(ThemePalettes.graphite(), themes[0].palette(),
             "the first theme is the default palette");
     }
 

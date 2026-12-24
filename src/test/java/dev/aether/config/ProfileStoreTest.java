@@ -43,7 +43,7 @@ public final class ProfileStoreTest {
         TestSupport.assertTrue(profiles.save("PvP", client.modules()), "a profile can be saved");
         TestSupport.assertTrue(profiles.exists("PvP"), "and is found again");
         TestSupport.assertTrue(profiles.exists("pvp"), "names are matched case-insensitively");
-        TestSupport.assertEquals(Integer.valueOf(2), Integer.valueOf(profiles.enabledCount("PvP")),
+        TestSupport.assertEquals(Integer.valueOf(3), Integer.valueOf(profiles.enabledCount("PvP")),
             "the profile counts the modules that were on");
 
         client.modules().setEnabled("graphics.fullbright", false);

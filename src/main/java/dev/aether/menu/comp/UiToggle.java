@@ -4,42 +4,48 @@ import dev.aether.ui.UiCanvas;
 import dev.aether.ui.UiTheme;
 
 /**
- * The boolean control of the grammar: a 34x16 rounded track (radius 7) whose fill
- * fades from the card colour to the accent, with an 11px knob gliding from the left
- * edge to the right. Drawn at 0.85 scale inside the settings grid, like the reference.
+ * Compact pill toggle switch: 28x15 logical px (scalable), using the theme's
+ * {@code toggleOff} (#383D46) and {@code toggleOn} (#6495ED) tokens with a
+ * crisp white knob. Supports both stateful single-control usage and stateless
+ * per-card animated progress.
  */
 public final class UiToggle {
 
-    private static final float TRACK_W = 34.0F;
-    private static final float TRACK_H = 16.0F;
+    public static final float TRACK_W = 28.0F;
+    public static final float TRACK_H = 15.0F;
     private static final float KNOB = 11.0F;
 
-    private final dev.aether.ui.UiMotion fill = new dev.aether.ui.UiMotion(0.0F, 14.0F);
+    private final dev.aether.ui.UiMotion fill = new dev.aether.ui.UiMotion(0.0F, 18.0F);
 
-    /** Advances the animation; the screen calls this each frame. */
+    /** Advances the internal animation; use for single-instance controls. */
     public void update(boolean on) {
         fill.target(on ? 1.0F : 0.0F);
         fill.update();
     }
 
-    /** Draws at the top-left (x, y) in GUI pixels, uniformly scaled (0.85 in settings). */
+    /** Draws using the internal animation state. */
     public void draw(float x, float y, float scale, boolean on, boolean hover) {
+        drawProgress(x, y, scale, fill.value(), hover);
+    }
+
+    /** Draws using an explicit animation progress {@code 0..1} (safe for lists/grids). */
+    public void drawProgress(float x, float y, float scale, float progress, boolean hover) {
+        float t = Math.max(0.0F, Math.min(1.0F, progress));
         float w = TRACK_W * scale;
         float h = TRACK_H * scale;
-        float value = fill.value();
-        int base = UiTheme.withAlpha(UiTheme.cardHover(), hover ? 255 : 235);
-        int fillTop = UiTheme.withAlpha(UiTheme.accent(), Math.round(255 * value));
-        int fillBottom = UiTheme.withAlpha(UiTheme.accentDeep(), Math.round(255 * value));
-        if (value < 0.999F) {
-            UiCanvas.roundRect(x, y, w, h, 7.0F * scale, base);
-        }
-        if (value > 0.001F) {
-            UiCanvas.gradientRoundRect(x, y, w, h, 7.0F * scale, fillTop, fillBottom);
-        }
-        float knobX = x + (2.5F + value * 18.0F) * scale;
-        float knobY = y + (TRACK_H - KNOB) * scale / 2.0F;
+        float radius = h / 2.0F;
+
+        int offColor = hover ? UiTheme.blend(UiTheme.toggleOff(), UiTheme.text(), 0.08F) : UiTheme.toggleOff();
+        int onColor = hover ? UiTheme.blend(UiTheme.toggleOn(), 0xFFFFFFFF, 0.08F) : UiTheme.toggleOn();
+        int trackColor = UiTheme.blend(offColor, onColor, t);
+        UiCanvas.roundRect(x, y, w, h, radius, trackColor);
+
+        float travel = (TRACK_W - KNOB - 4.0F) * scale;
+        float knobX = x + 2.0F * scale + travel * t;
+        float knobY = y + (h - KNOB * scale) / 2.0F;
+        int knobColor = t > 0.5F ? 0xFFF8FAFC : UiTheme.text();
         UiCanvas.circle(knobX + KNOB * scale / 2.0F, knobY + KNOB * scale / 2.0F,
-            KNOB * scale / 2.0F, on ? 0xFFFFFFFF : UiTheme.text());
+            KNOB * scale / 2.0F, knobColor);
     }
 
     /** Hit test in GUI pixels at the same coordinates draw used (scale included). */

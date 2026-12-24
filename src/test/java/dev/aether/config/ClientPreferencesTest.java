@@ -30,6 +30,10 @@ public final class ClientPreferencesTest {
         preferences.setSaveOnClose(false);
         preferences.setShowTooltips(false);
         preferences.setInvertScroll(true);
+        preferences.setUiAnimations(false);
+        preferences.setUiBlur(true);
+        preferences.setCustomAccent(0xFF33AAFF);
+        preferences.markModified("graphics.custom_crosshair");
         preferences.setOpenSection("Cosmetics");
 
         ConfigDocument.Builder builder = ConfigDocument.builder();
@@ -41,6 +45,11 @@ public final class ClientPreferencesTest {
         TestSupport.assertTrue(!restored.saveOnClose(), "the save-on-close choice round trips");
         TestSupport.assertTrue(!restored.showTooltips(), "the tooltip choice round trips");
         TestSupport.assertTrue(restored.invertScroll(), "the scroll direction round trips");
+        TestSupport.assertTrue(!restored.uiAnimations(), "the UI animations toggle round trips");
+        TestSupport.assertTrue(restored.uiBlur(), "the UI blur toggle round trips");
+        TestSupport.assertEquals(0xFF33AAFF, restored.customAccent(), "the custom accent round trips");
+        TestSupport.assertTrue(restored.lastModified("graphics.custom_crosshair") > 0L,
+            "the recently modified timestamp round trips");
         TestSupport.assertEquals("Cosmetics", restored.openSection(), "the section round trips");
 
         ClientPreferences untouched = new ClientPreferences();
