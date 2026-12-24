@@ -15,7 +15,7 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use zip::ZipArchive;
 
-const CLIENT_VERSION: &str = "2.1.0";
+const CLIENT_VERSION: &str = "2.2.2";
 const CLIENT_ASSET_NAME: &str = "AetherClient-win64.zip";
 const DEFAULT_CLIENT_URL: &str =
     "https://github.com/Alex07lol/aether/releases/latest/download/AetherClient-win64.zip";

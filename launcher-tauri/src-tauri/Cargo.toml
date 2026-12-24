@@ -1,6 +1,6 @@
 [package]
 name = "aether-launcher"
-version = "2.1.0"
+version = "2.2.2"
 description = "Aether Minecraft launcher"
 authors = ["Aether"]
 edition = "2021"
