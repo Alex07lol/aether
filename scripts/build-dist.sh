@@ -10,10 +10,12 @@ DIST="$ROOT/dist/AetherClient"
 GRADLE_CACHE="${HOME}/.gradle/caches"
 
 CP_LIST="/tmp/aether-runtime-cp.txt"
+NATIVES_LIST="/tmp/aether-natives.txt"
 echo "resolving runtime classpath..."
 ( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q remapJar printRuntimeClasspath ) > "$CP_LIST"
 # Resolve the runtime mods so they are present in the Gradle cache for staging below.
 ( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q printAetherRuntimeMods > /dev/null )
+( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q printAetherNatives ) > "$NATIVES_LIST"
 
 # Rebuilding replaces the runtime but keeps what the player owns.
 KEEP="$(mktemp -d)"
@@ -29,6 +31,7 @@ rm -rf "$KEEP"
 
 echo "copying runtime jars..."
 while IFS= read -r jar; do
+    jar="${jar%$'\r'}"
     # Gradle prints Windows paths; bash needs the MSYS form to see them.
     path="$(cygpath -u "$jar" 2>/dev/null || printf '%s' "$jar")"
     [ -f "$path" ] || continue
@@ -46,8 +49,11 @@ cp "$GRADLE_CACHE/modules-2/files-2.1/net.ornithemc/calamus-intermediary-gen2/1.
    "$DIST/lib/"
 
 echo "extracting LWJGL natives..."
-LWJGL_NATIVES_JAR="$(find "$GRADLE_CACHE/modules-2/files-2.1/org.lwjgl.lwjgl/lwjgl-platform/2.9.3" -name 'lwjgl-platform-2.9.3-natives-windows.jar' | head -1)"
-LWJGL_NATIVES_WIN="$(cygpath -w "$LWJGL_NATIVES_JAR" 2>/dev/null || printf '%s' "$LWJGL_NATIVES_JAR")"
+LWJGL_NATIVES_JAR="$(grep -m1 'lwjgl-platform-2.9.3-natives-windows.jar' "$NATIVES_LIST" | tr -d '\r')"
+case "$LWJGL_NATIVES_JAR" in
+    /*) LWJGL_NATIVES_WIN="$(cygpath -w "$LWJGL_NATIVES_JAR")" ;;
+    *) LWJGL_NATIVES_WIN="$LWJGL_NATIVES_JAR" ;;
+esac
 NATIVES_TMP="$DIST/natives/.extract"
 rm -rf "$NATIVES_TMP"
 mkdir -p "$NATIVES_TMP"

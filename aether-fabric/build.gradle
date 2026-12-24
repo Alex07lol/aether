@@ -70,6 +70,11 @@ configurations {
         canBeResolved = true
         transitive = false
     }
+    aetherNatives {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
 }
 
 dependencies {
@@ -123,11 +128,20 @@ dependencies {
     aetherRuntimeMods "pl.tomgirl:pylon:${project.pylon_version}"
     aetherRuntimeMods "net.fabricmc:fabric-language-kotlin:${project.fabric_kotlin_version}"
     aetherRuntimeMods "it.unimi.dsi:fastutil:8.5.18"
+    aetherNatives "org.lwjgl.lwjgl:lwjgl-platform:2.9.3:natives-windows"
 }
 
 tasks.register('printAetherRuntimeMods') {
     doLast {
         configurations.aetherRuntimeMods.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+            println artifact.file.absolutePath
+        }
+    }
+}
+
+tasks.register('printAetherNatives') {
+    doLast {
+        configurations.aetherNatives.resolvedConfiguration.resolvedArtifacts.each { artifact ->
             println artifact.file.absolutePath
         }
     }
