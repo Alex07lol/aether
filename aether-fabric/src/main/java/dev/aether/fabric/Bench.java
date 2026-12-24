@@ -265,6 +265,14 @@ public final class Bench {
                 Runtime.getRuntime().halt(2);
             }
         }
+        if ("1".equals(System.getenv("AETHER_BENCH_CHUNK_BUDGET"))) {
+            AbstractModule budget = AbstractModule.getModule("chunk_budget");
+            if (budget == null || !budget.isEnabled()) {
+                System.err.println("[Aether][bench] chunk budget did not stay enabled");
+                System.err.flush();
+                Runtime.getRuntime().halt(2);
+            }
+        }
         double avg = fpsSamples == 0 ? 0.0 : (double) fpsSum / fpsSamples;
         int enabledCount = 0;
         for (AbstractModule module : AbstractModule.modules()) {
@@ -278,6 +286,18 @@ public final class Bench {
                 }
             }
             if (frames == 0) throw new IllegalStateException("No frame samples");
+            String csvPath = System.getenv("AETHER_BENCH_CSV");
+            if (csvPath != null && !csvPath.trim().isEmpty()) {
+                try (java.io.PrintWriter out = new java.io.PrintWriter(
+                        new java.io.FileWriter(csvPath.trim()))) {
+                    out.println("frame_index,frame_ms");
+                    for (int i = 0; i < frames; i++) {
+                        out.printf(java.util.Locale.ROOT, "%d,%.4f%n", i, intervals[i] / 1e6);
+                    }
+                } catch (java.io.IOException ioErr) {
+                    System.err.println("[Aether][bench] failed writing CSV: " + ioErr.getMessage());
+                }
+            }
             java.util.Arrays.sort(intervals, 0, frames);
             System.out.printf(java.util.Locale.ROOT,
                 "[Aether][flight] fps=%.2f frames=%d p50=%.3f p95=%.3f p99=%.3f ms end=%.1f,%.1f,%.1f%n",
@@ -348,6 +368,12 @@ public final class Bench {
             if (memory == null) throw new IllegalStateException("Missing model-memory module");
             memory.enable();
             System.out.println("[Aether][bench] profile model_memory=" + memory.isEnabled());
+        }
+        if ("1".equals(System.getenv("AETHER_BENCH_CHUNK_BUDGET"))) {
+            AbstractModule budget = AbstractModule.getModule("chunk_budget");
+            if (budget == null) throw new IllegalStateException("Missing chunk_budget module");
+            budget.enable();
+            System.out.println("[Aether][bench] profile chunk_budget=" + budget.isEnabled());
         }
     }
 

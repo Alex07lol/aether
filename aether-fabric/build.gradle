@@ -34,7 +34,7 @@ loom {
 // requires, so runtime variant selection has to be told about that JVM version (whether the
 // resolved jars are Java 8 or Java 21+ builds).
 configurations.configureEach {
-    if (name == 'runtimeClasspath') {
+    if (name == 'runtimeClasspath' || name == 'testRuntimeClasspath' || name == 'testCompileClasspath') {
         attributes {
             attribute(Attribute.of('org.gradle.jvm.version', Integer), 25)
         }
@@ -189,6 +189,41 @@ processResources {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 8
+}
+
+tasks.register('selfTests') {
+    group = 'verification'
+    description = 'Runs plain main() self tests over aether-fabric.'
+    dependsOn tasks.named('testClasses')
+    def execOps = services.get(org.gradle.process.ExecOperations)
+    doLast {
+        def cp = files(sourceSets.main.output, sourceSets.test.output, configurations.testRuntimeClasspath)
+        def scanned = 0
+        sourceSets.test.output.classesDirs.each { File dir ->
+            if (!dir.isDirectory()) return
+            dir.eachFileRecurse(groovy.io.FileType.FILES) { File file ->
+                if (!file.name.endsWith('Test.class') || file.name.contains('$')) return
+                def rel = file.path.substring(dir.path.length() + 1).replace(File.separator, '.')
+                def cls = rel.substring(0, rel.length() - '.class'.length())
+                scanned++
+                logger.lifecycle("running ${cls}")
+                execOps.javaexec {
+                    classpath = cp
+                    mainClass = cls
+                    workingDir = projectDir
+                }
+            }
+        }
+        if (scanned == 0) {
+            throw new GradleException('selfTests found no *Test classes')
+        }
+        logger.lifecycle("selfTests: ${scanned} test classes passed")
+    }
+}
+
+tasks.named('test') {
+    dependsOn tasks.named('selfTests')
+    failOnNoDiscoveredTests = false
 }
 
 java {

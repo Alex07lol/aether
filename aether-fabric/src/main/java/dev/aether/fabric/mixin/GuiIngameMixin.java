@@ -56,6 +56,29 @@ public abstract class GuiIngameMixin {
 
     @Inject(method = "renderGameOverlay", at = @At("RETURN"), require = 0)
     private void aether$hud(float partialTicks, CallbackInfo ci) {
-        AetherHud.render(Minecraft.getMinecraft());
+        Minecraft mc = Minecraft.getMinecraft();
+        AetherHud.render(mc);
+        if (dev.aether.fabric.performance.PerfDiagnostics.isEnabled()
+            && mc != null && mc.theWorld != null && mc.fontRendererObj != null
+            && mc.currentScreen == null && !mc.gameSettings.showDebugInfo) {
+            String line = dev.aether.fabric.performance.PerfDiagnostics.summaryLine();
+            String[] parts = line.split(" \\| ");
+            if (parts.length == 4) {
+                String l1 = parts[0];
+                String l2 = parts[1] + " | " + parts[2];
+                String l3 = parts[3];
+                int w = Math.max(mc.fontRendererObj.getStringWidth(l1),
+                    Math.max(mc.fontRendererObj.getStringWidth(l2),
+                        mc.fontRendererObj.getStringWidth(l3)));
+                net.minecraft.client.gui.Gui.drawRect(3, 3, 9 + w, 35, 0x90101216);
+                mc.fontRendererObj.drawStringWithShadow(l1, 6, 5, 0xFFF0F2F5);
+                mc.fontRendererObj.drawStringWithShadow(l2, 6, 15, 0xFF9298A5);
+                mc.fontRendererObj.drawStringWithShadow(l3, 6, 25, 0xFF9298A5);
+            } else {
+                int w = mc.fontRendererObj.getStringWidth(line);
+                net.minecraft.client.gui.Gui.drawRect(3, 3, 9 + w, 15, 0x90101216);
+                mc.fontRendererObj.drawStringWithShadow(line, 6, 5, 0xFFF0F2F5);
+            }
+        }
     }
 }

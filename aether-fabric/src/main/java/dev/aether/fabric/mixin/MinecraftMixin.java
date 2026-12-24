@@ -5,15 +5,20 @@ import dev.aether.fabric.Bench;
 import dev.aether.fabric.effect.CpsCounter;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.effect.ZoomScroll;
+import dev.aether.fabric.performance.PerfDiagnostics;
+import dev.aether.module.AbstractModule;
+import dev.aether.module.impl.performance.FpsOptimizerModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.PlayerControllerMP;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.Display;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Publishes the module settings to the renderer once per client tick, so toggling motion blur or
@@ -41,6 +46,24 @@ public abstract class MinecraftMixin {
         CpsCounter.pollButtons();
         AetherFabricClient.onClientTick(Minecraft.getMinecraft());
         Bench.tick();
+    }
+
+    @Inject(method = "runGameLoop", at = @At("RETURN"), require = 0)
+    private void aether$recordFrameDiagnostics(CallbackInfo ci) {
+        PerfDiagnostics.recordFrame();
+    }
+
+    @Inject(method = "getLimitFramerate", at = @At("RETURN"), cancellable = true, require = 0)
+    private void aether$capUnfocusedFps(CallbackInfoReturnable<Integer> cir) {
+        if (!Display.isActive()) {
+            AbstractModule opt = AbstractModule.getModule(FpsOptimizerModule.ID);
+            if (opt != null && opt.isEnabled() && opt.boolValue("unfocusedFpsCap", false)) {
+                int cap = Math.max(10, opt.intValue("unfocusedFps", 30));
+                if (cir.getReturnValueI() > cap) {
+                    cir.setReturnValue(cap);
+                }
+            }
+        }
     }
 
     /** Old Animations: Always Swing starts a client-side swing before vanilla decides. */

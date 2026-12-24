@@ -11,7 +11,7 @@ public final class TextureAnimationsModule extends AbstractModule {
     public TextureAnimationsModule() {
         super(ModuleMetadata.builder(ID, "Texture Animations")
             .category(ModuleCategory.GRAPHICS)
-            .description("Pause selected animated block textures")
+            .description("Pause or rate-limit animated block textures")
             .build());
         addBool("water", "Water Animation", true);
         addBool("lava", "Lava Animation", true);
@@ -19,5 +19,7 @@ public final class TextureAnimationsModule extends AbstractModule {
         addBool("portal", "Portal Animation", true);
         addBool("other", "Other Atlas Animations", true)
             .description("Animate other block and item sprites, excluding the clock and compass");
+        addNumber("tickInterval", "Animation Rate Divisor", 1, 1, 4, 1)
+            .description("Upload animated frames every N ticks (1 = 20Hz vanilla, 2 = 10Hz, 4 = 5Hz)");
     }
 }

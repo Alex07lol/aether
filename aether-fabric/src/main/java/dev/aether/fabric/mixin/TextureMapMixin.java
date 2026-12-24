@@ -1,20 +1,27 @@
 package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.debug.UiProbe;
+import dev.aether.fabric.graphics.AtlasAnisotropy;
+import dev.aether.fabric.performance.PerfDiagnostics;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.TextureAnimationsModule;
-import dev.aether.fabric.graphics.AtlasAnisotropy;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.resources.IResourceManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import net.minecraft.client.resources.IResourceManager;
 
-/** Skips atlas frame uploads for paused vanilla block animations. */
+/**
+ * Skips atlas frame uploads for paused or rate-throttled vanilla block animations
+ * while keeping clock and compass sprites responsive at 20Hz.
+ * <p>
+ * Note: {@code tickInterval} only reduces update cadence (e.g. 10Hz or 5Hz) and never
+ * expires stationary visible chunks, so static water/lava/fire/portals continue animating.
+ */
 @Mixin(TextureMap.class)
 public abstract class TextureMapMixin {
     @Unique private boolean aether$animationsOn;
@@ -23,6 +30,8 @@ public abstract class TextureMapMixin {
     @Unique private boolean aether$fire = true;
     @Unique private boolean aether$portal = true;
     @Unique private boolean aether$other = true;
+    @Unique private boolean aether$throttleSkipTick;
+    @Unique private int aether$animTick;
 
     @Inject(method = "loadTextureAtlas(Lnet/minecraft/client/resources/IResourceManager;)V",
         at = @At("TAIL"), require = 1)
@@ -30,16 +39,13 @@ public abstract class TextureMapMixin {
         AtlasAnisotropy.apply((TextureMap) (Object) this);
     }
 
-    /**
-     * Reads the module state once per atlas animation update, not once per sprite. That keeps
-     * the per-sprite loop down to one boolean check when the module is off and a few field
-     * compares when it is on.
-     */
     @Inject(method = "updateAnimations", at = @At("HEAD"), require = 1)
     private void aether$refreshAnimationFlags(CallbackInfo ci) {
+        aether$animTick++;
         AbstractModule module = AbstractModule.getModule(TextureAnimationsModule.ID);
         if (module == null || !module.isEnabled()) {
             aether$animationsOn = false;
+            aether$throttleSkipTick = false;
             return;
         }
         aether$animationsOn = true;
@@ -48,6 +54,8 @@ public abstract class TextureMapMixin {
         aether$fire = module.boolValue("fire", true);
         aether$portal = module.boolValue("portal", true);
         aether$other = module.boolValue("other", true);
+        int interval = Math.max(1, module.intValue("tickInterval", 1));
+        aether$throttleSkipTick = interval > 1 && (aether$animTick % interval) != 0;
     }
 
     @Redirect(method = "updateAnimations()V", at = @At(value = "INVOKE",
@@ -55,20 +63,38 @@ public abstract class TextureMapMixin {
     private void aether$updateSelectedAnimation(TextureAtlasSprite sprite) {
         if (!aether$animationsOn) {
             sprite.updateAnimation();
+            PerfDiagnostics.recordSpriteUpload(false);
             return;
         }
         if (UiProbe.HOOKS) UiProbe.hit("animation filter");
         String name = sprite.getIconName();
+        boolean isClockOrCompass = name.endsWith("/clock") || name.endsWith("/compass");
+        if (isClockOrCompass) {
+            sprite.updateAnimation();
+            PerfDiagnostics.recordSpriteUpload(false);
+            return;
+        }
+        if (aether$throttleSkipTick) {
+            PerfDiagnostics.recordSpriteUpload(true);
+            return;
+        }
+        boolean allowed;
         if (name.endsWith("/water_still") || name.endsWith("/water_flow")) {
-            if (aether$water) sprite.updateAnimation();
+            allowed = aether$water;
         } else if (name.endsWith("/lava_still") || name.endsWith("/lava_flow")) {
-            if (aether$lava) sprite.updateAnimation();
+            allowed = aether$lava;
         } else if (name.endsWith("/fire_layer_0") || name.endsWith("/fire_layer_1")) {
-            if (aether$fire) sprite.updateAnimation();
+            allowed = aether$fire;
         } else if (name.endsWith("/portal")) {
-            if (aether$portal) sprite.updateAnimation();
-        } else if (!name.endsWith("/clock") && !name.endsWith("/compass")) {
-            if (aether$other) sprite.updateAnimation();
+            allowed = aether$portal;
+        } else {
+            allowed = aether$other;
+        }
+        if (allowed) {
+            sprite.updateAnimation();
+            PerfDiagnostics.recordSpriteUpload(false);
+        } else {
+            PerfDiagnostics.recordSpriteUpload(true);
         }
     }
 }

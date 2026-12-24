@@ -21,5 +21,7 @@ public final class ParticleDetailsModule extends AbstractModule {
         addBool("fireworks", "Fireworks", true);
         addBool("rain", "Rain Splashes", true);
         addBool("critical", "Critical Hits", true);
+        addNumber("maxParticles", "Max Particles (0 = vanilla)", 0, 0, 4000, 100)
+            .description("Cap active particles across all layers to prevent particle-storm drops; 0 is off");
     }
 }

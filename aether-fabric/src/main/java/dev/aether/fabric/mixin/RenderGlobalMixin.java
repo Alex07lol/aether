@@ -3,9 +3,11 @@ package dev.aether.fabric.mixin;
 import dev.aether.fabric.debug.UiProbe;
 import dev.aether.fabric.effect.CloudRenderer;
 import dev.aether.fabric.performance.EntityTickCull;
+import dev.aether.fabric.performance.PerfDiagnostics;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.SkyCustomizationModule;
 import dev.aether.module.impl.movement.BlockOverlayModule;
+import dev.aether.module.impl.performance.ChunkBudgetModule;
 import dev.aether.module.impl.performance.FastCloudsModule;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
@@ -26,8 +28,10 @@ import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -43,6 +47,40 @@ public abstract class RenderGlobalMixin {
     @Shadow private int cloudTickCounter;
 
     private static ResourceLocation aether$transparent;
+    @Unique private long aether$chunkStartNs;
+    @Unique private boolean aether$chunkCapped;
+
+    /** Chunk Budget: caps per-frame chunk upload finish deadline; may trade pop-in speed for steadier frame pacing. */
+    @ModifyVariable(method = "updateChunks(J)V", at = @At("HEAD"), argsOnly = true, require = 0)
+    private long aether$capChunkBudget(long finishTimeNano) {
+        boolean diagOn = PerfDiagnostics.isEnabled();
+        AbstractModule budget = AbstractModule.getModule(ChunkBudgetModule.ID);
+        boolean budgetOn = budget != null && budget.isEnabled();
+        if (!diagOn && !budgetOn) {
+            aether$chunkStartNs = 0L;
+            aether$chunkCapped = false;
+            return finishTimeNano;
+        }
+        aether$chunkStartNs = System.nanoTime();
+        aether$chunkCapped = false;
+        if (budgetOn) {
+            int ms = Math.max(1, budget.intValue("budgetMs", 4));
+            long capDeadline = aether$chunkStartNs + ms * 1_000_000L;
+            if (finishTimeNano > capDeadline) {
+                aether$chunkCapped = true;
+                return capDeadline;
+            }
+        }
+        return finishTimeNano;
+    }
+
+    @Inject(method = "updateChunks(J)V", at = @At("RETURN"), require = 0)
+    private void aether$recordChunkPass(long finishTimeNano, CallbackInfo ci) {
+        if (aether$chunkStartNs != 0L) {
+            PerfDiagnostics.recordChunkUpdatePass(System.nanoTime() - aether$chunkStartNs, aether$chunkCapped);
+            aether$chunkStartNs = 0L;
+        }
+    }
 
     /** Entity Tick Cull: one render pass per RenderGlobal.renderEntities call. */
     @Inject(method = "renderEntities", at = @At("HEAD"), require = 1)

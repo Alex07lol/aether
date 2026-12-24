@@ -25,6 +25,12 @@ public class FpsOptimizerModule extends AbstractModule {
 
         addBool("entityCulling", "Entity Culling", true)
             .description("Skip non-player entities outside the view cone");
+        addBool("unfocusedFpsCap", "Cap Unfocused FPS", false)
+            .description("Limit framerate when the Minecraft window is in the background");
+        addNumber("unfocusedFps", "Unfocused FPS Limit", 30, 10, 60, 5)
+            .description("Framerate cap while the window is unfocused");
+        addBool("perfDiagnostics", "Perf Diagnostics Overlay", false)
+            .description("Opt-in frame-time, chunk-budget, sprite, and GC diagnostic line");
         addKeybind("keybind", "Keybind", Keyboard.KEY_Z);
     }
 }

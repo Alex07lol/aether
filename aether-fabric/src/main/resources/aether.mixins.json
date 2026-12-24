@@ -25,6 +25,7 @@
     "ActiveRenderInfoMixin",
     "EntityLivingBaseTickCullMixin",
     "GuiIngameMixin",
+    "GuiIngameMenuMixin",
     "GuiVideoSettingsMixin",
     "ItemRendererMixin",
     "LeafCullingMixin",

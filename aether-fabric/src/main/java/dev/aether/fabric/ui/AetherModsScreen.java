@@ -48,8 +48,8 @@ public final class AetherModsScreen extends GuiScreen {
     private static final int C_CARD_HOVER = 0xFF252932;  // #252932
     private static final int C_BORDER = 0xFF2C3039;      // #2C3039
     private static final int C_TEXT = 0xFFF0F2F5;        // #F0F2F5
-    private static final int C_TEXT_SEC = 0xFF9298A5;    // #9298A5
-    private static final int C_TEXT_MUTED = 0xFF656B76;  // #656B76
+    private static final int C_TEXT_SEC = 0xFFB0BAC8; // #B0BAC8
+    private static final int C_TEXT_MUTED = 0xFF929CAC; // #929CAC
     private static final int C_ACCENT = 0xFF6495ED;      // #6495ED
     private static final int C_TOGGLE_OFF = 0xFF383D46;  // #383D46
     private static final int C_ERROR = 0xFFEF6464;       // #EF6464
@@ -375,7 +375,7 @@ public final class AetherModsScreen extends GuiScreen {
         scroll = Math.max(0, Math.min(scroll, maxScroll));
 
         if (modules.isEmpty()) {
-            text(g, "No modules match your search.", CONTENT_X, GRID_Y + 36, F_BODY, C_TEXT_MUTED);
+            text(g, "No modules match the current search or filter.", CONTENT_X, GRID_Y + 36, F_BODY, C_TEXT_SEC);
             return;
         }
 
@@ -403,6 +403,7 @@ public final class AetherModsScreen extends GuiScreen {
 
             // Top-right toggle switch
             drawToggle(g, cx + cw - 44, cy + 14, enabled);
+            text(g, enabled ? "ON" : "OFF", cx + cw - 72, cy + 26, F_TINY, enabled ? C_ACCENT : C_TEXT_SEC);
 
             // Module name
             text(g, fit(g, m.metadata().name(), cw - 24, F_CARD_TITLE),
@@ -840,7 +841,7 @@ public final class AetherModsScreen extends GuiScreen {
             if (button == 1) {
                 selected = m; panelScroll = 0; expanded = null;
             } else if (button == 0) {
-                if (x >= cx + cw - 48 && y <= cy + 36) {
+                if (x >= cx + cw - 76 && y <= cy + 36) {
                     m.toggle();
                 } else if (!m.settings().isEmpty()) {
                     selected = m; panelScroll = 0; expanded = null;

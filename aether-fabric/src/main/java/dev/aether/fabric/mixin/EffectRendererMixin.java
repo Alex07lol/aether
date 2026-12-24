@@ -18,6 +18,7 @@ import net.minecraft.client.particle.EntityRainFX;
 import net.minecraft.client.particle.EntityReddustFX;
 import net.minecraft.client.particle.EntitySmokeFX;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -28,6 +29,8 @@ import java.util.List;
 /** Discard disabled particle families and particles beyond the render distance. */
 @Mixin(EffectRenderer.class)
 public abstract class EffectRendererMixin {
+    @Shadow private List<EntityFX>[][] fxLayers;
+
     @Inject(method = "addEffect(Lnet/minecraft/client/particle/EntityFX;)V", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$filterParticle(EntityFX effect, CallbackInfo ci) {
         if (UiProbe.HOOKS) UiProbe.hit("particle spawn hook");
@@ -37,6 +40,22 @@ public abstract class EffectRendererMixin {
         }
         AbstractModule module = AbstractModule.getModule(ParticleDetailsModule.ID);
         if (module == null || !module.isEnabled() || effect == null) return;
+        int maxParticles = module.intValue("maxParticles", 0);
+        if (maxParticles > 0 && fxLayers != null) {
+            int total = 0;
+            for (int layer = 0; layer < fxLayers.length; layer++) {
+                if (fxLayers[layer] == null) continue;
+                for (int alpha = 0; alpha < fxLayers[layer].length; alpha++) {
+                    if (fxLayers[layer][alpha] != null) {
+                        total += fxLayers[layer][alpha].size();
+                    }
+                }
+            }
+            if (total >= maxParticles) {
+                ci.cancel();
+                return;
+            }
+        }
         String setting = null;
         if (effect instanceof EntitySmokeFX) setting = "smoke";
         else if (effect instanceof EntityFlameFX) setting = "flame";

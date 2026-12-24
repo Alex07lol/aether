@@ -65,6 +65,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new FastCloudsModule());
         AbstractModule.registerModule(new FastWeatherModule());
         AbstractModule.registerModule(new LeafCullingModule());
+        AbstractModule.registerModule(new ChunkBudgetModule());
         if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
 
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.FPS,
@@ -216,6 +217,9 @@ public final class AetherFabricClient implements ClientModInitializer {
             System.out.println("[Aether][fps] " + Minecraft.getDebugFPS());
         }
         dev.aether.fabric.debug.UiProbe.tick();
+        AbstractModule fpsOpt = AbstractModule.getModule(FpsOptimizerModule.ID);
+        dev.aether.fabric.performance.PerfDiagnostics.setEnabled(
+            fpsOpt != null && fpsOpt.isEnabled() && fpsOpt.boolValue("perfDiagnostics", false));
         // Entity culling is applied by RenderManagerMixin.
         MotionBlurModule module = motionBlur;
         if (module == null) {
