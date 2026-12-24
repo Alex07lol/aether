@@ -1,10 +1,14 @@
 package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.ui.AetherModsScreen;
+import dev.aether.fabric.ui.GuiAetherStudio;
+import dev.aether.module.AbstractModule;
+import dev.aether.module.impl.interface_.ConfirmDisconnectModule;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiIngameMenu;
 import net.minecraft.client.gui.GuiScreen;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -17,7 +21,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class GuiIngameMenuMixin extends GuiScreen {
 
     private static final int AETHER_MODS_BUTTON_ID = 9101;
+    private static final int AETHER_STUDIO_BUTTON_ID = 9103;
     private static final String AETHER_MODS_LABEL = "Aether Mods";
+
+    @Unique
+    private long aether$confirmDisconnectUntilMs = 0L;
 
     @Inject(method = "initGui", at = @At("TAIL"), require = 0)
     private void aether$addModsButton(CallbackInfo ci) {
@@ -47,6 +55,10 @@ public abstract class GuiIngameMenuMixin extends GuiScreen {
         } else {
             this.buttonList.add(new GuiButton(AETHER_MODS_BUTTON_ID, x, belowY, 200, 20, AETHER_MODS_LABEL));
         }
+        int studioX = this.width / 2 + 104;
+        if (studioX + 54 <= this.width - 4 && !overlapsAny(studioX, preferredY, 54, 20)) {
+            this.buttonList.add(new GuiButton(AETHER_STUDIO_BUTTON_ID, studioX, preferredY, 54, 20, "Studio"));
+        }
     }
 
     private boolean overlapsAny(int x, int y, int w, int h) {
@@ -63,9 +75,29 @@ public abstract class GuiIngameMenuMixin extends GuiScreen {
 
     @Inject(method = "actionPerformed", at = @At("HEAD"), cancellable = true, require = 0)
     private void aether$openModsScreen(GuiButton button, CallbackInfo ci) {
-        if (button != null && button.id == AETHER_MODS_BUTTON_ID) {
+        if (button == null) {
+            return;
+        }
+        if (button.id == AETHER_MODS_BUTTON_ID) {
             this.mc.displayGuiScreen(new AetherModsScreen(this));
             ci.cancel();
+            return;
+        }
+        if (button.id == AETHER_STUDIO_BUTTON_ID) {
+            this.mc.displayGuiScreen(new GuiAetherStudio(this));
+            ci.cancel();
+            return;
+        }
+        if (button.id == 1 && this.mc != null && !this.mc.isIntegratedServerRunning()) {
+            AbstractModule confirm = AbstractModule.getModule(ConfirmDisconnectModule.ID);
+            if (confirm != null && confirm.isEnabled()) {
+                long now = System.currentTimeMillis();
+                if (now > aether$confirmDisconnectUntilMs) {
+                    aether$confirmDisconnectUntilMs = now + 4000L;
+                    button.displayString = "\u00A7cClick again to disconnect";
+                    ci.cancel();
+                }
+            }
         }
     }
 }

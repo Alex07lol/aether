@@ -37,5 +37,6 @@ public abstract class FontWidthMixin {
     @Inject(method = {"onResourceManagerReload", "setUnicodeFlag", "setBidiFlag"}, at = @At("RETURN"), require = 3)
     private void aether$invalidate(CallbackInfo callback) {
         java.util.Arrays.fill(aether$labels, null);
+        dev.aether.fabric.font.AetherFontManager.invalidateAll();
     }
 }

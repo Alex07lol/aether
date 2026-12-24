@@ -39,6 +39,20 @@ public final class GameProcess {
     public static List<String> command(Path javaExe, Path gameDir, int heapMb, int width, int height,
                                        String username, boolean safeMode, String renderer, List<String> extraJvm,
                                        List<String> extraGame) {
+        return command(javaExe, gameDir, heapMb, width, height, username, offlineUuid(username), "0",
+            safeMode, renderer, extraJvm, extraGame);
+    }
+
+    public static List<String> command(Path javaExe, Path gameDir, int heapMb, int width, int height,
+                                       String username, String uuid, String accessToken,
+                                       boolean safeMode, String renderer, List<String> extraJvm,
+                                       List<String> extraGame) {
+        String cleanUser = username == null || username.trim().isEmpty() ? "Player" : username.trim();
+        String effectiveUuid = (uuid == null || uuid.trim().isEmpty()) ? offlineUuid(cleanUser) : uuid.trim();
+        String effectiveToken = (accessToken == null || accessToken.trim().isEmpty()) ? "0" : accessToken.trim();
+        if (!effectiveUuid.equals(offlineUuid(cleanUser)) && "0".equals(effectiveToken)) {
+            throw new IllegalStateException("Authenticated account requires a valid access token");
+        }
         List<String> command = new ArrayList<>();
         command.add(javaExe.toAbsolutePath().toString());
         command.add("-Xms" + Math.max(256, Math.min(heapMb, 1024)) + "M");
@@ -63,11 +77,11 @@ public final class GameProcess {
         command.add("--assetIndex");
         command.add("1.8");
         command.add("--username");
-        command.add(username == null || username.trim().isEmpty() ? "Player" : username.trim());
+        command.add(cleanUser);
         command.add("--uuid");
-        command.add(offlineUuid(username));
+        command.add(effectiveUuid);
         command.add("--accessToken");
-        command.add("0");
+        command.add(effectiveToken);
         command.add("--version");
         command.add("1.8.9");
         command.add("--width");

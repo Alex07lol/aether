@@ -176,7 +176,7 @@ public final class MicrosoftLogin {
             if (progress != null) {
                 progress.accept(url);
             } else {
-                openBrave(url);
+                openSystemBrowser(url);
             }
             code = result.get(5, TimeUnit.MINUTES);
         } catch (TimeoutException e) {
@@ -240,26 +240,37 @@ public final class MicrosoftLogin {
 
     public static void openDevicePage() throws InterruptedException {
         try {
-            openBrave("https://microsoft.com/devicelogin");
+            openSystemBrowser("https://microsoft.com/devicelogin");
         } catch (IOException ignored) {
             // The menu also displays the address for manual entry.
         }
     }
 
-    private static void openBrave(String url) throws IOException, InterruptedException {
-        for (String key : new String[]{"LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"}) {
-            String base = System.getenv(key);
-            if (base == null) continue;
-            File exe = new File(base, "BraveSoftware/Brave-Browser/Application/brave.exe");
-            if (exe.isFile()) {
-                Process browser = new ProcessBuilder(exe.getAbsolutePath(), "--new-tab", url)
-                    .directory(exe.getParentFile()).start();
-                if (browser.waitFor(2, TimeUnit.SECONDS) && browser.exitValue() != 0)
-                    throw new Failure("Brave exit " + browser.exitValue());
-                return;
+    private static void openSystemBrowser(String url) throws IOException, InterruptedException {
+        try {
+            if (java.awt.Desktop.isDesktopSupported()) {
+                java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
+                if (desktop.isSupported(java.awt.Desktop.Action.BROWSE)) {
+                    desktop.browse(URI.create(url));
+                    return;
+                }
             }
+        } catch (Throwable ignored) {
+            // Fall through to OS-specific browser openers.
         }
-        throw new Failure("Brave not found");
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        ProcessBuilder pb;
+        if (os.contains("win")) {
+            pb = new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url);
+        } else if (os.contains("mac")) {
+            pb = new ProcessBuilder("open", url);
+        } else {
+            pb = new ProcessBuilder("xdg-open", url);
+        }
+        Process browser = pb.start();
+        if (browser.waitFor(2, TimeUnit.SECONDS) && browser.exitValue() != 0) {
+            throw new Failure("Browser open exited with " + browser.exitValue());
+        }
     }
 
     private static JsonObject request(String url, String body, String token, String stage) throws IOException {

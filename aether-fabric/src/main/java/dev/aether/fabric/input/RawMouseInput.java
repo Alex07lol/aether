@@ -7,15 +7,15 @@ import net.java.games.input.Mouse;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.MouseHelper;
 
+import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Reads the mouse as raw device deltas, without Windows pointer speed or acceleration.
+ * Enables OS-level raw mouse motion (bypassing Windows pointer speed and acceleration).
  * <p>
- * LWJGL 2 has no raw mouse mode, so this polls the mouse through JInput's DirectInput backend on a
- * small daemon thread. {@link RawMouseHelper} hands the accumulated movement to the game in place
- * of {@link Mouse#getDX()}. Written for Aether; the idea comes from Soar's RawMouseHelper, but no
- * code is shared, and luka's SDL hint does not apply because Aether runs on LWJGL 2.
+ * When running under LWJGL 3 (pylon/GLFW), enables {@code GLFW_RAW_MOUSE_MOTION} directly on the
+ * game window via reflection (since compile-time classpath targets LWJGL 2) without needing
+ * external JInput DLLs. Falls back to JInput only when GLFW raw mouse motion is unavailable.
  */
 public final class RawMouseInput {
 
@@ -23,6 +23,9 @@ public final class RawMouseInput {
     private static final AtomicInteger PENDING_Y = new AtomicInteger();
 
     private static volatile boolean active;
+    private static volatile boolean pylonMode;
+    private static volatile boolean glfwMode;
+    private static volatile long glfwWindow;
     private static volatile Minecraft client;
     private static Thread thread;
     private static MouseHelper previousHelper;
@@ -30,15 +33,31 @@ public final class RawMouseInput {
     private static boolean unavailable;
     private static boolean reported;
 
+    private static boolean pylonChecked;
+    private static Object pylonDisplay;
+    private static Method mPylonSetRawInput;
+
+    private static boolean glfwChecked;
+    private static Method mGetCurrentContext;
+    private static Method mRawSupported;
+    private static Method mSetInputMode;
+    private static int glfwRawMouseMotion;
+    private static int glfwTrue;
+    private static int glfwFalse;
+
     private RawMouseInput() {
     }
 
-    /** Starts reading raw deltas and swaps in {@link RawMouseHelper}. Safe to call every tick. */
+    /** Enables raw mouse input. Safe to call every tick. */
     public static synchronized void enable(Minecraft mc) {
         if (unavailable || mc == null || mc.mouseHelper == null) {
             return;
         }
         client = mc;
+        if (trySetPylonRaw(true) || trySetGlfwRaw(true)) {
+            active = true;
+            return;
+        }
         if (!helperInstalled) {
             previousHelper = mc.mouseHelper;
             mc.mouseHelper = new RawMouseHelper();
@@ -61,9 +80,89 @@ public final class RawMouseInput {
         }
     }
 
-    /** Stops reading, clears any pending movement and puts the vanilla helper back. */
+    private static boolean initPylon() {
+        if (pylonChecked) return mPylonSetRawInput != null;
+        pylonChecked = true;
+        try {
+            Class<?> displaySdl = Class.forName("pl.tomgirl.pylon.window.DisplaySdl");
+            pylonDisplay = displaySdl.getMethod("instance").invoke(null);
+            mPylonSetRawInput = displaySdl.getMethod("setRawInput", boolean.class);
+            return pylonDisplay != null && mPylonSetRawInput != null;
+        } catch (Throwable ignored) {
+            pylonDisplay = null;
+            mPylonSetRawInput = null;
+            return false;
+        }
+    }
+
+    private static boolean trySetPylonRaw(boolean enable) {
+        if (!initPylon()) return false;
+        try {
+            if (pylonMode != enable) {
+                mPylonSetRawInput.invoke(pylonDisplay, Boolean.valueOf(enable));
+                pylonMode = enable;
+                if (enable) {
+                    System.out.println("[Aether] Enabled native SDL3 raw mouse input (pylon)");
+                }
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean initGlfw() {
+        if (glfwChecked) return mSetInputMode != null;
+        glfwChecked = true;
+        try {
+            Class<?> glfw = Class.forName("org.lwjgl.glfw.GLFW");
+            mGetCurrentContext = glfw.getMethod("glfwGetCurrentContext");
+            mRawSupported = glfw.getMethod("glfwRawMouseMotionSupported");
+            mSetInputMode = glfw.getMethod("glfwSetInputMode", long.class, int.class, int.class);
+            glfwRawMouseMotion = glfw.getField("GLFW_RAW_MOUSE_MOTION").getInt(null);
+            glfwTrue = glfw.getField("GLFW_TRUE").getInt(null);
+            glfwFalse = glfw.getField("GLFW_FALSE").getInt(null);
+            return true;
+        } catch (Throwable ignored) {
+            mSetInputMode = null;
+            return false;
+        }
+    }
+
+    private static boolean trySetGlfwRaw(boolean enable) {
+        if (!initGlfw()) return false;
+        try {
+            long win = ((Long) mGetCurrentContext.invoke(null)).longValue();
+            if (win == 0L) return false;
+            if (enable) {
+                boolean supported = ((Boolean) mRawSupported.invoke(null)).booleanValue();
+                if (!supported) return false;
+                if (!glfwMode || glfwWindow != win) {
+                    mSetInputMode.invoke(null, win, glfwRawMouseMotion, glfwTrue);
+                    glfwWindow = win;
+                    glfwMode = true;
+                    System.out.println("[Aether] Enabled native GLFW raw mouse motion");
+                }
+            } else if (glfwMode && glfwWindow != 0L) {
+                mSetInputMode.invoke(null, glfwWindow, glfwRawMouseMotion, glfwFalse);
+                glfwMode = false;
+                glfwWindow = 0L;
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Stops raw mouse input and restores the vanilla mouse state. */
     public static synchronized void disable(Minecraft mc) {
         active = false;
+        if (pylonMode) {
+            trySetPylonRaw(false);
+        }
+        if (glfwMode) {
+            trySetGlfwRaw(false);
+        }
         PENDING_X.set(0);
         PENDING_Y.set(0);
         if (helperInstalled && mc != null && previousHelper != null) {
@@ -156,6 +255,12 @@ public final class RawMouseInput {
     private static void fail(Throwable error) {
         unavailable = true;
         active = false;
+        Minecraft mc = client;
+        if (helperInstalled && mc != null && previousHelper != null) {
+            mc.mouseHelper = previousHelper;
+            helperInstalled = false;
+            previousHelper = null;
+        }
         if (!reported) {
             reported = true;
             System.out.println("[Aether] Raw Input is not available on this setup: " + error);

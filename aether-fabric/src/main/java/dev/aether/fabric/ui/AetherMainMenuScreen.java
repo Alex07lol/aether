@@ -3,6 +3,7 @@ package dev.aether.fabric.ui;
 import dev.aether.fabric.account.AetherAccounts;
 import dev.aether.fabric.account.AccountVault;
 import dev.aether.fabric.account.MicrosoftLogin;
+import dev.aether.fabric.account.SkinHeadCache;
 import dev.aether.fabric.ui.MenuArt.Style;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -207,7 +208,7 @@ public class AetherMainMenuScreen extends GuiScreen {
         int quitX = mc.displayWidth - px(13) - corner;
         buttons.add(new Button(Style.CLOSE, "", quitX, px(13), corner, corner, () -> mc.shutdown()));
         int right = quitX - px(7);
-        int nameWidth = px(Math.max(74, accountLabelName.length() * 7 + 18));
+        int nameWidth = px(Math.max(94, accountLabelName.length() * 7 + 38));
         accountX = right - px(176);
         accountY = px(45);
         buttons.add(new Button(Style.ACCOUNT, accountLabelName, right-nameWidth, px(13), nameWidth, corner, () -> {
@@ -278,7 +279,12 @@ public class AetherMainMenuScreen extends GuiScreen {
         }
 
         void draw(boolean hover) {
-            art.draw(style, label, hover, x, y, w, h, k);
+            if (style == Style.ACCOUNT) {
+                String uuid = mc.getSession() == null ? "" : mc.getSession().getPlayerID();
+                art.drawAccount(style, label, SkinHeadCache.get(label, uuid), SkinHeadCache.version(), hover, x, y, w, h, k);
+            } else {
+                art.draw(style, label, hover, x, y, w, h, k);
+            }
         }
     }
 

@@ -41,6 +41,93 @@ public final class UiProbe {
 
     private static net.minecraft.client.entity.EntityOtherPlayerMP capePeer;
 
+    private static void runVideoVerify(Minecraft mc) {
+        if (worldTicks == 20) {
+            AbstractModule fpsOpt = AbstractModule.getModule("fps_optimizer");
+            AbstractModule chunkBudget = AbstractModule.getModule("chunk_budget");
+            AbstractModule anims = AbstractModule.getModule("texture_animations");
+            AbstractModule particles = AbstractModule.getModule("particle_details");
+            if (fpsOpt != null) {
+                fpsOpt.enable();
+                setBoolSetting(fpsOpt, "perfDiagnostics", true);
+            }
+            if (chunkBudget != null) {
+                chunkBudget.enable();
+                chunkBudget.setNumberValue("budgetMs", 4);
+            }
+            if (anims != null) {
+                anims.enable();
+                anims.setNumberValue("tickInterval", 2);
+            }
+            if (particles != null) {
+                particles.enable();
+                particles.setNumberValue("maxParticles", 500);
+            }
+            // Place a stationary water block in view on the integrated server
+            if (mc.isIntegratedServerRunning() && mc.getIntegratedServer() != null) {
+                net.minecraft.world.WorldServer ws = mc.getIntegratedServer().worldServerForDimension(0);
+                if (ws != null) {
+                    net.minecraft.util.BlockPos pos = mc.thePlayer.getPosition()
+                        .offset(mc.thePlayer.getHorizontalFacing(), 3);
+                    ws.setBlockState(pos, net.minecraft.init.Blocks.water.getDefaultState());
+                }
+            }
+            System.out.println("[Aether][verify] enabled perfDiagnostics, chunk_budget(4ms), texture_animations(2x), maxParticles(500)");
+        } else if (worldTicks == 60) {
+            mc.displayGuiScreen(new net.minecraft.client.gui.GuiIngameMenu());
+        } else if (worldTicks == 70 && mc.currentScreen instanceof net.minecraft.client.gui.GuiIngameMenu) {
+            shoot(mc, "verify-pause");
+            net.minecraft.client.gui.GuiIngameMenu pause = (net.minecraft.client.gui.GuiIngameMenu) mc.currentScreen;
+            // Click the "Aether Mods" button at its center (width / 2, height / 4 + 66)
+            try {
+                java.lang.reflect.Method mcClick = net.minecraft.client.gui.GuiScreen.class
+                    .getDeclaredMethod("mouseClicked", int.class, int.class, int.class);
+                mcClick.setAccessible(true);
+                mcClick.invoke(pause, pause.width / 2, pause.height / 4 + 66, 0);
+            } catch (Exception ignored) {
+            }
+            System.out.println("[Aether][verify] pause click -> "
+                + (mc.currentScreen == null ? "null" : mc.currentScreen.getClass().getSimpleName()));
+            mc.displayGuiScreen(new dev.aether.fabric.ui.GuiAetherVideoSettings(pause));
+        } else if (worldTicks == 80 && mc.currentScreen instanceof dev.aether.fabric.ui.GuiAetherVideoSettings) {
+            shoot(mc, "verify-video-perf");
+            // Resize to small 640x360 and re-verify pause menu placement
+            try {
+                org.lwjgl.opengl.Display.setDisplayMode(new org.lwjgl.opengl.DisplayMode(640, 360));
+            } catch (org.lwjgl.LWJGLException ignored) {
+            }
+            mc.displayGuiScreen(new net.minecraft.client.gui.GuiIngameMenu());
+        } else if (worldTicks == 90 && mc.currentScreen instanceof net.minecraft.client.gui.GuiIngameMenu) {
+            shoot(mc, "verify-pause-small");
+            try {
+                org.lwjgl.opengl.Display.setDisplayMode(new org.lwjgl.opengl.DisplayMode(854, 480));
+            } catch (org.lwjgl.LWJGLException ignored) {
+            }
+            mc.displayGuiScreen(null);
+        } else if (worldTicks == 165) {
+            shoot(mc, "verify-water-t1");
+        } else if (worldTicks == 190) {
+            shoot(mc, "verify-hud-diag");
+            System.out.println("[Aether][verify] diag=" + dev.aether.fabric.performance.PerfDiagnostics.summaryLine());
+            AbstractModule anims = AbstractModule.getModule("texture_animations");
+            if (anims != null) anims.disable();
+        } else if (worldTicks == 215) {
+            System.out.println("[Aether][verify] after anims off diag=" + dev.aether.fabric.performance.PerfDiagnostics.summaryLine());
+            AbstractModule fpsOpt = AbstractModule.getModule("fps_optimizer");
+            if (fpsOpt != null) setBoolSetting(fpsOpt, "perfDiagnostics", false);
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void setBoolSetting(AbstractModule module, String id, boolean value) {
+        for (dev.aether.module.setting.Setting s : module.settings()) {
+            if (id.equals(s.id()) && s.value() instanceof Boolean) {
+                s.setValue(Boolean.valueOf(value));
+                return;
+            }
+        }
+    }
+
     private static void capeMenuTest(Minecraft mc) {
         if (worldTicks==10 && System.getenv("AETHER_TEST_PEER")!=null) {
             java.util.UUID uuid=java.util.UUID.fromString(System.getenv("AETHER_TEST_PEER"));
@@ -212,8 +299,11 @@ public final class UiProbe {
                 if (worldTicks == 80 && System.getenv("AETHER_EFFECTS_TEST") != null) {
                     mc.displayGuiScreen(new net.minecraft.client.gui.inventory.GuiInventory(mc.thePlayer));
                 }
+                if ("1".equals(System.getenv("AETHER_VIDEO_VERIFY"))) {
+                    runVideoVerify(mc);
+                }
             }
-            if (worldTicks == 180) {
+            if (worldTicks == 220) {
                 System.out.println("[Aether][probe] world hooks complete");
                 mc.shutdown();
             } else if (tick == 1200) mc.shutdown();

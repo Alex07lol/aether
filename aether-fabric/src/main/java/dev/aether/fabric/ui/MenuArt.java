@@ -46,15 +46,19 @@ final class MenuArt {
     }
 
     void draw(Style style, String label, boolean hover, int x, int y, int w, int h, float scale) {
+        drawAccount(style, label, null, 0, hover, x, y, w, h, scale);
+    }
+
+    void drawAccount(Style style, String label, BufferedImage head, int headVersion, boolean hover, int x, int y, int w, int h, float scale) {
         if (w <= 0 || h <= 0) return;
-        String key = style + "/" + w + "/" + h + "/" + hover + "/" + label;
+        String key = style + "/" + w + "/" + h + "/" + hover + "/" + label + "/" + headVersion;
         Integer texture = cache.get(key);
         if (texture == null) {
             if (cache.size() >= 80) {
                 String oldest = cache.keySet().iterator().next();
                 TextureUtil.deleteTexture(cache.remove(oldest));
             }
-            texture = upload(paint(style, label, hover, w, h, scale));
+            texture = upload(paint(style, label, head, hover, w, h, scale));
             cache.put(key, texture);
         }
         blit(texture, x, y, w, h);
@@ -89,7 +93,7 @@ final class MenuArt {
         return source;
     }
 
-    private static BufferedImage paint(Style style, String label, boolean hover, int w, int h, float scale) {
+    private static BufferedImage paint(Style style, String label, BufferedImage head, boolean hover, int w, int h, float scale) {
         BufferedImage image = new BufferedImage(w * 4, h * 4, BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D g = image.createGraphics();
         g.scale(4, 4);
@@ -154,8 +158,19 @@ final class MenuArt {
             if (style == Style.BRAND) font = font.deriveFont(Collections.singletonMap(TextAttribute.TRACKING, .24f));
             TextLayout run = new TextLayout(label, font, g.getFontRenderContext());
             Rectangle2D bounds = run.getBounds();
-            double center = (w - (toggle ? 28 * scale : 0)) * .5;
-            double fit = Math.min(1, (center * 2 - 8 * scale) / Math.max(1, bounds.getWidth()));
+            boolean hasHead = head != null && style == Style.ACCOUNT;
+            double leftPad = hasHead ? 20 * scale : 0;
+            double center = leftPad + (w - leftPad - (toggle ? 28 * scale : 0)) * .5;
+            double fit = Math.min(1, ((w - leftPad - (toggle ? 28 * scale : 0)) - 8 * scale) / Math.max(1, bounds.getWidth()));
+            if (hasHead) {
+                int hs = Math.max(8, Math.round(15 * scale));
+                int hx = Math.round(6 * scale);
+                int hy = Math.round((h - hs) * .5f);
+                java.awt.Shape prevClip = g.getClip();
+                g.setClip(new RoundRectangle2D.Float(hx, hy, hs, hs, 3 * scale, 3 * scale));
+                g.drawImage(head, hx, hy, hs, hs, null);
+                g.setClip(prevClip);
+            }
             g.setColor(style == Style.MUTED || style == Style.FOOTER ? new Color(0xa4b7cc)
                 : style == Style.HEADING ? new Color(0x83caff) : new Color(0xf3f8ff));
             java.awt.geom.AffineTransform saved = g.getTransform();

@@ -31,11 +31,11 @@ This repository contains a Java 8 client core plus a Forge 1.8.9 adapter. The co
 - Renderer selection and diagnostics (`dev.aether.rendering`): requested/effective/active backend, capability reporting, fallback with a failure latch, and verified native-library loading. There is no Vulkan backend in this tree; see [docs/VULKAN_AUDIT.md](docs/VULKAN_AUDIT.md) for why.
 - Smoke tests that compile and run with plain `javac`.
 
-## Fabric account switcher
+## Fabric account switcher & multiplayer
 
-The Fabric title screen shows the active username beside Quit. Its menu can switch to a validated offline name, recall recent offline names, and restore the exact session supplied by the launcher. Recent offline names are saved in `config/aether-offline-accounts.txt`; authentication tokens are not saved there. Switch accounts from the title screen, before entering a world or server.
+The Fabric title screen and in-game Aether Mods menu (`AetherModsScreen`) show the active player's fetched skin head and username. You can switch to a validated offline name, recall recent offline names (`config/aether-offline-accounts.txt`), or sign in with a Microsoft account (cross-platform system browser OAuth + PKCE or Microsoft device code, with refresh tokens stored in the OS user credential vault / `config/aether-microsoft`). Account switching is guarded so it cannot run while connected to a world.
 
-Microsoft sign-in is currently unavailable. Aether needs its own Microsoft Entra public-client registration that accepts personal Microsoft accounts, followed by the device-code and Minecraft authentication integration. Supply the **Application (client) ID**, not a client secret, when that registration exists. The menu reports this setup requirement instead of presenting a login flow that cannot complete. See [Microsoft's desktop app registration guide](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration).
+Multiplayer networking preserves explicit ports, IPv6 addresses, and vanilla 1.8.9 DNS/SRV resolution while keeping per-connection virtual hostnames isolated on `C00Handshake`. To trace the connection and authentication lifecycle without exposing credentials, pass `-Daether.networkDiagnostics=true`.
 
 ## Verify
 

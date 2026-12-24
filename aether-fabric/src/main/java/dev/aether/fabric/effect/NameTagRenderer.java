@@ -1,5 +1,6 @@
 package dev.aether.fabric.effect;
 
+import dev.aether.fabric.cosmetic.AetherPresence;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.NameTagModule;
 import net.minecraft.client.Minecraft;
@@ -105,7 +106,9 @@ public final class NameTagRenderer {
             double dy = (entity.lastTickPosY + (entity.posY - entity.lastTickPosY) * partialTicks)
                 - camY + entity.height + 0.5D;
             double dz = (entity.lastTickPosZ + (entity.posZ - entity.lastTickPosZ) * partialTicks) - camZ;
-            int width = font.getStringWidth(label);
+            int textWidth = font.getStringWidth(label);
+            boolean showBadge = entity instanceof EntityPlayer && AetherPresence.isOnline(entity.getUniqueID());
+            int totalWidth = textWidth + (showBadge ? 10 : 0);
 
             GlStateManager.pushMatrix();
             try {
@@ -119,11 +122,16 @@ public final class NameTagRenderer {
                 GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
                 GlStateManager.depthMask(false);
                 if (background) {
-                    Gui.drawRect(-width / 2 - 2, -2, width / 2 + 2, 9, backgroundColor);
+                    Gui.drawRect(-totalWidth / 2 - 2, -2, totalWidth / 2 + 2, 9, backgroundColor);
                 }
                 GlStateManager.enableTexture2D();
                 GlStateManager.depthMask(true);
-                font.drawStringWithShadow(label, -width / 2.0F, 0.0F, textColor);
+                float startX = -totalWidth / 2.0F;
+                if (showBadge) {
+                    AetherPresence.drawBadge(mc, startX, 0.0F, 8.0F);
+                    startX += 10.0F;
+                }
+                font.drawStringWithShadow(label, startX, 0.0F, textColor);
             } finally {
                 GlStateManager.depthMask(true);
                 GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);

@@ -4,6 +4,7 @@ import dev.aether.module.AbstractModule;
 import dev.aether.module.ClientModule.ModuleCategory;
 import dev.aether.module.ClientModule.ModuleMetadata;
 import dev.aether.fabric.effect.CpsCounter;
+import dev.aether.fabric.service.CombatSessionTracker;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -14,6 +15,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.item.EntityTNTPrimed;
 import net.minecraft.init.Items;
+import net.minecraft.item.ItemPotion;
 import net.minecraft.item.ItemStack;
 import net.minecraft.potion.Potion;
 import net.minecraft.potion.PotionEffect;
@@ -33,6 +35,10 @@ public final class HudTextModule extends AbstractModule {
     private int comboCount;
     private long lastComboMillis;
     private double lastReach;
+    private long lastClockMs;
+    private String cachedClock = "";
+    private long lastMemMs;
+    private String cachedMem = "";
 
     public HudTextModule(Kind kind, String id, String name, int xPercent, int yPercent) {
         super(ModuleMetadata.builder(id, name).category(ModuleCategory.HUD)
@@ -42,6 +48,12 @@ public final class HudTextModule extends AbstractModule {
             .description("Distance from the left edge, as a screen percentage");
         addNumber("yPercent", "Vertical Position", yPercent, 0, 100, 1)
             .description("Distance from the top edge, as a screen percentage");
+        addNumber("xFine", "Fine X", -1, -1, 10000, 1);
+        addNumber("yFine", "Fine Y", -1, -1, 10000, 1);
+        addNumber("scalePercent", "Scale (%)", 100, 50, 200, 10)
+            .description("HUD element scale percentage (50% to 200%)");
+        addBool("inheritStyle", "Inherit Global Style", true)
+            .description("Use Aether's global HUD color and background defaults");
         addColor("color", "Text Color", 0xFFFFFFFF);
         addBool("background", "Background", false);
         if (kind == Kind.COMBO) {
@@ -87,11 +99,11 @@ public final class HudTextModule extends AbstractModule {
         AbstractModule module = AbstractModule.getModule("hud_combo");
         if (!(module instanceof HudTextModule) || !module.isEnabled()
             || !(target instanceof EntityLivingBase)) return;
-        HudTextModule counter = (HudTextModule) module;
-        long now = System.currentTimeMillis();
-        counter.comboCount = now - counter.lastComboMillis <= counter.intValue("resetMillis", 2000)
-            ? counter.comboCount + 1 : 1;
-        counter.lastComboMillis = now;
+        EntityLivingBase living = (EntityLivingBase) target;
+        CombatSessionTracker.recordAttackAttempt(living.getEntityId());
+        if (living.hurtTime >= 0) {
+            CombatSessionTracker.recordConfirmedHit(living.getEntityId(), module.intValue("resetMillis", 2000));
+        }
     }
 
     public String text(Minecraft mc) {
@@ -107,12 +119,24 @@ public final class HudTextModule extends AbstractModule {
                 double dz = mc.thePlayer.posZ - mc.thePlayer.lastTickPosZ;
                 return String.format(Locale.ROOT, "Speed  %.1f b/s",
                     Math.sqrt(dx * dx + dz * dz) * 20.0);
-            case MEMORY:
-                Runtime runtime = Runtime.getRuntime();
-                long used = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L);
-                return "Memory  " + used + " / " + runtime.maxMemory() / (1024L * 1024L) + " MB";
-            case CLOCK:
-                return "Time  " + LocalTime.now().format(CLOCK_FORMAT);
+            case MEMORY: {
+                long now = System.currentTimeMillis();
+                if (now - lastMemMs >= 500L || cachedMem.isEmpty()) {
+                    Runtime runtime = Runtime.getRuntime();
+                    long used = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L);
+                    cachedMem = "Memory  " + used + " / " + runtime.maxMemory() / (1024L * 1024L) + " MB";
+                    lastMemMs = now;
+                }
+                return cachedMem;
+            }
+            case CLOCK: {
+                long now = System.currentTimeMillis();
+                if (now - lastClockMs >= 250L || cachedClock.isEmpty()) {
+                    cachedClock = "Time  " + LocalTime.now().format(CLOCK_FORMAT);
+                    lastClockMs = now;
+                }
+                return cachedClock;
+            }
             case DIRECTION:
                 int index = (int) Math.floor(mc.thePlayer.rotationYaw / 90.0F + 0.5F) & 3;
                 return "Facing  " + DIRECTIONS[index];
@@ -168,8 +192,15 @@ public final class HudTextModule extends AbstractModule {
                 return String.format(Locale.ROOT, "Saturation  %.1f  Food  %d",
                     mc.thePlayer.getFoodStats().getSaturationLevel(),
                     mc.thePlayer.getFoodStats().getFoodLevel());
-            case POTION_COUNT:
-                return "Potions  " + mc.thePlayer.getActivePotionEffects().size();
+            case POTION_COUNT: {
+                int potions = 0;
+                for (ItemStack stack : mc.thePlayer.inventory.mainInventory) {
+                    if (stack != null && stack.getItem() instanceof ItemPotion) {
+                        potions += stack.stackSize;
+                    }
+                }
+                return "Potions  " + potions;
+            }
             case ITEMS: {
                 int arrows = 0;
                 int pearls = 0;
@@ -207,10 +238,7 @@ public final class HudTextModule extends AbstractModule {
                 return rounded + " Blocks";
             }
             case COMBO:
-                if (System.currentTimeMillis() - lastComboMillis > intValue("resetMillis", 2000)) {
-                    comboCount = 0;
-                }
-                return "Combo  " + comboCount;
+                return "Combo  " + CombatSessionTracker.comboCount(intValue("resetMillis", 2000));
             default:
                 return "";
         }
@@ -218,6 +246,35 @@ public final class HudTextModule extends AbstractModule {
 
     private static String key(String label, boolean pressed) {
         return pressed ? "[" + label + "]" : label;
+    }
+
+    /** Deterministic sample readout for the HUD Editor when gameplay data is absent. */
+    public String sampleText() {
+        switch (kind) {
+            case FPS: return "FPS  144";
+            case COORDINATES: return "XYZ  128 / 64 / -256";
+            case SPEED: return "Speed  5.6 b/s";
+            case MEMORY: return "Memory  512 / 2048 MB";
+            case CLOCK: return "Time  12:00:00";
+            case DIRECTION: return "Facing  North";
+            case PING: return "Ping  24 ms";
+            case SERVER: return "Server  play.aether.gg";
+            case CPS: return "CPS  12 L  /  8 R";
+            case POTIONS: return "Effects  Speed II 1:45";
+            case ARMOR: return "Armor  Diamond Chestplate 528";
+            case DAY: return "Day: 14";
+            case BLOCK: return "Block  Stone";
+            case TARGET: return "Target  Steve";
+            case MOUSE: return "Mouse  LMB  RMB";
+            case SATURATION: return "Saturation  20.0  Food  20";
+            case POTION_COUNT: return "Potions  4";
+            case ITEMS: return "Arrows  64  Pearls  16";
+            case STOPWATCH: return "Timer  01:24";
+            case TNT: return "TNT  3.2s  (6m)";
+            case REACH: return "2.95 Blocks";
+            case COMBO: return "Combo  4";
+            default: return "";
+        }
     }
 
 }

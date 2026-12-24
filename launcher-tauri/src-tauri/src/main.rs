@@ -4,7 +4,7 @@ use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env, fs,
     io::{BufReader, BufWriter, Read, Write},
     path::{Component, Path, PathBuf},
@@ -34,6 +34,7 @@ struct AppState {
     game_dir: PathBuf,
     child: Mutex<Option<Child>>,
     account: Mutex<Option<OnlineAccount>>,
+    skin_cache: Mutex<HashMap<String, String>>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     busy: std::sync::atomic::AtomicBool,
     installing: std::sync::atomic::AtomicBool,
@@ -506,6 +507,7 @@ fn main() {
                 game_dir,
                 child: Mutex::new(None),
                 account: Mutex::new(None),
+                skin_cache: Default::default(),
                 cancel: Default::default(),
                 busy: Default::default(),
                 installing: Default::default(),
@@ -527,7 +529,8 @@ fn main() {
             sync_servers,
             add_server,
             verify_install,
-            install_client
+            install_client,
+            fetch_skin_head
         ])
         .run(tauri::generate_context!())
         .expect("Aether Launcher failed to start");
@@ -850,8 +853,14 @@ fn launch_game(
         .arg(settings.width.to_string())
         .arg("--height")
         .arg(settings.height.to_string());
-    if let Some(host) = server_host.clone().filter(|value| !value.trim().is_empty()) {
-        command.arg("--server").arg(host.trim());
+    if let Some(raw_server) = server_host.clone().filter(|value| !value.trim().is_empty()) {
+        let (host, port) = split_server_host_port(raw_server.trim());
+        if !host.is_empty() {
+            command.arg("--server").arg(host);
+            if let Some(p) = port {
+                command.arg("--port").arg(p.to_string());
+            }
+        }
     }
     launcher_log(
         game_dir,
@@ -1045,6 +1054,112 @@ fn client_checksum_url(zip_url: &str) -> String {
         .ok()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| format!("{zip_url}.sha256"))
+}
+
+#[tauri::command]
+async fn fetch_skin_head(
+    identifier: String,
+    size: u32,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let trimmed = identifier.trim();
+    let is_uuid = trimmed.len() == 32 && trimmed.chars().all(|c| c.is_ascii_hexdigit())
+        || (trimmed.len() == 36
+            && trimmed
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == '-'));
+    let is_username = (3..=16).contains(&trimmed.len())
+        && trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !is_uuid && !is_username {
+        return Err("Invalid skin identifier".to_string());
+    }
+    let px = size.clamp(16, 128);
+    let cache_key = format!("{}:{}", trimmed.to_ascii_lowercase(), px);
+    if let Some(cached) = state.skin_cache.lock().unwrap().get(&cache_key).cloned() {
+        return Ok(cached);
+    }
+    let clean = trimmed.to_string();
+    let data_uri = tauri::async_runtime::spawn_blocking(move || fetch_skin_bytes(&clean, px))
+        .await
+        .map_err(|e| format!("Skin fetch task failed: {e}"))??;
+    state.skin_cache.lock().unwrap().insert(cache_key, data_uri.clone());
+    Ok(data_uri)
+}
+
+fn fetch_skin_bytes(identifier: &str, size: u32) -> Result<String, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(8))
+        .build();
+    let urls = [
+        format!("https://mc-heads.net/avatar/{identifier}/{size}"),
+        format!("https://minotar.net/helm/{identifier}/{size}.png"),
+    ];
+    for url in &urls {
+        let Ok(response) = agent.get(url).call() else {
+            continue;
+        };
+        if response.status() != 200 {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if response.into_reader().take(262_144).read_to_end(&mut bytes).is_err() {
+            continue;
+        }
+        let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "image/png"
+        } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            "image/jpeg"
+        } else {
+            continue;
+        };
+        return Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)));
+    }
+    Err("Could not fetch skin head".to_string())
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 0x3F) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 0x3F) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn split_server_host_port(raw: &str) -> (&str, Option<u16>) {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some(close) = rest.find(']') {
+            let host = rest[..close].trim();
+            let after = rest[close + 1..].trim();
+            if let Some(port_str) = after.strip_prefix(':') {
+                if let Ok(port) = port_str.trim().parse::<u16>() {
+                    if port > 0 {
+                        return (host, Some(port));
+                    }
+                }
+            }
+            return (host, None);
+        }
+    }
+    if let (Some(first), Some(last)) = (trimmed.find(':'), trimmed.rfind(':')) {
+        if first == last && first > 0 {
+            if let Ok(port) = trimmed[first + 1..].trim().parse::<u16>() {
+                if port > 0 {
+                    return (trimmed[..first].trim(), Some(port));
+                }
+            }
+        }
+    }
+    (trimmed, None)
 }
 
 fn fetch_checksum_text(url: &str) -> Result<String, String> {

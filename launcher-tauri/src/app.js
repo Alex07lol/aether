@@ -306,14 +306,28 @@ function makeHead(name, onlineId, size) {
   img.height = size;
   img.alt = "";
   img.draggable = false;
-  const uuid = onlineId ? uuidDashed(onlineId) : "";
-  if (uuid) {
-    img.onerror = () => { img.onerror = null; img.src = HEAD_FALLBACK; };
-    img.src = "https://mc-heads.net/avatar/" + uuid + "/" + Math.max(64, size * 2);
-  } else {
-    img.src = HEAD_FALLBACK;
-  }
+  img.src = HEAD_FALLBACK;
   img.title = name || "";
+  const uuid = onlineId ? uuidDashed(onlineId) : "";
+  const cleanName = String(name || "").trim();
+  const validName = /^[A-Za-z0-9_]{3,16}$/.test(cleanName) && cleanName !== "Player" ? cleanName : "";
+  const target = uuid || validName;
+  if (!target) return img;
+  const px = Math.max(64, size * 2);
+  const directUrl = "https://mc-heads.net/avatar/" + encodeURIComponent(target) + "/" + px;
+  if (invoke) {
+    invoke("fetch_skin_head", { identifier: target, size: px })
+      .then((dataUri) => {
+        if (dataUri) img.src = dataUri;
+      })
+      .catch(() => {
+        img.onerror = () => { img.onerror = null; img.src = HEAD_FALLBACK; };
+        img.src = directUrl;
+      });
+  } else {
+    img.onerror = () => { img.onerror = null; img.src = HEAD_FALLBACK; };
+    img.src = directUrl;
+  }
   return img;
 }
 

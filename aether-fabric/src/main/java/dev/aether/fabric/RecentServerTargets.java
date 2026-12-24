@@ -1,5 +1,6 @@
 package dev.aether.fabric;
 
+import dev.aether.fabric.net.ServerEndpoint;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -9,28 +10,9 @@ import java.util.concurrent.TimeUnit;
 public final class RecentServerTargets {
     private static final long LIFETIME = TimeUnit.SECONDS.toNanos(60);
     private final Map<String, Target> recent = new LinkedHashMap<>();
-    private static volatile String directHost;
-
-    /** Original host from a launcher --server join, used to keep the virtual host on the wire. */
-    public static void setDirectHost(String host) {
-        directHost = host;
-    }
-
-    public static String directHost() {
-        return directHost;
-    }
 
     public static String virtualHost(String entered, String endpoint) {
-        String host = entered.trim();
-        if (host.endsWith(":25565")) host = host.substring(0, host.length() - 6);
-        if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
-        if (host.isEmpty() || host.indexOf(':') >= 0 || endpoint.indexOf('\0') >= 0) return endpoint;
-        try {
-            String ascii = java.net.IDN.toASCII(host, java.net.IDN.USE_STD3_ASCII_RULES);
-            return ascii.length() <= 253 ? ascii : endpoint;
-        } catch (IllegalArgumentException invalid) {
-            return endpoint;
-        }
+        return ServerEndpoint.virtualHost(entered, endpoint);
     }
 
     private static final class Target {

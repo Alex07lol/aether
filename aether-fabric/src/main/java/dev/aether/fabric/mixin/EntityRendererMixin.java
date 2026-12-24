@@ -254,4 +254,19 @@ public abstract class EntityRendererMixin {
         view.prevRotationYaw = aether$savedPrevYaw;
         view.prevRotationPitch = aether$savedPrevPitch;
     }
+
+    @Inject(method = "updateCameraAndRender(FJ)V", at = @At("RETURN"), require = 0)
+    private void aether$studioExportFrame(float partialTicks, long nanoTime, CallbackInfo ci) {
+        boolean exporting = dev.aether.fabric.studio.StudioExporter.instance().isExporting();
+        boolean recVideo = dev.aether.fabric.studio.ReplaySession.instance().isRecording();
+        if (!exporting && !recVideo) return;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null) return;
+        if (exporting) {
+            dev.aether.fabric.studio.StudioExporter.instance().captureRenderFrame(mc.displayWidth, mc.displayHeight);
+        }
+        if (recVideo && mc.currentScreen == null) {
+            dev.aether.fabric.studio.ReplaySession.instance().captureVideoFrame(mc);
+        }
+    }
 }

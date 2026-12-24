@@ -23,6 +23,11 @@ public final class AetherAccounts {
         return mc.getSession().getPlayerID().replace("-", "");
     }
 
+    public static boolean isExpired(Minecraft mc) {
+        Long expires = expiry.get(mc.getSession());
+        return expires != null && expires <= System.currentTimeMillis() / 1000;
+    }
+
     private AetherAccounts() {}
 
     public static void receiveLauncherSession(Minecraft mc) {
@@ -125,6 +130,20 @@ public final class AetherAccounts {
             Files.write(file.toPath(), saved, StandardCharsets.UTF_8);
         } catch (IOException ignored) {
             // Switching the active session still works if recent names cannot be saved.
+        }
+    }
+
+    public static boolean forgetRecent(Minecraft mc, String name) {
+        List<String> current = recent(mc);
+        if (!current.remove(name)) return false;
+        File file = file(mc);
+        File directory = file.getParentFile();
+        if (!directory.isDirectory() && !directory.mkdirs()) return false;
+        try {
+            Files.write(file.toPath(), current, StandardCharsets.UTF_8);
+            return true;
+        } catch (IOException ignored) {
+            return false;
         }
     }
 

@@ -1,15 +1,32 @@
 package dev.aether.fabric.ui;
 
 import dev.aether.fabric.effect.CpsCounter;
+import dev.aether.fabric.effect.DamageOverlayState;
+import dev.aether.fabric.font.AetherFontManager;
+import dev.aether.fabric.service.FrametimeRingBuffer;
+import dev.aether.fabric.service.NotificationService;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.CustomCrosshairModule;
+import dev.aether.module.impl.graphics.DamageOverlayModule;
+import dev.aether.module.impl.hud.HudGlobalStyle;
 import dev.aether.module.impl.hud.HudTextModule;
+import dev.aether.module.impl.hud.InventoryHudModule;
+import dev.aether.module.impl.hud.MouseMovementModule;
+import dev.aether.module.impl.hud.PaperDollModule;
+import dev.aether.module.impl.hud.PvpAlertsModule;
+import dev.aether.module.impl.hud.TeamHudModule;
+import dev.aether.module.impl.hud.TelemetryHudModule;
 import dev.aether.module.impl.movement.ToggleSneakModule;
 import dev.aether.module.impl.movement.ToggleSprintModule;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.ScaledResolution;
+import net.minecraft.client.gui.inventory.GuiInventory;
+import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.item.ItemStack;
 import org.lwjgl.input.Mouse;
 
 import java.util.ArrayList;
@@ -27,6 +44,7 @@ public final class AetherHud {
     /** Enabled HUD readouts, rebuilt only when a module is enabled or disabled. */
     private static int hudListVersion = -1;
     private static List<HudTextModule> enabledHudModules = Collections.emptyList();
+    private static boolean drawingPaperDoll;
 
     private AetherHud() {
     }
@@ -39,9 +57,17 @@ public final class AetherHud {
         FontRenderer font = mc.fontRendererObj;
 
         drawCrosshair(mc, resolution);
+        drawDamageOverlay(resolution);
 
         drawToggleStatus(mc, resolution, font);
         drawInfo(mc, resolution, font);
+        drawMouseMovement(mc, resolution, font);
+        drawPvpAlerts(mc, resolution, font);
+        drawTeamHud(mc, resolution, font);
+        drawTelemetryHuds(mc, resolution, font);
+        drawInventoryHud(mc, resolution, font);
+        drawPaperDoll(mc, resolution);
+        drawNotifications(resolution, font);
     }
 
     private static List<HudTextModule> enabledHudModules() {
@@ -84,43 +110,187 @@ public final class AetherHud {
         }
     }
 
-    /** Measures and optionally draws one HUD element, returning its screen bounds or null if hidden. */
+    /** Measures and optionally draws one HUD element, returning its scaled screen bounds or null if hidden. */
     public static HudBounds measureAndDraw(Minecraft mc, HudTextModule hud, ScaledResolution resolution,
                                            FontRenderer font, boolean editorPreview, boolean draw) {
+        int scalePct = HudLayoutEngine.clampScalePercent(hud.intValue("scalePercent", 100));
+        float scale = scalePct / 100.0F;
+        HudGlobalStyle global = hud.boolValue("inheritStyle", true) ? HudGlobalStyle.active() : null;
+        int textColor = global != null ? global.intValue("textColor", 0xFFF0F2F5) : hud.intValue("color", 0xFFFFFFFF);
+        boolean showBg = global != null ? global.boolValue("background", true) : hud.boolValue("background", false);
+        int bgColor = global != null ? global.intValue("backgroundColor", 0xAA101216) : 0xAA061D35;
+        boolean showBorder = global != null && global.boolValue("border", false);
+        int borderColor = global != null ? global.intValue("borderColor", 0xFF6495ED) : 0xFF6495ED;
+        boolean shadow = global == null || global.boolValue("textShadow", true);
+        String fontFamily = global != null ? global.stringValue("fontFamily", "Minecraft") : "Minecraft";
+        int fontSize = global != null ? global.intValue("fontSize", 18) : 18;
+
+        int xFine = hud.intValue("xFine", -1);
+        int yFine = hud.intValue("yFine", -1);
+        float xNorm = xFine >= 0 ? (xFine / 10000.0F) : (hud.intValue("xPercent", 100) / 100.0F);
+        float yNorm = yFine >= 0 ? (yFine / 10000.0F) : (hud.intValue("yPercent", 100) / 100.0F);
+
         if (hud.kind() == HudTextModule.Kind.KEYSTROKES) {
-            int w = 74;
-            int h = hud.boolValue("mouseButtons", true) ? 92 : 70;
-            int boxX = Math.max(2, Math.min(resolution.getScaledWidth() - (w + 4),
-                resolution.getScaledWidth() * hud.intValue("xPercent", 100) / 100));
-            int boxY = Math.max(2, Math.min(resolution.getScaledHeight() - (h + 2),
-                resolution.getScaledHeight() * hud.intValue("yPercent", 100) / 100));
+            int baseW = 74;
+            int baseH = hud.boolValue("mouseButtons", true) ? 92 : 70;
+            int scaledW = Math.round(baseW * scale);
+            int scaledH = Math.round(baseH * scale);
+            int boxX = Math.max(2, Math.min(resolution.getScaledWidth() - scaledW - 2,
+                Math.round(resolution.getScaledWidth() * xNorm)));
+            int boxY = Math.max(2, Math.min(resolution.getScaledHeight() - scaledH - 2,
+                Math.round(resolution.getScaledHeight() * yNorm)));
             if (draw) {
-                drawKeystrokesAt(mc, hud, font, boxX, boxY);
+                GlStateManager.pushMatrix();
+                GlStateManager.translate(boxX, boxY, 0.0F);
+                GlStateManager.scale(scale, scale, 1.0F);
+                drawKeystrokesAt(mc, hud, font, 0, 0, textColor);
+                GlStateManager.popMatrix();
             }
-            return new HudBounds(boxX, boxY, w, h);
+            return new HudBounds(boxX, boxY, scaledW, scaledH);
         }
-        String value = hud.text(mc);
+
+        if (hud.kind() == HudTextModule.Kind.ARMOR) {
+            return drawArmorHud(mc, hud, resolution, font, editorPreview, draw, scale, textColor, showBg, bgColor);
+        }
+        if (hud.kind() == HudTextModule.Kind.TARGET) {
+            return drawTargetHud(mc, hud, resolution, font, editorPreview, draw, scale, textColor, bgColor);
+        }
+
+        String value = (mc != null && mc.thePlayer != null) ? hud.text(mc) : "";
+        if (editorPreview && (value.isEmpty() || value.endsWith("none") || value.endsWith("--"))) {
+            value = hud.sampleText();
+        }
         if (value.isEmpty()) {
             if (!editorPreview) return null;
             value = "[" + hud.metadata().name() + "]";
         }
-        int tw = font.getStringWidth(value);
-        int x = Math.max(2, Math.min(resolution.getScaledWidth() - tw - 2,
-            resolution.getScaledWidth() * hud.intValue("xPercent", 1) / 100));
-        int y = Math.max(2, Math.min(resolution.getScaledHeight() - 11,
-            resolution.getScaledHeight() * hud.intValue("yPercent", 2) / 100));
+        int tw = AetherFontManager.stringWidth(mc, fontFamily, fontSize, value);
+        int baseW = tw + 5;
+        int baseH = 12;
+        int scaledW = Math.round(baseW * scale);
+        int scaledH = Math.round(baseH * scale);
+        float txNorm = xFine >= 0 ? (xFine / 10000.0F) : (hud.intValue("xPercent", 1) / 100.0F);
+        float tyNorm = yFine >= 0 ? (yFine / 10000.0F) : (hud.intValue("yPercent", 2) / 100.0F);
+        int x = Math.max(2, Math.min(resolution.getScaledWidth() - scaledW - 2,
+            Math.round(resolution.getScaledWidth() * txNorm)));
+        int y = Math.max(2, Math.min(resolution.getScaledHeight() - scaledH - 2,
+            Math.round(resolution.getScaledHeight() * tyNorm)));
         if (draw) {
-            if (hud.boolValue("background", false)) {
-                Gui.drawRect(x - 2, y - 2, x + tw + 3, y + 10, 0xAA061D35);
+            GlStateManager.pushMatrix();
+            GlStateManager.translate(x, y, 0.0F);
+            GlStateManager.scale(scale, scale, 1.0F);
+            if (showBg) {
+                Gui.drawRect(0, 0, baseW, baseH, bgColor);
             }
-            font.drawStringWithShadow(value, x, y, hud.intValue("color", 0xFFFFFFFF));
+            if (showBorder) {
+                Gui.drawRect(0, 0, baseW, 1, borderColor);
+                Gui.drawRect(0, baseH - 1, baseW, baseH, borderColor);
+                Gui.drawRect(0, 0, 1, baseH, borderColor);
+                Gui.drawRect(baseW - 1, 0, baseW, baseH, borderColor);
+            }
+            AetherFontManager.drawString(mc, fontFamily, fontSize, value, 2, 2, textColor, shadow);
+            GlStateManager.popMatrix();
         }
-        return new HudBounds(x - 2, y - 2, tw + 5, 12);
+        return new HudBounds(x, y, scaledW, scaledH);
+    }
+
+    private static HudBounds drawArmorHud(Minecraft mc, HudTextModule hud, ScaledResolution resolution,
+                                          FontRenderer font, boolean editorPreview, boolean draw,
+                                          float scale, int textColor, boolean showBg, int bgColor) {
+        ItemStack[] slots = new ItemStack[4];
+        int count = 0;
+        if (mc != null && mc.thePlayer != null) {
+            for (int i = 3; i >= 0; i--) {
+                ItemStack s = mc.thePlayer.inventory.armorInventory[i];
+                if (s != null) {
+                    slots[count++] = s;
+                }
+            }
+        }
+        if (count == 0 && !editorPreview) {
+            return null;
+        }
+        int rows = Math.max(1, count);
+        int baseW = 62;
+        int baseH = rows * 18 + 2;
+        int scaledW = Math.round(baseW * scale);
+        int scaledH = Math.round(baseH * scale);
+        int xFine = hud.intValue("xFine", -1);
+        int yFine = hud.intValue("yFine", -1);
+        float xNorm = xFine >= 0 ? (xFine / 10000.0F) : (hud.intValue("xPercent", 1) / 100.0F);
+        float yNorm = yFine >= 0 ? (yFine / 10000.0F) : (hud.intValue("yPercent", 35) / 100.0F);
+        int x = Math.max(2, Math.min(resolution.getScaledWidth() - scaledW - 2, Math.round(resolution.getScaledWidth() * xNorm)));
+        int y = Math.max(2, Math.min(resolution.getScaledHeight() - scaledH - 2, Math.round(resolution.getScaledHeight() * yNorm)));
+        if (draw) {
+            GlStateManager.pushMatrix();
+            GlStateManager.translate(x, y, 0.0F);
+            GlStateManager.scale(scale, scale, 1.0F);
+            if (showBg) Gui.drawRect(0, 0, baseW, baseH, bgColor);
+            if (count == 0) {
+                font.drawStringWithShadow("Armor", 4, 5, textColor);
+            } else {
+                RenderHelper.enableGUIStandardItemLighting();
+                for (int i = 0; i < count; i++) {
+                    ItemStack s = slots[i];
+                    int ry = i * 18 + 1;
+                    mc.getRenderItem().renderItemAndEffectIntoGUI(s, 2, ry);
+                    if (s.isItemStackDamageable() && s.getMaxDamage() > 0) {
+                        int rem = Math.max(0, s.getMaxDamage() - s.getItemDamage());
+                        int pct = rem * 100 / s.getMaxDamage();
+                        int col = pct <= 15 ? 0xFFEF6464 : pct <= 40 ? 0xFFE5C07B : textColor;
+                        font.drawStringWithShadow(rem + " (" + pct + "%)", 20, ry + 4, col);
+                    }
+                }
+                RenderHelper.disableStandardItemLighting();
+            }
+            GlStateManager.popMatrix();
+        }
+        return new HudBounds(x, y, scaledW, scaledH);
+    }
+
+    private static HudBounds drawTargetHud(Minecraft mc, HudTextModule hud, ScaledResolution resolution,
+                                           FontRenderer font, boolean editorPreview, boolean draw,
+                                           float scale, int textColor, int bgColor) {
+        EntityLivingBase target = null;
+        if (mc != null && mc.objectMouseOver != null && mc.objectMouseOver.entityHit instanceof EntityLivingBase) {
+            target = (EntityLivingBase) mc.objectMouseOver.entityHit;
+        }
+        if (target == null && !editorPreview) return null;
+        String name = target != null ? target.getName() : "Steve";
+        float hp = target != null ? target.getHealth() : 16.0F;
+        float maxHp = target != null ? Math.max(1.0F, target.getMaxHealth()) : 20.0F;
+        float ratio = Math.max(0.0F, Math.min(1.0F, hp / maxHp));
+        String distText = (target != null && mc.thePlayer != null)
+            ? String.format("%.1fm", target.getDistanceToEntity(mc.thePlayer)) : "3.2m";
+
+        int baseW = Math.max(112, font.getStringWidth(name) + 16);
+        int baseH = 30;
+        int scaledW = Math.round(baseW * scale);
+        int scaledH = Math.round(baseH * scale);
+        int xFine = hud.intValue("xFine", -1);
+        int yFine = hud.intValue("yFine", -1);
+        float xNorm = xFine >= 0 ? (xFine / 10000.0F) : (hud.intValue("xPercent", 1) / 100.0F);
+        float yNorm = yFine >= 0 ? (yFine / 10000.0F) : (hud.intValue("yPercent", 44) / 100.0F);
+        int x = Math.max(2, Math.min(resolution.getScaledWidth() - scaledW - 2, Math.round(resolution.getScaledWidth() * xNorm)));
+        int y = Math.max(2, Math.min(resolution.getScaledHeight() - scaledH - 2, Math.round(resolution.getScaledHeight() * yNorm)));
+        if (draw) {
+            GlStateManager.pushMatrix();
+            GlStateManager.translate(x, y, 0.0F);
+            GlStateManager.scale(scale, scale, 1.0F);
+            Gui.drawRect(0, 0, baseW, baseH, bgColor);
+            Gui.drawRect(0, 0, baseW, 1, 0xFF6495ED);
+            font.drawStringWithShadow(name, 5, 4, textColor);
+            font.drawStringWithShadow(String.format("%.1f HP · %s", hp, distText), 5, 14, 0xFFB0BAC8);
+            Gui.drawRect(5, 24, baseW - 5, 27, 0xFF2C3039);
+            int barCol = ratio > 0.5F ? 0xFF76DC91 : ratio > 0.25F ? 0xFFE5C07B : 0xFFEF6464;
+            Gui.drawRect(5, 24, 5 + Math.round((baseW - 10) * ratio), 27, barCol);
+            GlStateManager.popMatrix();
+        }
+        return new HudBounds(x, y, scaledW, scaledH);
     }
 
     private static void drawKeystrokesAt(Minecraft mc, HudTextModule hud, FontRenderer font,
-                                         int boxX, int boxY) {
-        int color = hud.intValue("color", 0xFFFFFFFF);
+                                         int boxX, int boxY, int color) {
         int idle = hud.boolValue("background", false) ? 0xAA061D35 : 0x66061D35;
         int active = 0xCC3A7BD5;
         drawKey(font, "W", boxX + 25, boxY, 24, 24, mc.gameSettings.keyBindForward.isKeyDown(), idle, active, color);
@@ -151,6 +321,215 @@ public final class AetherHud {
             "Sprinting (Toggled)", x, y);
         drawToggleLine(mc, font, ToggleSneakModule.ID, mc.thePlayer.isSneaking(),
             "Sneaking (Toggled)", x, y);
+    }
+
+    private static void drawMouseMovement(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
+        AbstractModule raw = AbstractModule.getModule(MouseMovementModule.ID);
+        if (!(raw instanceof MouseMovementModule) || !raw.isEnabled()) return;
+        MouseMovementModule mod = (MouseMovementModule) raw;
+        mod.recordDelta(Mouse.getDX(), Mouse.getDY());
+        int size = 44;
+        int x = Math.max(2, Math.min(resolution.getScaledWidth() - size - 2,
+            resolution.getScaledWidth() * mod.intValue("xPercent", 82) / 100));
+        int y = Math.max(2, Math.min(resolution.getScaledHeight() - size - 2,
+            resolution.getScaledHeight() * mod.intValue("yPercent", 72) / 100));
+        if (mod.boolValue("background", true)) {
+            Gui.drawRect(x, y, x + size, y + size, 0xAA101216);
+        }
+        int cx = x + size / 2;
+        int cy = y + size / 2;
+        Gui.drawRect(cx - 1, y + 2, cx + 1, y + size - 2, 0x332C3039);
+        Gui.drawRect(x + 2, cy - 1, x + size - 2, cy + 1, 0x332C3039);
+        int accent = mod.intValue("color", 0xFF6495ED);
+        if (mod.boolValue("showTrail", true)) {
+            for (int i = mod.trailCount() - 1; i >= 1; i--) {
+                int tx = cx + Math.round(mod.trailXAt(i));
+                int ty = cy + Math.round(mod.trailYAt(i));
+                Gui.drawRect(tx - 1, ty - 1, tx + 1, ty + 1, (0x55 << 24) | (accent & 0x00FFFFFF));
+            }
+        }
+        int dx = cx + Math.round(mod.smoothDx());
+        int dy = cy + Math.round(mod.smoothDy());
+        Gui.drawRect(dx - 2, dy - 2, dx + 2, dy + 2, accent);
+        if (mod.boolValue("showClicks", true)) {
+            Gui.drawRect(x + 2, y + size - 4, x + 12, y + size - 2, Mouse.isButtonDown(0) ? accent : 0xFF383D46);
+            Gui.drawRect(x + size - 12, y + size - 4, x + size - 2, y + size - 2, Mouse.isButtonDown(1) ? accent : 0xFF383D46);
+        }
+    }
+
+    private static void drawPvpAlerts(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
+        AbstractModule raw = AbstractModule.getModule(PvpAlertsModule.ID);
+        if (!(raw instanceof PvpAlertsModule) || !raw.isEnabled()) return;
+        PvpAlertsModule mod = (PvpAlertsModule) raw;
+        String alert = mod.evaluate(mc, false);
+        if (alert.isEmpty()) return;
+        int tw = font.getStringWidth(alert);
+        int x = Math.max(2, Math.min(resolution.getScaledWidth() - tw - 6,
+            resolution.getScaledWidth() * mod.intValue("xPercent", 50) / 100 - tw / 2));
+        int y = Math.max(2, Math.min(resolution.getScaledHeight() - 14,
+            resolution.getScaledHeight() * mod.intValue("yPercent", 18) / 100));
+        Gui.drawRect(x - 3, y - 2, x + tw + 3, y + 10, 0xBB101216);
+        font.drawStringWithShadow(alert, x, y, mod.intValue("color", 0xFFEF6464));
+    }
+
+    private static void drawTeamHud(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
+        AbstractModule raw = AbstractModule.getModule(TeamHudModule.ID);
+        if (!(raw instanceof TeamHudModule) || !raw.isEnabled()) return;
+        TeamHudModule mod = (TeamHudModule) raw;
+        List<String> lines = mod.lines(mc, false);
+        if (lines.isEmpty()) return;
+        int x = Math.max(2, resolution.getScaledWidth() * mod.intValue("xPercent", 1) / 100);
+        int y = Math.max(2, resolution.getScaledHeight() * mod.intValue("yPercent", 30) / 100);
+        int maxW = 0;
+        for (String line : lines) maxW = Math.max(maxW, font.getStringWidth(line));
+        x = Math.min(x, Math.max(2, resolution.getScaledWidth() - maxW - 6));
+        y = Math.min(y, Math.max(2, resolution.getScaledHeight() - lines.size() * 11 - 4));
+        if (mod.boolValue("background", true)) {
+            Gui.drawRect(x - 2, y - 2, x + maxW + 3, y + lines.size() * 11 + 1, 0xAA101216);
+        }
+        int color = mod.intValue("color", 0xFFF0F2F5);
+        for (int i = 0; i < lines.size(); i++) {
+            font.drawStringWithShadow(lines.get(i), x, y + i * 11, color);
+        }
+    }
+
+    private static void drawTelemetryHuds(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
+        for (TelemetryHudModule.Mode mode : TelemetryHudModule.Mode.values()) {
+            AbstractModule raw = AbstractModule.getModule(mode.id);
+            if (!(raw instanceof TelemetryHudModule) || !raw.isEnabled()) continue;
+            TelemetryHudModule mod = (TelemetryHudModule) raw;
+            String text = mod.summaryLine();
+            int tw = font.getStringWidth(text);
+            boolean hasGraph = mode == TelemetryHudModule.Mode.FPS_GRAPH
+                || mode == TelemetryHudModule.Mode.FRAMETIME_GRAPH
+                || mode == TelemetryHudModule.Mode.PING_GRAPH;
+            int w = Math.max(hasGraph ? 124 : 40, tw + 8);
+            int h = hasGraph ? 32 : 14;
+            int x = Math.max(2, Math.min(resolution.getScaledWidth() - w - 2,
+                resolution.getScaledWidth() * mod.intValue("xPercent", mode.defaultX) / 100));
+            int y = Math.max(2, Math.min(resolution.getScaledHeight() - h - 2,
+                resolution.getScaledHeight() * mod.intValue("yPercent", mode.defaultY) / 100));
+            if (mod.boolValue("background", true)) {
+                Gui.drawRect(x, y, x + w, y + h, 0xAA101216);
+            }
+            font.drawStringWithShadow(text, x + 4, y + 3, 0xFFF0F2F5);
+            if (hasGraph) {
+                FrametimeRingBuffer ring = mode == TelemetryHudModule.Mode.PING_GRAPH
+                    ? TelemetryHudModule.pingRing() : TelemetryHudModule.frametimeRing();
+                int bars = Math.min(w - 8, ring.count());
+                int accent = mod.intValue("color", 0xFF6495ED);
+                double maxVal = mode == TelemetryHudModule.Mode.PING_GRAPH ? 150.0D : 33.3D;
+                for (int b = 0; b < bars; b++) {
+                    double v = ring.sampleAtAge(bars - 1 - b);
+                    int bh = Math.max(1, Math.min(16, (int) Math.round((v / maxVal) * 16.0D)));
+                    int bx = x + 4 + b;
+                    Gui.drawRect(bx, y + h - 3 - bh, bx + 1, y + h - 3, accent);
+                }
+            }
+        }
+    }
+
+    private static void drawInventoryHud(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
+        AbstractModule mod = AbstractModule.getModule(InventoryHudModule.ID);
+        if (mod == null || !mod.isEnabled() || mc.thePlayer == null || mc.thePlayer.inventory == null) return;
+        float scale = Math.max(50, Math.min(150, mod.intValue("scalePercent", 90))) / 100.0F;
+        int baseW = 9 * 18 + 4;
+        int baseH = 3 * 18 + 4;
+        int scaledW = Math.round(baseW * scale);
+        int scaledH = Math.round(baseH * scale);
+        int x = Math.max(2, Math.min(resolution.getScaledWidth() - scaledW - 2,
+            Math.round(resolution.getScaledWidth() * (mod.intValue("xPercent", 1) / 100.0F))));
+        int y = Math.max(2, Math.min(resolution.getScaledHeight() - scaledH - 2,
+            Math.round(resolution.getScaledHeight() * (mod.intValue("yPercent", 72) / 100.0F))));
+
+        GlStateManager.pushMatrix();
+        GlStateManager.translate(x, y, 0.0F);
+        GlStateManager.scale(scale, scale, 1.0F);
+        if (mod.boolValue("background", true)) {
+            Gui.drawRect(0, 0, baseW, baseH, mod.intValue("backgroundColor", 0x99101216));
+        }
+        RenderHelper.enableGUIStandardItemLighting();
+        ItemStack[] main = mc.thePlayer.inventory.mainInventory;
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 9; col++) {
+                int idx = 9 + row * 9 + col;
+                if (idx >= main.length) continue;
+                ItemStack stack = main[idx];
+                if (stack != null) {
+                    int sx = 2 + col * 18;
+                    int sy = 2 + row * 18;
+                    mc.getRenderItem().renderItemAndEffectIntoGUI(stack, sx, sy);
+                    mc.getRenderItem().renderItemOverlayIntoGUI(font, stack, sx, sy, null);
+                }
+            }
+        }
+        RenderHelper.disableStandardItemLighting();
+        GlStateManager.popMatrix();
+    }
+
+    private static void drawPaperDoll(Minecraft mc, ScaledResolution resolution) {
+        if (drawingPaperDoll) return;
+        AbstractModule mod = AbstractModule.getModule(PaperDollModule.ID);
+        if (mod == null || !mod.isEnabled() || mc.thePlayer == null) return;
+        int scale = Math.max(12, Math.min(60, mod.intValue("scale", 28)));
+        int x = Math.max(scale, Math.min(resolution.getScaledWidth() - scale,
+            Math.round(resolution.getScaledWidth() * (mod.intValue("xPercent", 92) / 100.0F))));
+        int y = Math.max(scale * 2, Math.min(resolution.getScaledHeight() - 4,
+            Math.round(resolution.getScaledHeight() * (mod.intValue("yPercent", 22) / 100.0F))));
+        float yaw = mod.boolValue("followPlayer", true) ? -mc.thePlayer.rotationYaw : 15.0F;
+        float pitch = mod.boolValue("followPlayer", true) ? -mc.thePlayer.rotationPitch : 0.0F;
+
+        drawingPaperDoll = true;
+        try {
+            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+            GuiInventory.drawEntityOnScreen(x, y, scale, yaw, pitch, mc.thePlayer);
+        } finally {
+            drawingPaperDoll = false;
+            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    private static void drawDamageOverlay(ScaledResolution resolution) {
+        AbstractModule mod = AbstractModule.getModule(DamageOverlayModule.ID);
+        if (mod == null || !mod.isEnabled()) return;
+        float fade = DamageOverlayState.fadeFactor(mod.intValue("durationMs", 350));
+        if (fade <= 0.005F) return;
+        int maxPct = mod.intValue("opacity", 35);
+        int baseColor = mod.intValue("color", 0xFFEF4444);
+        int alpha = Math.max(0, Math.min(255, Math.round((maxPct / 100.0F) * fade * 255.0F)));
+        if (alpha <= 0) return;
+        int rgb = baseColor & 0x00FFFFFF;
+        int w = resolution.getScaledWidth();
+        int h = resolution.getScaledHeight();
+        int border = Math.max(12, Math.min(w, h) / 10);
+        int edgeColor = (alpha << 24) | rgb;
+        int innerColor = ((alpha / 3) << 24) | rgb;
+        // Top, bottom, left, right edge vignette strips without extra FBO passes
+        Gui.drawRect(0, 0, w, border / 2, edgeColor);
+        Gui.drawRect(0, h - border / 2, w, h, edgeColor);
+        Gui.drawRect(0, border / 2, border / 2, h - border / 2, edgeColor);
+        Gui.drawRect(w - border / 2, border / 2, w, h - border / 2, edgeColor);
+        Gui.drawRect(border / 2, border / 2, w - border / 2, border, innerColor);
+        Gui.drawRect(border / 2, h - border, w - border / 2, h - border / 2, innerColor);
+    }
+
+    private static void drawNotifications(ScaledResolution resolution, FontRenderer font) {
+        List<NotificationService.Entry> list = NotificationService.active();
+        if (list.isEmpty()) return;
+        int y = resolution.getScaledHeight() - 32;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            NotificationService.Entry e = list.get(i);
+            String text = e.title + ": " + e.message;
+            int w = font.getStringWidth(text) + 12;
+            int x = resolution.getScaledWidth() - w - 8;
+            int accent = e.level == NotificationService.Level.ERROR ? 0xFFEF6464
+                : e.level == NotificationService.Level.WARNING ? 0xFFE5C07B
+                : e.level == NotificationService.Level.SUCCESS ? 0xFF76DC91 : 0xFF6495ED;
+            Gui.drawRect(x, y, x + w, y + 16, 0xCC15171C);
+            Gui.drawRect(x, y, x + 2, y + 16, accent);
+            font.drawStringWithShadow(text, x + 6, y + 4, 0xFFF0F2F5);
+            y -= 20;
+        }
     }
 
     private static int drawToggleLine(Minecraft mc, FontRenderer font, String moduleId,

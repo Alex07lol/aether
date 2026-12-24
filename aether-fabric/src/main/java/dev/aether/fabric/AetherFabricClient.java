@@ -68,6 +68,29 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new ChunkBudgetModule());
         if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
 
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.HudGlobalStyle());
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.MouseMovementModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.PvpAlertsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.TeamHudModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.TelemetryHudModule(dev.aether.module.impl.hud.TelemetryHudModule.Mode.FPS_GRAPH));
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.TelemetryHudModule(dev.aether.module.impl.hud.TelemetryHudModule.Mode.FRAMETIME_GRAPH));
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.TelemetryHudModule(dev.aether.module.impl.hud.TelemetryHudModule.Mode.PING_GRAPH));
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.TelemetryHudModule(dev.aether.module.impl.hud.TelemetryHudModule.Mode.SESSION_STATS));
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.TelemetryHudModule(dev.aether.module.impl.hud.TelemetryHudModule.Mode.SYSTEM_MONITOR));
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.NickHiderModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.NotificationsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.NumericalEnchantsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.AutoReconnectModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.ConfirmDisconnectModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.ScoreboardCustomizerModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.BossBarCustomizerModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.TabListCustomizerModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.ChatCustomizerModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.PaperDollModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.InventoryHudModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.hud.HealthDurabilityAlertsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.AetherStudioModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.DamageOverlayModule());
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.FPS,
             "hud_fps", "FPS", 1, 2));
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.COORDINATES,
@@ -148,6 +171,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         cape.enable();
 
         // Motion blur is off on a fresh install; a saved preference still overrides this.
+        dev.aether.fabric.font.AetherFontManager.discover(Minecraft.getMinecraft().mcDataDir);
         dev.aether.fabric.config.FabricModuleConfig.load(Minecraft.getMinecraft().mcDataDir);
         syncSettings();
         System.out.println("[Aether] client initialised: renderer="
@@ -167,6 +191,7 @@ public final class AetherFabricClient implements ClientModInitializer {
      */
     public static void onClientTick(Minecraft mc) {
         dev.aether.fabric.cosmetic.SharedCapes.tick(mc);
+        dev.aether.fabric.cosmetic.AetherPresence.tick(mc);
         dev.aether.fabric.config.FabricModuleConfig.tick();
         syncSettings();
         // Recover Aether's title screen after a vanilla screen transition.

@@ -1,6 +1,7 @@
 package dev.aether.fabric.mixin;
 
-import dev.aether.fabric.RecentServerTargets;
+import dev.aether.fabric.net.NetworkDiagnostics;
+import dev.aether.fabric.net.ServerEndpoint;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.EnumConnectionState;
@@ -11,20 +12,23 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Keep the original virtual host on the wire while connecting to the SRV endpoint. */
+/** Keep the original virtual host on the wire while connecting to an SRV endpoint. */
 @Mixin(C00Handshake.class)
 public abstract class HandshakeHostMixin {
     @Shadow private String ip;
 
-    @Inject(method="<init>(ILjava/lang/String;ILnet/minecraft/network/EnumConnectionState;)V", at=@At("RETURN"))
+    @Inject(method = "<init>(ILjava/lang/String;ILnet/minecraft/network/EnumConnectionState;)V", at = @At("RETURN"))
     private void aether$loginHost(int protocol, String host, int port, EnumConnectionState state, CallbackInfo ci) {
         if (state != EnumConnectionState.LOGIN) return;
-        ServerData server = Minecraft.getMinecraft().getCurrentServerData();
-        if (server != null) {
-            ip = RecentServerTargets.virtualHost(server.serverIP, host);
+        String pending = ServerEndpoint.consumePendingVirtualHost();
+        if (pending != null) {
+            ip = ServerEndpoint.virtualHost(pending, host);
         } else {
-            String direct = RecentServerTargets.directHost();
-            if (direct != null) ip = RecentServerTargets.virtualHost(direct, host);
+            ServerData server = Minecraft.getMinecraft().getCurrentServerData();
+            if (server != null) {
+                ip = ServerEndpoint.virtualHost(server.serverIP, host);
+            }
         }
+        NetworkDiagnostics.logHandshake(protocol, ip, port);
     }
 }

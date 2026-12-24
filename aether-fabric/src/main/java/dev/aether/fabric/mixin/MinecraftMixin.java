@@ -51,17 +51,24 @@ public abstract class MinecraftMixin {
     @Inject(method = "runGameLoop", at = @At("RETURN"), require = 0)
     private void aether$recordFrameDiagnostics(CallbackInfo ci) {
         PerfDiagnostics.recordFrame();
+        dev.aether.module.impl.hud.TelemetryHudModule.recordFrameSample();
     }
 
     @Inject(method = "getLimitFramerate", at = @At("RETURN"), cancellable = true, require = 0)
     private void aether$capUnfocusedFps(CallbackInfoReturnable<Integer> cir) {
-        if (!Display.isActive()) {
-            AbstractModule opt = AbstractModule.getModule(FpsOptimizerModule.ID);
-            if (opt != null && opt.isEnabled() && opt.boolValue("unfocusedFpsCap", false)) {
-                int cap = Math.max(10, opt.intValue("unfocusedFps", 30));
-                if (cir.getReturnValueI() > cap) {
-                    cir.setReturnValue(cap);
-                }
+        Minecraft mc = Minecraft.getMinecraft();
+        if (Display.isActive()) {
+            if (mc.theWorld == null && mc.currentScreen != null && mc.gameSettings != null
+                    && cir.getReturnValueI() < mc.gameSettings.limitFramerate) {
+                cir.setReturnValue(mc.gameSettings.limitFramerate);
+            }
+            return;
+        }
+        AbstractModule opt = AbstractModule.getModule(FpsOptimizerModule.ID);
+        if (opt != null && opt.isEnabled() && opt.boolValue("unfocusedFpsCap", false)) {
+            int cap = Math.max(10, opt.intValue("unfocusedFps", 30));
+            if (cir.getReturnValueI() > cap) {
+                cir.setReturnValue(cap);
             }
         }
     }

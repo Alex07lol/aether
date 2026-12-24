@@ -1,0 +1,22 @@
+{
+  "name": "aether-capes",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "aether-capes",
+    "database_id": "b564fefd-93e0-4fa9-8121-91eeeffc374c"
+  }],
+  "ratelimits": [{
+    "name": "READS",
+    "namespace_id": "81015",
+    "simple": { "limit": 120, "period": 60 }
+  }, {
+    "name": "WRITES",
+    "namespace_id": "81016",
+    "simple": { "limit": 10, "period": 60 }
+  }]
+}

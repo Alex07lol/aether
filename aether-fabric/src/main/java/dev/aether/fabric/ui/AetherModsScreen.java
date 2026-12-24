@@ -3,8 +3,10 @@ package dev.aether.fabric.ui;
 import dev.aether.fabric.config.FabricModuleConfig;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.ClientModule.ModuleCategory;
+import dev.aether.module.impl.hud.HudTextModule;
 import dev.aether.module.setting.Range;
 import dev.aether.module.setting.Setting;
+import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
@@ -21,6 +23,7 @@ import java.util.Locale;
 import javax.imageio.ImageIO;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.texture.TextureUtil;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -150,6 +153,7 @@ public final class AetherModsScreen extends GuiScreen {
     private float pickerVal = 1.0F;
     private int pickerAlpha = 255;
     private BufferedImage colorWheelImage;
+    private BufferedImage canvasImage;
     private boolean searchFocused;
     private boolean waitingForKey;
     private String search = "";
@@ -211,21 +215,28 @@ public final class AetherModsScreen extends GuiScreen {
         }
 
         // Subtle world dim so gameplay remains visible behind the window
-        Gui.drawRect(0, 0, width, height, mc.theWorld != null ? 0x6E080A0E : 0xEB080A0E);
+        Gui.drawRect(0, 0, width, height, mc.theWorld != null ? 0x50000000 : 0xFF0A0C10);
 
-        GL11.glEnable(GL11.GL_TEXTURE_2D);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GL11.glDisable(GL11.GL_ALPHA_TEST);
-        GL11.glColor4f(1, 1, 1, 1);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+        GlStateManager.enableTexture2D();
+        GlStateManager.enableBlend();
+        GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
+        GlStateManager.disableAlpha();
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        GlStateManager.bindTexture(texture);
         Gui.drawModalRectWithCustomSizedTexture(Math.round(left), Math.round(top), 0, 0,
             Math.round(W * scale), Math.round(H * scale), W * scale, H * scale);
+        GlStateManager.enableAlpha();
+        GlStateManager.disableBlend();
     }
 
     private void drawImage() {
-        BufferedImage image = new BufferedImage(W * SS, H * SS, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = image.createGraphics();
+        if (canvasImage == null) {
+            canvasImage = new BufferedImage(W * SS, H * SS, BufferedImage.TYPE_INT_ARGB);
+        }
+        Graphics2D g = canvasImage.createGraphics();
+        g.setComposite(AlphaComposite.Clear);
+        g.fillRect(0, 0, W * SS, H * SS);
+        g.setComposite(AlphaComposite.SrcOver);
         g.scale(SS, SS);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
@@ -258,10 +269,11 @@ public final class AetherModsScreen extends GuiScreen {
         drawFooter(g);
 
         g.dispose();
-        if (texture >= 0) TextureUtil.deleteTexture(texture);
-        texture = GL11.glGenTextures();
-        TextureUtil.uploadTextureImage(texture, image);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+        if (texture < 0) {
+            texture = GL11.glGenTextures();
+        }
+        TextureUtil.uploadTextureImage(texture, canvasImage);
+        GlStateManager.bindTexture(texture);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
     }
@@ -1035,11 +1047,11 @@ public final class AetherModsScreen extends GuiScreen {
                 selected = m; resetPanelScroll(); expanded = null; colorPicker = null;
             } else if (button == 0) {
                 if (x >= cx + cw - 76 && y <= cy + 36) {
-                    m.toggle();
+                    toggleModuleAndPlace(m);
                 } else if (!m.settings().isEmpty()) {
                     selected = m; resetPanelScroll(); expanded = null; colorPicker = null;
                 } else {
-                    m.toggle();
+                    toggleModuleAndPlace(m);
                 }
             }
             dirty();
@@ -1054,7 +1066,7 @@ public final class AetherModsScreen extends GuiScreen {
             selected = null; expanded = null; return;
         }
         if (x >= px + PANEL_W - 50 && y <= py + 34) {
-            selected.toggle(); return;
+            toggleModuleAndPlace(selected); return;
         }
         if (x >= px + 14 && x <= px + 110 && y >= py + 52 && y <= py + 74) {
             for (Setting<?> s : selected.settings()) {
@@ -1280,7 +1292,7 @@ public final class AetherModsScreen extends GuiScreen {
             else if (expanded != null) expanded = null;
             else if (editing != null) editing = null;
             else if (selected != null) selected = null;
-            else mc.displayGuiScreen(parent);
+            else mc.displayGuiScreen(mc.theWorld != null ? null : parent);
             dirty();
             return;
         }
@@ -1328,6 +1340,14 @@ public final class AetherModsScreen extends GuiScreen {
     }
 
     private void dirty() { drawnState = Integer.MIN_VALUE; }
+
+    private void toggleModuleAndPlace(AbstractModule m) {
+        boolean wasEnabled = m.isEnabled();
+        m.toggle();
+        if (!wasEnabled && m.isEnabled() && m instanceof HudTextModule) {
+            mc.displayGuiScreen(new GuiAetherHudEditor(this, (HudTextModule) m));
+        }
+    }
 
     /** Lets the isolated UI probe exercise the same mouse hitboxes as a player. */
     public void probeClick(int designX, int designY) {

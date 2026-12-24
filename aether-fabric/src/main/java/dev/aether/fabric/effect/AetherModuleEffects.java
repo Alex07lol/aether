@@ -1,13 +1,23 @@
 package dev.aether.fabric.effect;
 
+import dev.aether.fabric.input.RawMouseInput;
+import dev.aether.fabric.net.AutoReconnectState;
+import dev.aether.fabric.service.CombatSessionTracker;
+import dev.aether.fabric.service.NotificationService;
+import dev.aether.fabric.studio.ReplayPlayer;
+import dev.aether.fabric.studio.ReplaySession;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.FullbrightModule;
-import dev.aether.fabric.input.RawMouseInput;
+import dev.aether.module.impl.hud.HealthDurabilityAlertsModule;
+import dev.aether.module.impl.hud.TelemetryHudModule;
+import dev.aether.module.impl.interface_.AetherStudioModule;
 import dev.aether.module.impl.movement.RawInputModule;
 import dev.aether.module.impl.movement.ToggleSneakModule;
 import dev.aether.module.impl.movement.ToggleSprintModule;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.network.NetworkPlayerInfo;
 import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.item.ItemStack;
 import org.lwjgl.input.Keyboard;
 
 /** Applies simple module effects to the live game, preserving the player's original options. */
@@ -15,6 +25,14 @@ public final class AetherModuleEffects {
     private static Float originalGamma;
     private static int forcedSneakKey = Keyboard.KEY_NONE;
     private static int forcedSprintKey = Keyboard.KEY_NONE;
+    private static int lastHurtTime;
+    private static boolean wasDead;
+    private static boolean hasLastPos;
+    private static double lastPosX;
+    private static double lastPosZ;
+    private static int pingSampleTicks;
+    private static long lastLowHealthAlertMs;
+    private static long lastLowArmorAlertMs;
 
     private AetherModuleEffects() {}
 
@@ -27,6 +45,87 @@ public final class AetherModuleEffects {
         HitEffects.tick(mc);
         FreelookState.sync(mc, allowMovement);
         SnaplookState.sync(mc, allowMovement);
+        trackPlayerTelemetry(mc);
+        ReplaySession.instance().tick(mc);
+        ReplayPlayer.instance().tick();
+    }
+
+    private static void trackPlayerTelemetry(Minecraft mc) {
+        if (mc.thePlayer == null || mc.theWorld == null) {
+            hasLastPos = false;
+            lastHurtTime = 0;
+            wasDead = false;
+            return;
+        }
+        if (mc.getCurrentServerData() != null) {
+            AutoReconnectState.recordServer(mc.getCurrentServerData());
+            AutoReconnectState.resetAttempts();
+            AbstractModule studio = setting(AetherStudioModule.ID);
+            if (studio != null && studio.boolValue("autoRecord", false)
+                && !ReplaySession.instance().isRecording()) {
+                ReplaySession.instance().start(mc);
+            }
+        }
+        int hurt = mc.thePlayer.hurtTime;
+        if (hurt > lastHurtTime) {
+            CombatSessionTracker.recordSelfDamaged();
+            DamageOverlayState.trigger();
+        }
+        lastHurtTime = hurt;
+
+        boolean dead = mc.thePlayer.getHealth() <= 0.0F;
+        if (dead && !wasDead) {
+            CombatSessionTracker.recordDeath();
+            wasDead = true;
+        } else if (!dead) {
+            wasDead = false;
+        }
+
+        if (hasLastPos) {
+            double dx = mc.thePlayer.posX - lastPosX;
+            double dz = mc.thePlayer.posZ - lastPosZ;
+            CombatSessionTracker.addDistance(Math.hypot(dx, dz));
+        }
+        lastPosX = mc.thePlayer.posX;
+        lastPosZ = mc.thePlayer.posZ;
+        hasLastPos = true;
+
+        if (++pingSampleTicks >= 10) {
+            pingSampleTicks = 0;
+            if (mc.getNetHandler() != null && mc.thePlayer.getUniqueID() != null) {
+                NetworkPlayerInfo info = mc.getNetHandler().getPlayerInfo(mc.thePlayer.getUniqueID());
+                if (info != null && info.getResponseTime() >= 0) {
+                    TelemetryHudModule.pingRing().record(info.getResponseTime());
+                }
+            }
+        }
+
+        AbstractModule alertMod = setting(HealthDurabilityAlertsModule.ID);
+        if (alertMod != null) {
+            long now = System.currentTimeMillis();
+            long cdMs = alertMod.intValue("cooldownSeconds", 10) * 1000L;
+            float lowHp = alertMod.intValue("lowHealthHalfHearts", 6);
+            if (mc.thePlayer.getHealth() > 0.0F && mc.thePlayer.getHealth() <= lowHp && now - lastLowHealthAlertMs >= cdMs) {
+                lastLowHealthAlertMs = now;
+                NotificationService.push(NotificationService.Level.WARNING, "Low Health",
+                    String.format("%.1f HP remaining", mc.thePlayer.getHealth()), 3000L);
+            }
+            int lowArmorPct = alertMod.intValue("lowArmorPercent", 15);
+            if (mc.thePlayer.inventory != null && mc.thePlayer.inventory.armorInventory != null
+                && now - lastLowArmorAlertMs >= cdMs) {
+                for (ItemStack armor : mc.thePlayer.inventory.armorInventory) {
+                    if (armor != null && armor.isItemStackDamageable() && armor.getMaxDamage() > 0) {
+                        int remPct = (armor.getMaxDamage() - armor.getItemDamage()) * 100 / armor.getMaxDamage();
+                        if (remPct <= lowArmorPct) {
+                            lastLowArmorAlertMs = now;
+                            NotificationService.push(NotificationService.Level.WARNING, "Low Armor",
+                                armor.getDisplayName() + " at " + remPct + "%", 3000L);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** Raw Input keeps the vanilla helper whenever a screen is open or the game is not focused. */
