@@ -16,6 +16,7 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -38,6 +39,10 @@ public final class ReplaySession {
     private static final long MEMORY_BUDGET_BYTES = 8L * 1024L * 1024L;
     private static final ReplaySession INSTANCE = new ReplaySession();
 
+    static {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> INSTANCE.stop(), "Aether-Studio-Shutdown"));
+    }
+
     private final Object lock = new Object();
     private boolean recording;
     private long startMs;
@@ -45,10 +50,17 @@ public final class ReplaySession {
     private long bytesWritten;
     private File activeFile;
     private File activeVideoFile;
+    private File activeMp4File;
     private File manifestFile;
     private BoundedRecordQueue queue;
     private DataOutputStream fileOut;
     private DataOutputStream videoOut;
+    private Process ffmpegProcess;
+    private OutputStream ffmpegStdin;
+    private boolean usingFfmpeg;
+    private int activeCapW;
+    private int activeCapH;
+    private int activeFps;
     private Thread writerThread;
     private Thread videoThread;
     private ArrayBlockingQueue<RawVideoFrame> videoQueue;
@@ -56,7 +68,9 @@ public final class ReplaySession {
     private Framebuffer captureFbo;
     private int captureFboW;
     private int captureFboH;
-    private long lastVideoCaptureMs;
+    private long lastVideoCaptureNs;
+    private int targetHeight = 1080; // 0 = Native, 720, 1080, 1440, 2160
+    private int targetFps = 60;      // 30, 60, 120
     private final InstantReplayRing instantRing = new InstantReplayRing(60, 64L * 1024L * 1024L);
     private int segmentCounter;
 
@@ -122,6 +136,34 @@ public final class ReplaySession {
         return new File(replayFile.getParentFile(), name.substring(0, name.length() - ".aetherrec".length()) + ".aethervid");
     }
 
+    public static File mp4FileFor(File replayFile) {
+        if (replayFile == null) return null;
+        String name = replayFile.getName();
+        if (!name.endsWith(".aetherrec")) return null;
+        return new File(replayFile.getParentFile(), name.substring(0, name.length() - ".aetherrec".length()) + ".mp4");
+    }
+
+    public int targetHeight() { return targetHeight; }
+    public int targetFps() { return targetFps; }
+
+    public String resolutionLabel() {
+        return targetHeight <= 0 ? "Native" : (targetHeight + "p");
+    }
+
+    public void cycleResolution() {
+        if (targetHeight == 1080) targetHeight = 1440;
+        else if (targetHeight == 1440) targetHeight = 2160;
+        else if (targetHeight == 2160) targetHeight = 0; // Native
+        else if (targetHeight == 0) targetHeight = 720;
+        else targetHeight = 1080;
+    }
+
+    public void cycleFps() {
+        if (targetFps == 60) targetFps = 120;
+        else if (targetFps == 120) targetFps = 30;
+        else targetFps = 60;
+    }
+
     public static List<File> listRecordings(File gameDir) {
         File dir = replaysDir(gameDir);
         File[] files = dir.listFiles();
@@ -145,20 +187,58 @@ public final class ReplaySession {
             String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
             activeFile = new File(dir, "replay-" + stamp + ".aetherrec");
             activeVideoFile = new File(dir, "replay-" + stamp + ".aethervid");
+            activeMp4File = new File(dir, "replay-" + stamp + ".mp4");
             manifestFile = new File(dir, "session-" + stamp);
             queue = new BoundedRecordQueue(MEMORY_BUDGET_BYTES);
             videoQueue = new ArrayBlockingQueue<RawVideoFrame>(16);
             framesRecorded = 0L;
             bytesWritten = 0L;
-            lastVideoCaptureMs = 0L;
+            lastVideoCaptureNs = 0L;
+            activeCapW = 0;
+            activeCapH = 0;
+            activeFps = targetFps;
+            usingFfmpeg = false;
             startMs = System.currentTimeMillis();
             try {
                 fileOut = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(new FileOutputStream(activeFile))));
                 fileOut.writeInt(0x41455452); // AETR magic
                 fileOut.writeShort(1); // format v1
-                videoOut = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(activeVideoFile), 65536));
-                videoOut.writeInt(0x41455456); // AETV magic
-                videoOut.writeShort(1); // video v1
+
+                int fbW = mc != null && mc.displayWidth > 0 ? mc.displayWidth : 1920;
+                int fbH = mc != null && mc.displayHeight > 0 ? mc.displayHeight : 1080;
+                int desiredH = targetHeight <= 0 ? fbH : targetHeight;
+                int desiredW = Math.round((float) desiredH * fbW / Math.max(1, fbH));
+                activeCapW = Math.max(2, desiredW & ~1);
+                activeCapH = Math.max(2, desiredH & ~1);
+
+                String ffmpeg = StudioExporter.findFfmpeg(gameDir);
+                if (ffmpeg != null) {
+                    ProcessBuilder pb = new ProcessBuilder(
+                        ffmpeg, "-y", "-loglevel", "error",
+                        "-f", "rawvideo",
+                        "-pix_fmt", "rgb24",
+                        "-s", activeCapW + "x" + activeCapH,
+                        "-r", Integer.toString(activeFps),
+                        "-i", "-",
+                        "-vf", "vflip",
+                        "-c:v", "libx264",
+                        "-preset", "ultrafast",
+                        "-crf", "16",
+                        "-pix_fmt", "yuv420p",
+                        "-movflags", "+faststart",
+                        activeMp4File.getAbsolutePath()
+                    );
+                    pb.redirectErrorStream(true);
+                    ffmpegProcess = pb.start();
+                    StudioExporter.drainAsync(ffmpegProcess);
+                    ffmpegStdin = new BufferedOutputStream(ffmpegProcess.getOutputStream(), 2 * 1024 * 1024);
+                    usingFfmpeg = true;
+                } else {
+                    videoOut = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(activeVideoFile), 65536));
+                    videoOut.writeInt(0x41455456); // AETV magic
+                    videoOut.writeShort(1); // video v1
+                }
+
                 StudioRecovery.writeManifest(manifestFile, "RECORDING", 0L, false);
                 recording = true;
                 writerThread = new Thread(this::drainLoop, "Aether-Studio-Writer");
@@ -167,7 +247,8 @@ public final class ReplaySession {
                 videoThread = new Thread(this::videoDrainLoop, "Aether-Studio-Video");
                 videoThread.setDaemon(true);
                 videoThread.start();
-                NotificationService.push(NotificationService.Level.INFO, "Aether Studio", "Recording started", 2500L);
+                NotificationService.push(NotificationService.Level.INFO, "Aether Studio",
+                    "Recording " + resolutionLabel() + " @ " + activeFps + "fps", 2500L);
             } catch (IOException e) {
                 recording = false;
                 closeQuietly();
@@ -221,27 +302,22 @@ public final class ReplaySession {
         }
     }
 
-    /** Captures a smooth 30 FPS GPU-downsampled gameplay frame on the OpenGL render thread. */
+    /** Captures a high-resolution (1080p/1440p/2160p/Native) frame at up to 120 FPS on the render thread. */
     public void captureVideoFrame(Minecraft mc) {
         if (!recording || mc == null) return;
         Framebuffer main = mc.getFramebuffer();
         if (main == null || main.framebufferWidth <= 0 || main.framebufferHeight <= 0) return;
-        long now = System.currentTimeMillis();
-        if (now - lastVideoCaptureMs < 33L) return;
+        long nowNs = System.nanoTime();
+        long minIntervalNs = 1_000_000_000L / Math.max(1, activeFps);
+        if (lastVideoCaptureNs != 0L && (nowNs - lastVideoCaptureNs) < minIntervalNs) return;
         if (videoQueue == null || videoQueue.remainingCapacity() == 0) return;
-        lastVideoCaptureMs = now;
+        lastVideoCaptureNs = nowNs;
 
         int srcW = main.framebufferTextureWidth > 0 ? main.framebufferTextureWidth : main.framebufferWidth;
         int srcH = main.framebufferTextureHeight > 0 ? main.framebufferTextureHeight : main.framebufferHeight;
-        int capW = Math.min(480, Math.max(160, main.framebufferWidth));
-        int capH = Math.max(90, Math.round((float) capW * main.framebufferHeight / Math.max(1, main.framebufferWidth)));
-
-        if (captureFbo == null || captureFboW != capW || captureFboH != capH) {
-            if (captureFbo != null) captureFbo.deleteFramebuffer();
-            captureFbo = new Framebuffer(capW, capH, false);
-            captureFboW = capW;
-            captureFboH = capH;
-        }
+        int capW = usingFfmpeg ? activeCapW : Math.min(640, Math.max(160, main.framebufferWidth));
+        int capH = usingFfmpeg ? activeCapH
+            : Math.max(90, Math.round((float) capW * main.framebufferHeight / Math.max(1, main.framebufferWidth)));
 
         int needed = capW * capH * 3;
         if (videoReadBuf == null || videoReadBuf.capacity() < needed) {
@@ -250,22 +326,34 @@ public final class ReplaySession {
         videoReadBuf.clear();
 
         try {
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.framebufferObject);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, captureFbo.framebufferObject);
-            GL30.glBlitFramebuffer(0, 0, srcW, srcH, 0, 0, capW, capH,
-                GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
-            captureFbo.bindFramebuffer(false);
-            GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-            GL11.glReadPixels(0, 0, capW, capH, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, videoReadBuf);
+            if (capW == srcW && capH == srcH) {
+                main.bindFramebuffer(false);
+                GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+                GL11.glReadPixels(0, 0, capW, capH, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, videoReadBuf);
+            } else {
+                if (captureFbo == null || captureFboW != capW || captureFboH != capH) {
+                    if (captureFbo != null) captureFbo.deleteFramebuffer();
+                    captureFbo = new Framebuffer(capW, capH, false);
+                    captureFboW = capW;
+                    captureFboH = capH;
+                }
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.framebufferObject);
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, captureFbo.framebufferObject);
+                GL30.glBlitFramebuffer(0, 0, srcW, srcH, 0, 0, capW, capH,
+                    GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
+                captureFbo.bindFramebuffer(false);
+                GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+                GL11.glReadPixels(0, 0, capW, capH, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, videoReadBuf);
+                main.bindFramebuffer(false);
+            }
         } catch (Throwable ignored) {
             main.bindFramebuffer(false);
             return;
         }
-        main.bindFramebuffer(false);
 
         byte[] rgb = new byte[needed];
         videoReadBuf.get(rgb);
-        videoQueue.offer(new RawVideoFrame(now - startMs, capW, capH, rgb));
+        videoQueue.offer(new RawVideoFrame(System.currentTimeMillis() - startMs, capW, capH, rgb));
     }
 
     public void stop() {
@@ -286,7 +374,7 @@ public final class ReplaySession {
         }
         if (joinVideo != null) {
             try {
-                joinVideo.join(1500L);
+                joinVideo.join(5000L);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -349,6 +437,18 @@ public final class ReplaySession {
                 break;
             }
             if (raw == null) continue;
+            if (usingFfmpeg) {
+                OutputStream out = ffmpegStdin;
+                if (out != null) {
+                    try {
+                        out.write(raw.rgb);
+                        bytesWritten += raw.rgb.length;
+                    } catch (IOException ignored) {
+                        ffmpegStdin = null;
+                    }
+                }
+                continue;
+            }
             int outW = raw.w;
             int outH = raw.h;
             BufferedImage img = new BufferedImage(outW, outH, BufferedImage.TYPE_INT_RGB);
@@ -398,6 +498,25 @@ public final class ReplaySession {
             } catch (IOException ignored) {
             }
             videoOut = null;
+        }
+        if (ffmpegStdin != null) {
+            try {
+                ffmpegStdin.flush();
+                ffmpegStdin.close();
+            } catch (IOException ignored) {
+            }
+            ffmpegStdin = null;
+        }
+        if (ffmpegProcess != null) {
+            try {
+                ffmpegProcess.waitFor(15, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            if (ffmpegProcess.isAlive()) {
+                ffmpegProcess.destroy();
+            }
+            ffmpegProcess = null;
         }
     }
 }

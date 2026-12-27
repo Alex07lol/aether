@@ -106,7 +106,7 @@ public final class StudioExporter {
                 File mp4 = new File(dir, "aether-studio-" + stamp + ".mp4");
                 try {
                     ProcessBuilder pb = new ProcessBuilder(
-                        ffmpeg, "-y",
+                        ffmpeg, "-y", "-loglevel", "error",
                         "-f", "rawvideo",
                         "-pix_fmt", "rgb24",
                         "-s", this.targetWidth + "x" + this.targetHeight,
@@ -117,10 +117,12 @@ public final class StudioExporter {
                         "-preset", "veryfast",
                         "-crf", "18",
                         "-pix_fmt", "yuv420p",
+                        "-movflags", "+faststart",
                         mp4.getAbsolutePath()
                     );
                     pb.redirectErrorStream(true);
                     this.ffmpegProcess = pb.start();
+                    drainAsync(this.ffmpegProcess);
                     this.ffmpegStdin = new BufferedOutputStream(this.ffmpegProcess.getOutputStream(), 1024 * 1024);
                     this.outputTarget = mp4;
                     this.usingFfmpeg = true;
@@ -200,17 +202,141 @@ public final class StudioExporter {
             }
             if (ffmpegProcess != null) {
                 try {
-                    ffmpegProcess.waitFor(5, TimeUnit.SECONDS);
+                    ffmpegProcess.waitFor(15, TimeUnit.SECONDS);
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
-                ffmpegProcess.destroy();
+                if (ffmpegProcess.isAlive()) {
+                    ffmpegProcess.destroy();
+                }
                 ffmpegProcess = null;
             }
             lastStatus = "Saved " + (outputTarget != null ? outputTarget.getName() : "export")
                 + " (" + framesExported + " frames)";
             NotificationService.push(NotificationService.Level.SUCCESS, "Aether Studio", lastStatus, 3500L);
         }
+    }
+
+    /**
+     * Exports an existing recording (.mp4 or .aethervid) to a finalized H.264 MP4 in {@code aether/exports/}.
+     */
+    public void exportClipAsync(File gameDir, File replayFile, int targetHeight, int fps) {
+        if (exporting || replayFile == null) return;
+        String ffmpeg = findFfmpeg(gameDir);
+        if (ffmpeg == null) {
+            lastStatus = "FFmpeg not found";
+            NotificationService.push(NotificationService.Level.ERROR, "Aether Studio", "FFmpeg is required for MP4 export", 3000L);
+            return;
+        }
+        File srcMp4 = ReplaySession.mp4FileFor(replayFile);
+        File srcVid = ReplaySession.videoFileFor(replayFile);
+        boolean hasMp4 = srcMp4 != null && srcMp4.isFile() && srcMp4.length() > 0L;
+        boolean hasVid = srcVid != null && srcVid.isFile() && srcVid.length() > 0L;
+        if (!hasMp4 && !hasVid) {
+            lastStatus = "No video in selected clip";
+            NotificationService.push(NotificationService.Level.WARNING, "Aether Studio", "Selected clip has no video track", 3000L);
+            return;
+        }
+
+        File outDir = exportsDir(gameDir);
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+        File outMp4 = new File(outDir, "aether-export-" + stamp + ".mp4");
+        exporting = true;
+        outputTarget = outMp4;
+        lastStatus = "Exporting " + outMp4.getName() + "...";
+
+        Thread t = new Thread(() -> {
+            Process proc = null;
+            try {
+                if (hasMp4) {
+                    String vf = targetHeight > 0 ? ("scale=-2:" + targetHeight + ",fps=" + fps) : ("fps=" + fps);
+                    ProcessBuilder pb = new ProcessBuilder(
+                        ffmpeg, "-y", "-loglevel", "error",
+                        "-i", srcMp4.getAbsolutePath(),
+                        "-vf", vf,
+                        "-c:v", "libx264",
+                        "-preset", "fast",
+                        "-crf", "16",
+                        "-pix_fmt", "yuv420p",
+                        "-movflags", "+faststart",
+                        outMp4.getAbsolutePath()
+                    );
+                    pb.redirectErrorStream(true);
+                    proc = pb.start();
+                    drainAsync(proc);
+                } else {
+                    String vf = targetHeight > 0 ? ("scale=-2:" + targetHeight) : "null";
+                    ProcessBuilder pb = new ProcessBuilder(
+                        ffmpeg, "-y", "-loglevel", "error",
+                        "-f", "image2pipe", "-vcodec", "mjpeg",
+                        "-r", "30",
+                        "-i", "-",
+                        "-vf", vf,
+                        "-r", Integer.toString(fps),
+                        "-c:v", "libx264",
+                        "-preset", "fast",
+                        "-crf", "16",
+                        "-pix_fmt", "yuv420p",
+                        "-movflags", "+faststart",
+                        outMp4.getAbsolutePath()
+                    );
+                    pb.redirectErrorStream(true);
+                    proc = pb.start();
+                    drainAsync(proc);
+                    try (java.io.DataInputStream in = new java.io.DataInputStream(
+                            new java.io.BufferedInputStream(new java.io.FileInputStream(srcVid)));
+                         OutputStream out = new BufferedOutputStream(proc.getOutputStream(), 65536)) {
+                        if (in.readInt() == 0x41455456) {
+                            in.readShort();
+                            while (true) {
+                                try {
+                                    in.readLong();
+                                    int len = in.readInt();
+                                    if (len <= 0 || len > 4 * 1024 * 1024) break;
+                                    byte[] jpg = new byte[len];
+                                    in.readFully(jpg);
+                                    out.write(jpg);
+                                } catch (java.io.EOFException eof) {
+                                    break;
+                                }
+                            }
+                        }
+                        out.flush();
+                    }
+                }
+                int code = proc.waitFor();
+                if (code == 0 && outMp4.isFile() && outMp4.length() > 0L) {
+                    lastStatus = "Exported " + outMp4.getName();
+                    NotificationService.push(NotificationService.Level.SUCCESS, "Aether Studio", lastStatus, 3500L);
+                } else {
+                    lastStatus = "Export failed (code " + code + ")";
+                    NotificationService.push(NotificationService.Level.ERROR, "Aether Studio", lastStatus, 3500L);
+                }
+            } catch (Throwable e) {
+                lastStatus = "Export error: " + e.getMessage();
+            } finally {
+                if (proc != null && proc.isAlive()) proc.destroy();
+                exporting = false;
+            }
+        }, "Aether-Studio-Clip-Export");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Drains process stdout/stderr on a daemon thread so FFmpeg never blocks on a full pipe (Java 8 safe). */
+    public static void drainAsync(Process proc) {
+        if (proc == null) return;
+        Thread t = new Thread(() -> {
+            try (java.io.InputStream in = proc.getInputStream()) {
+                byte[] buf = new byte[4096];
+                while (in.read(buf) != -1) {
+                    // discard
+                }
+            } catch (IOException ignored) {
+            }
+        }, "Aether-FFmpeg-Drain");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void startEncoderThread() {

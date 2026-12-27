@@ -39,7 +39,6 @@ public final class GuiAetherStudio extends GuiScreen {
     private static final int RECORD_RED = 0xFFEF6464;
 
     private final GuiScreen parent;
-    private int exportFps = 60;
     private boolean ffmpegChecked;
     private boolean ffmpegAvailable;
     private boolean scrubbing;
@@ -154,8 +153,12 @@ public final class GuiAetherStudio extends GuiScreen {
                 String shortName = f.getName().replace("replay-", "").replace(".aetherrec", "");
                 if (shortName.length() > 13) shortName = shortName.substring(shortName.length() - 13);
                 this.fontRendererObj.drawStringWithShadow(shortName, sideL + 11, ry + 4, sel ? TEXT_PRIMARY : TEXT_SECONDARY);
-                boolean hasVid = ReplaySession.videoFileFor(f).isFile();
-                String meta = Math.max(1L, f.length() / 1024L) + "K" + (hasVid ? " \u2022 VID" : " \u2022 PATH");
+                File mp4 = ReplaySession.mp4FileFor(f);
+                boolean hasMp4 = mp4 != null && mp4.isFile();
+                boolean hasVid = hasMp4 || ReplaySession.videoFileFor(f).isFile();
+                long kb = Math.max(1L, (hasMp4 ? mp4.length() : f.length()) / 1024L);
+                String sizeStr = kb >= 1024L ? String.format(Locale.ROOT, "%.1fM", kb / 1024.0D) : (kb + "K");
+                String meta = sizeStr + (hasMp4 ? " \u2022 MP4" : hasVid ? " \u2022 VID" : " \u2022 PATH");
                 this.fontRendererObj.drawStringWithShadow(meta, sideL + 11, ry + 14, hasVid ? SUCCESS : TEXT_MUTED);
             }
         }
@@ -305,7 +308,9 @@ public final class GuiAetherStudio extends GuiScreen {
         x += 48;
         drawPillButton(x, by, 42, 18, "Clear", BG_CARD, mouseX, mouseY, false);
         x += 46;
-        drawPillButton(x, by, 44, 18, exportFps + " FPS", BG_CARD, mouseX, mouseY, false);
+        drawPillButton(x, by, 46, 18, ReplaySession.instance().resolutionLabel(), BG_CARD, mouseX, mouseY, false);
+        x += 50;
+        drawPillButton(x, by, 44, 18, ReplaySession.instance().targetFps() + " FPS", BG_CARD, mouseX, mouseY, false);
 
         String timeLabel = String.format(Locale.ROOT, "%.1fs / %.1fs",
             player.playheadMs() / 1000.0D, dur / 1000.0D);
@@ -338,8 +343,15 @@ public final class GuiAetherStudio extends GuiScreen {
         }
         if (hit(mouseX, mouseY, expL, btnY, 70, 18)) {
             StudioExporter exporter = StudioExporter.instance();
-            if (exporter.isExporting()) exporter.stop();
-            else if (this.mc != null) exporter.startLiveCapture(gameDir, this.mc.displayWidth, this.mc.displayHeight, exportFps);
+            if (exporter.isExporting()) {
+                exporter.stop();
+            } else if (ReplayPlayer.instance().loadedFile() != null) {
+                exporter.exportClipAsync(gameDir, ReplayPlayer.instance().loadedFile(),
+                    ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps());
+            } else if (this.mc != null) {
+                exporter.startLiveCapture(gameDir, this.mc.displayWidth, this.mc.displayHeight,
+                    ReplaySession.instance().targetFps());
+            }
             return;
         }
         if (hit(mouseX, mouseY, recL, btnY, 62, 18)) {
@@ -396,8 +408,10 @@ public final class GuiAetherStudio extends GuiScreen {
             ReplayPlayer.instance().addKeyframeAtPlayhead();
         } else if (hit(mouseX, mouseY, x + 216, by, 42, 18)) {
             ReplayPlayer.instance().clearKeyframes();
-        } else if (hit(mouseX, mouseY, x + 262, by, 44, 18)) {
-            exportFps = exportFps == 30 ? 60 : exportFps == 60 ? 120 : 30;
+        } else if (hit(mouseX, mouseY, x + 262, by, 46, 18)) {
+            ReplaySession.instance().cycleResolution();
+        } else if (hit(mouseX, mouseY, x + 312, by, 44, 18)) {
+            ReplaySession.instance().cycleFps();
         }
     }
 

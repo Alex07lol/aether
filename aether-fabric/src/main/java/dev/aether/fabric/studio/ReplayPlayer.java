@@ -1,15 +1,18 @@
 package dev.aether.fabric.studio;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -66,6 +69,7 @@ public final class ReplayPlayer {
     private File loadedFile;
     private List<Frame> frames = Collections.emptyList();
     private List<VideoFrame> videoFrames = Collections.emptyList();
+    private volatile Process previewProc;
     private final List<CameraPathMath.Keyframe> keyframes = new ArrayList<CameraPathMath.Keyframe>();
     private CameraPathMath.Curve curve = CameraPathMath.Curve.SMOOTHSTEP;
     private boolean playing;
@@ -129,8 +133,82 @@ public final class ReplayPlayer {
         }
         this.frames = parsed;
         this.loadedFile = file;
-        this.videoFrames = loadVideoFrames(ReplaySession.videoFileFor(file));
+        stopPreviewDecoder();
+        File vid = ReplaySession.videoFileFor(file);
+        if (vid != null && vid.isFile()) {
+            this.videoFrames = loadVideoFrames(vid);
+        } else {
+            File mp4 = ReplaySession.mp4FileFor(file);
+            if (mp4 != null && mp4.isFile()) {
+                List<VideoFrame> liveList = new CopyOnWriteArrayList<VideoFrame>();
+                this.videoFrames = liveList;
+                startMp4PreviewDecoder(mp4, liveList);
+            } else {
+                this.videoFrames = Collections.emptyList();
+            }
+        }
         return !parsed.isEmpty();
+    }
+
+    private void stopPreviewDecoder() {
+        Process p = previewProc;
+        previewProc = null;
+        if (p != null) {
+            p.destroyForcibly();
+        }
+    }
+
+    private void startMp4PreviewDecoder(File mp4File, List<VideoFrame> target) {
+        String ffmpeg = StudioExporter.findFfmpeg(null);
+        if (ffmpeg == null) return;
+        Thread t = new Thread(() -> {
+            Process proc = null;
+            try {
+                proc = new ProcessBuilder(
+                    ffmpeg, "-v", "error",
+                    "-i", mp4File.getAbsolutePath(),
+                    "-vf", "scale=854:-1,fps=30",
+                    "-f", "image2pipe",
+                    "-vcodec", "mjpeg",
+                    "-q:v", "4",
+                    "-"
+                ).start();
+                previewProc = proc;
+                InputStream in = new BufferedInputStream(proc.getInputStream(), 65536);
+                ByteArrayOutputStream frameBuf = new ByteArrayOutputStream(32768);
+                int prev = -1;
+                boolean inFrame = false;
+                int idx = 0;
+                byte[] chunk = new byte[8192];
+                int n;
+                while ((n = in.read(chunk)) != -1) {
+                    if (previewProc != proc) break;
+                    for (int i = 0; i < n; i++) {
+                        int b = chunk[i] & 0xFF;
+                        if (!inFrame) {
+                            if (prev == 0xFF && b == 0xD8) {
+                                inFrame = true;
+                                frameBuf.reset();
+                                frameBuf.write(0xFF);
+                                frameBuf.write(0xD8);
+                            }
+                        } else {
+                            frameBuf.write(b);
+                            if (prev == 0xFF && b == 0xD9) {
+                                inFrame = false;
+                                target.add(new VideoFrame((idx++) * 33L, frameBuf.toByteArray()));
+                            }
+                        }
+                        prev = b;
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (proc != null) proc.destroy();
+            }
+        }, "Aether-Studio-MP4-Preview");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static List<VideoFrame> loadVideoFrames(File videoFile) {
