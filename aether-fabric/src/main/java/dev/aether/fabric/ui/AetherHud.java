@@ -44,16 +44,35 @@ public final class AetherHud {
     /** Enabled HUD readouts, rebuilt only when a module is enabled or disabled. */
     private static int hudListVersion = -1;
     private static List<HudTextModule> enabledHudModules = Collections.emptyList();
+    private static AbstractModule cachedCrosshair, cachedDamageOverlay, cachedMouseMove, cachedPvpAlerts;
+    private static AbstractModule cachedTeamHud, cachedInventoryHud, cachedPaperDoll;
+    private static boolean anyTelemetryEnabled;
     private static boolean drawingPaperDoll;
 
+    private static ScaledResolution cachedRes;
+    private static int cachedResW = -1, cachedResH = -1, cachedGuiScale = -1;
+
     private AetherHud() {
+    }
+
+    private static ScaledResolution resolution(Minecraft mc) {
+        int w = mc.displayWidth, h = mc.displayHeight;
+        int gs = mc.gameSettings != null ? mc.gameSettings.guiScale : 0;
+        if (cachedRes == null || w != cachedResW || h != cachedResH || gs != cachedGuiScale) {
+            cachedRes = new ScaledResolution(mc);
+            cachedResW = w;
+            cachedResH = h;
+            cachedGuiScale = gs;
+        }
+        return cachedRes;
     }
 
     public static void render(Minecraft mc) {
         if (mc.thePlayer == null || mc.fontRendererObj == null || mc.currentScreen != null) {
             return;
         }
-        ScaledResolution resolution = new ScaledResolution(mc);
+        enabledHudModules(); // refreshes cached module refs when stateVersion changes
+        ScaledResolution resolution = resolution(mc);
         FontRenderer font = mc.fontRendererObj;
 
         drawCrosshair(mc, resolution);
@@ -80,6 +99,19 @@ public final class AetherHud {
                 }
             }
             enabledHudModules = found;
+            cachedCrosshair = AbstractModule.getModule(CustomCrosshairModule.ID);
+            cachedDamageOverlay = AbstractModule.getModule(DamageOverlayModule.ID);
+            cachedMouseMove = AbstractModule.getModule(MouseMovementModule.ID);
+            cachedPvpAlerts = AbstractModule.getModule(PvpAlertsModule.ID);
+            cachedTeamHud = AbstractModule.getModule(TeamHudModule.ID);
+            cachedInventoryHud = AbstractModule.getModule(InventoryHudModule.ID);
+            cachedPaperDoll = AbstractModule.getModule(PaperDollModule.ID);
+            boolean tel = false;
+            for (TelemetryHudModule.Mode m : TelemetryHudModule.Mode.values()) {
+                AbstractModule raw = AbstractModule.getModule(m.id);
+                if (raw instanceof TelemetryHudModule && raw.isEnabled()) { tel = true; break; }
+            }
+            anyTelemetryEnabled = tel;
             hudListVersion = version;
         }
         return enabledHudModules;
@@ -394,6 +426,7 @@ public final class AetherHud {
     }
 
     private static void drawTelemetryHuds(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
+        if (!anyTelemetryEnabled) return;
         for (TelemetryHudModule.Mode mode : TelemetryHudModule.Mode.values()) {
             AbstractModule raw = AbstractModule.getModule(mode.id);
             if (!(raw instanceof TelemetryHudModule) || !raw.isEnabled()) continue;
@@ -430,7 +463,7 @@ public final class AetherHud {
     }
 
     private static void drawInventoryHud(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
-        AbstractModule mod = AbstractModule.getModule(InventoryHudModule.ID);
+        AbstractModule mod = cachedInventoryHud;
         if (mod == null || !mod.isEnabled() || mc.thePlayer == null || mc.thePlayer.inventory == null) return;
         float scale = Math.max(50, Math.min(150, mod.intValue("scalePercent", 90))) / 100.0F;
         int baseW = 9 * 18 + 4;
@@ -469,7 +502,7 @@ public final class AetherHud {
 
     private static void drawPaperDoll(Minecraft mc, ScaledResolution resolution) {
         if (drawingPaperDoll) return;
-        AbstractModule mod = AbstractModule.getModule(PaperDollModule.ID);
+        AbstractModule mod = cachedPaperDoll;
         if (mod == null || !mod.isEnabled() || mc.thePlayer == null) return;
         int scale = Math.max(12, Math.min(60, mod.intValue("scale", 28)));
         int x = Math.max(scale, Math.min(resolution.getScaledWidth() - scale,
@@ -490,7 +523,7 @@ public final class AetherHud {
     }
 
     private static void drawDamageOverlay(ScaledResolution resolution) {
-        AbstractModule mod = AbstractModule.getModule(DamageOverlayModule.ID);
+        AbstractModule mod = cachedDamageOverlay;
         if (mod == null || !mod.isEnabled()) return;
         float fade = DamageOverlayState.fadeFactor(mod.intValue("durationMs", 350));
         if (fade <= 0.005F) return;
@@ -548,7 +581,7 @@ public final class AetherHud {
     }
 
     private static void drawCrosshair(Minecraft mc, ScaledResolution resolution) {
-        AbstractModule crosshair = AbstractModule.getModule(CustomCrosshairModule.ID);
+        AbstractModule crosshair = cachedCrosshair;
         if (crosshair == null || !crosshair.isEnabled()) return;
         if (crosshair.boolValue("hideThirdPerson", true) && mc.gameSettings.thirdPersonView != 0) return;
         int cx = resolution.getScaledWidth() / 2;

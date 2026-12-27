@@ -241,7 +241,7 @@ async function reloadServers() {
 
 async function launch(serverHost = null) {
   if (state.installingClient) return toast("Wait for the Aether client download to finish.");
-  if (state.signingIn) return toast("Finish Microsoft sign-in in Brave first.");
+  if (state.signingIn) return toast("Finish Microsoft sign-in in your browser first.");
   if (!invoke) return toast("The launcher backend is not available. Start Aether through the Tauri launcher.");
   if (state.gameRunning) return toast("Close the running game before starting another session.");
   const button = $("#launch");
@@ -478,7 +478,7 @@ async function signIn(method, automatic = false) {
   const forget = method.startsWith("forget:");
   const dialogFlow = method === "browser" || method === "device";
   state.signingIn = true;
-  if (dialogFlow) progress(method === "device" ? "Requesting a device code…" : "Continue in Brave…");
+  if (dialogFlow) progress(method === "device" ? "Requesting a device code…" : "Continue in your browser…");
   else if (!automatic) setMenuStatus(forget ? "Removing account…" : "Switching account…");
   showAccount(state.onlineName);
   try {
@@ -549,17 +549,17 @@ async function chooseOffline(name) {
 
 window.__TAURI__?.event.listen("login-link", ({payload}) => {
   if (!state.signingIn || !payload.startsWith("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?")) return;
-  progress("Copy this link and paste it into Brave.");
+  progress("Copy this link and paste it into your browser.");
   $("#login-link").hidden = $("#copy-link").hidden = false;
   $("#login-link").value = payload;
   $("#login-link").select();
 });
 window.__TAURI__?.event.listen("device-code", ({payload}) => {
-  if (state.signingIn) progress("Open microsoft.com/devicelogin in Brave and enter " + payload);
+  if (state.signingIn) progress("Open microsoft.com/devicelogin in your browser and enter " + payload);
 });
 $("#copy-link").onclick = () => {
   $("#login-link").select();
-  progress(document.execCommand("copy") ? "Paste into Brave to sign in." : "Press Ctrl+C to copy.");
+  progress(document.execCommand("copy") ? "Paste into your browser to sign in." : "Press Ctrl+C to copy.");
 };
 $("#add-microsoft-account").onclick = async () => {
   if (!invoke) return;

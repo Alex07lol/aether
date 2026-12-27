@@ -93,7 +93,7 @@ impl OnlineAccount {
     }
 }
 
-fn open_brave(app: &AppHandle, url: &str) -> Result<(), String> {
+fn open_system_browser(app: &AppHandle, url: &str) -> Result<(), String> {
     if url != "https://microsoft.com/devicelogin"
         && !url.starts_with("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?")
         || !url
@@ -102,34 +102,47 @@ fn open_brave(app: &AppHandle, url: &str) -> Result<(), String> {
     {
         return Err("Invalid Microsoft sign-in URL".into());
     }
-    let brave = ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
-        .iter()
-        .filter_map(env::var_os)
-        .map(|base| PathBuf::from(base).join("BraveSoftware/Brave-Browser/Application/brave.exe"))
-        .find(|exe| exe.is_file())
-        .ok_or("Brave not found")?;
-    let mut browser = Command::new(&brave)
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    let launched = cmd
         .env_remove("WEBVIEW2_USER_DATA_FOLDER")
-        .current_dir(brave.parent().ok_or("Invalid browser path")?)
-        .arg("--new-tab")
-        .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Unable to open Brave")?;
-    for _ in 0..20 {
-        if let Ok(Some(exit)) = browser.try_wait() {
-            if !exit.success() {
-                // Offer only the public PKCE authorization request, never the callback.
-                return tauri::Emitter::emit_to(app, "main", "login-link", url)
-                    .map_err(|_| "Unable to open Brave".to_string());
+        .spawn();
+    match launched {
+        Ok(mut browser) => {
+            for _ in 0..10 {
+                if let Ok(Some(exit)) = browser.try_wait() {
+                    if !exit.success() {
+                        return tauri::Emitter::emit_to(app, "main", "login-link", url)
+                            .map_err(|_| "Unable to open browser".to_string());
+                    }
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
             }
-            break;
+            Ok(())
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        Err(_) => tauri::Emitter::emit_to(app, "main", "login-link", url)
+            .map_err(|_| "Unable to open browser".to_string()),
     }
-    Ok(())
 }
 
 fn authenticate(
@@ -191,7 +204,7 @@ fn authenticate(
                 return Err("Sign-in timed out".into());
             }
             match recv.recv_timeout(std::time::Duration::from_millis(150)) {
-                Ok(line) if line.starts_with("https://") => open_brave(&app, &line)?,
+                Ok(line) if line.starts_with("https://") => open_system_browser(&app, &line)?,
                 Ok(line) if line.starts_with("DEVICE ") => {
                     let code = &line[7..];
                     if code.len() > 20
@@ -203,7 +216,7 @@ fn authenticate(
                     }
                     tauri::Emitter::emit_to(&app, "main", "device-code", code)
                         .map_err(|_| "Unable to display code")?;
-                    let _ = open_brave(&app, "https://microsoft.com/devicelogin");
+                    let _ = open_system_browser(&app, "https://microsoft.com/devicelogin");
                 }
                 Ok(line) => return Ok(line),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -239,6 +252,8 @@ fn authenticate(
                 | "Sign-in declined"
                 | "Brave not found"
                 | "App ID not configured"
+                | "Linux keyring (secret-tool) unavailable"
+                | "Keyring interrupted"
         ) || [
             "Microsoft",
             "Xbox Live",

@@ -55,17 +55,18 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new BlockOverlayModule());
         AbstractModule.registerModule(new RawInputModule());
 
-        // Register performance modules
-        AbstractModule.registerModule(new FpsOptimizerModule());
-        AbstractModule.registerModule(new EntityCullingModule());
-        AbstractModule.registerModule(new ItemModelCacheModule());
+        // Register performance modules (enable safe zero-visual-regression defaults before config load)
+        enableDefault(new FpsOptimizerModule());
+        enableDefault(new EntityCullingModule());
+        enableDefault(new ItemModelCacheModule());
         AbstractModule.registerModule(new EntityTickCullModule());
         AbstractModule.registerModule(new ParticleCullModule());
-        AbstractModule.registerModule(new ModelMemoryModule());
-        AbstractModule.registerModule(new FastCloudsModule());
-        AbstractModule.registerModule(new FastWeatherModule());
+        enableDefault(new ModelMemoryModule());
+        enableDefault(new FastCloudsModule());
+        enableDefault(new FastWeatherModule());
         AbstractModule.registerModule(new LeafCullingModule());
-        AbstractModule.registerModule(new ChunkBudgetModule());
+        enableDefault(new ChunkBudgetModule());
+        enableDefault(new dev.aether.module.impl.performance.FastMathModule());
         if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
 
         AbstractModule.registerModule(new dev.aether.module.impl.hud.HudGlobalStyle());
@@ -178,6 +179,11 @@ public final class AetherFabricClient implements ClientModInitializer {
             + (glRendering ? "OpenGL" : "Vulkan (Astatine)")
             + " motion blur=" + (motionBlur.isEnabled() ? "enabled" : "off")
             + " level=" + BlurSettings.level + " strength=" + motionBlur.intValue("strength", 50));
+    }
+
+    private static void enableDefault(AbstractModule module) {
+        AbstractModule.registerModule(module);
+        module.enable();
     }
 
     /** Whether the client draws through OpenGL. */

@@ -35,6 +35,7 @@
     "ItemRendererMixin",
     "LeafCullingMixin",
     "MainMenuMixin",
+    "MathHelperMixin",
     "MinecraftMixin",
     "MinecraftSessionAccessor",
     "ModelManagerMixin",

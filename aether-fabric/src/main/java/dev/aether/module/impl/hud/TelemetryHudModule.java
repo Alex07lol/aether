@@ -38,6 +38,7 @@ public final class TelemetryHudModule extends AbstractModule {
 
     private static final FrametimeRingBuffer FRAMETIME_RING = new FrametimeRingBuffer(240);
     private static final FrametimeRingBuffer PING_RING = new FrametimeRingBuffer(120);
+    private static volatile int activeSampleConsumers;
     private static long lastFrameNs;
 
     private final Mode mode;
@@ -57,7 +58,25 @@ public final class TelemetryHudModule extends AbstractModule {
 
     public Mode mode() { return mode; }
 
+    @Override
+    protected void onEnable() {
+        if (mode == Mode.FPS_GRAPH || mode == Mode.FRAMETIME_GRAPH || mode == Mode.SYSTEM_MONITOR) {
+            activeSampleConsumers++;
+        }
+    }
+
+    @Override
+    protected void onDisable() {
+        if (mode == Mode.FPS_GRAPH || mode == Mode.FRAMETIME_GRAPH || mode == Mode.SYSTEM_MONITOR) {
+            activeSampleConsumers = Math.max(0, activeSampleConsumers - 1);
+        }
+    }
+
     public static void recordFrameSample() {
+        if (activeSampleConsumers <= 0) {
+            lastFrameNs = 0L;
+            return;
+        }
         long now = System.nanoTime();
         if (lastFrameNs != 0L) {
             double ms = (now - lastFrameNs) / 1_000_000.0D;
