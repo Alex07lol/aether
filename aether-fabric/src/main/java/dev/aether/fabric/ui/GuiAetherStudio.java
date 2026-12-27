@@ -4,44 +4,95 @@ import dev.aether.fabric.studio.CameraPathMath;
 import dev.aether.fabric.studio.ReplayPlayer;
 import dev.aether.fabric.studio.ReplaySession;
 import dev.aether.fabric.studio.StudioExporter;
+import dev.aether.fabric.studio.audio.AudioTrackManager;
+import dev.aether.fabric.studio.camera.FreeCamController;
+import dev.aether.fabric.studio.encode.EncoderRegistry;
+import dev.aether.fabric.studio.encode.RenderPreset;
+import dev.aether.fabric.studio.jobs.RenderQueueManager;
+import dev.aether.fabric.studio.preview.BoundedPreviewCache;
+import dev.aether.fabric.studio.preview.StudioThumbs;
+import dev.aether.fabric.studio.replay.CastProfile;
+import dev.aether.fabric.studio.replay.DeterministicReplayEngine;
+import dev.aether.fabric.studio.timeline.TimelineProject;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.WorldRenderer;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.TextureUtil;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
 
-import javax.imageio.ImageIO;
+import java.awt.AlphaComposite;
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import static dev.aether.fabric.ui.StudioArt.*;
 
 /**
- * Clean 2-column Aether Studio workspace with full-width gameplay video player,
- * timeline scrubber, camera keyframes, and FFmpeg MP4 export.
+ * Aether Studio 2.0 UI: supersampled (2x) Java2D Graphite + Inter canvas matching
+ * {@link AetherModsScreen}, resolution- and GUI-scale-independent, with a thumbnail
+ * Recording Library, 4-pane Editing Workspace with real multitrack timeline, and Render Queue.
  */
 public final class GuiAetherStudio extends GuiScreen {
 
-    private static final int BG_MAIN = 0xF4101216;
-    private static final int BG_PANEL = 0xFF15171C;
-    private static final int BG_CARD = 0xFF1C1F26;
-    private static final int BG_HOVER = 0xFF252932;
-    private static final int BORDER = 0xFF2C3039;
-    private static final int TEXT_PRIMARY = 0xFFF0F2F5;
-    private static final int TEXT_SECONDARY = 0xFF9298A5;
-    private static final int TEXT_MUTED = 0xFF656B76;
-    private static final int ACCENT = 0xFF6495ED;
-    private static final int SUCCESS = 0xFF76DC91;
-    private static final int RECORD_RED = 0xFFEF6464;
+    public enum View { LIBRARY, EDITOR, QUEUE }
+    private enum InspectorTab { CAMERA, CAST, AUDIO, EXPORT }
+
+    private static final int W = 1040;
+    private static final int H = 600;
+    private static final int SS = 2;
+    private static final int TOP_H = 46;
+    private static final int TIMELINE_H = 126;
 
     private final GuiScreen parent;
-    private boolean ffmpegChecked;
-    private boolean ffmpegAvailable;
+    private View activeView = View.LIBRARY;
+    private InspectorTab inspectorTab = InspectorTab.EXPORT;
+    private RenderPreset selectedPreset = RenderPreset.INSTANT_CLIP;
+
+    private boolean showLeftMedia = true;
+    private boolean showRightInspector = true;
+    private boolean listMode;
+    private String searchQuery = "";
+    private boolean searchFocused;
+    private int sortMode; // 0 = Newest, 1 = Name, 2 = Size
+    private final Set<String> favorites = new HashSet<String>();
+    private final Map<String, String> customTitles = new HashMap<String, String>();
+    private String renamingFileName;
+    private String renameBuffer = "";
+
+    private boolean hideChrome;
     private boolean scrubbing;
+    private float timelineZoom = 1.0F;
+    private int libraryScroll;
+    private boolean ffmpegChecked;
+    private String encoderSummary = "Probing...";
+
+    private final TimelineProject timeline = new TimelineProject("Studio Project");
+    private final FreeCamController freeCam = new FreeCamController();
+    private final AudioTrackManager audioMgr = new AudioTrackManager();
+
+    private BufferedImage canvasImage;
+    private int chromeTex = -1;
+    private int drawnHash = -1;
 
     private DynamicTexture videoTexture;
     private int videoTexW;
@@ -49,20 +100,38 @@ public final class GuiAetherStudio extends GuiScreen {
     private File uploadedFile;
     private int uploadedFrameIdx = -1;
 
+    private float scale = 1.0F;
+    private float left;
+    private float top;
+    private int hoverX = -1;
+    private int hoverY = -1;
+
+    // Viewport bounds in logical [0..W, 0..H] space (used to draw live video behind/inside cutout)
+    private int vpX, vpY, vpW, vpH;
+
     public GuiAetherStudio(GuiScreen parent) {
         this.parent = parent;
     }
 
     @Override
     public void initGui() {
+        Keyboard.enableRepeatEvents(true);
         if (!ffmpegChecked) {
             ffmpegChecked = true;
-            ffmpegAvailable = StudioExporter.findFfmpeg(this.mc != null ? this.mc.mcDataDir : null) != null;
+            File gd = this.mc != null ? this.mc.mcDataDir : null;
+            String ffmpeg = StudioExporter.findFfmpeg(gd);
+            encoderSummary = ffmpeg != null ? EncoderRegistry.preferredH264(ffmpeg).label : "PNG Sequence";
         }
+        dirty();
     }
 
     @Override
     public void onGuiClosed() {
+        Keyboard.enableRepeatEvents(false);
+        if (chromeTex >= 0) {
+            TextureUtil.deleteTexture(chromeTex);
+            chromeTex = -1;
+        }
         if (videoTexture != null) {
             videoTexture.deleteGlTexture();
             videoTexture = null;
@@ -71,171 +140,584 @@ public final class GuiAetherStudio extends GuiScreen {
         uploadedFrameIdx = -1;
     }
 
+    private void dirty() {
+        drawnHash = -1;
+    }
+
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         ReplayPlayer.instance().tick();
+        scale = Math.min(width * 0.80F / W, height * 0.80F / H);
+        left = (width - W * scale) / 2F;
+        top = (height - H * scale) / 2F;
+        hoverX = (int) ((mouseX - left) / scale);
+        hoverY = (int) ((mouseY - top) / scale);
 
-        int m = 10;
-        int winL = m, winT = m, winR = this.width - m, winB = this.height - m;
-        Gui.drawRect(winL, winT, winR, winB, BG_MAIN);
-        drawBorder(winL, winT, winR, winB, BORDER);
+        if (activeView == View.EDITOR && hideChrome) {
+            Gui.drawRect(0, 0, width, height, 0xFF0A0C10);
+            drawVideoAt(ReplayPlayer.instance(), 16, 16, width - 32, height - 32);
+            return;
+        }
 
-        int headerH = 28;
-        int headerB = winT + headerH;
-        Gui.drawRect(winL + 1, headerB, winR - 1, headerB + 1, BORDER);
+        Gui.drawRect(0, 0, width, height, mc != null && mc.theWorld != null ? 0x55000000 : 0xFF0A0C10);
+
+        int state = stateHash();
+        if (chromeTex < 0 || state != drawnHash) {
+            drawChromeImage();
+            drawnHash = state;
+        }
+
+        if (activeView == View.EDITOR && vpW > 0 && vpH > 0) {
+            int sx = Math.round(left + vpX * scale);
+            int sy = Math.round(top + vpY * scale);
+            int sw = Math.round(vpW * scale);
+            int sh = Math.round(vpH * scale);
+            Gui.drawRect(sx, sy, sx + sw, sy + sh, 0xFF090B0E);
+            drawVideoAt(ReplayPlayer.instance(), sx + 4, sy + 4, sw - 8, sh - 8);
+        }
+
+        GlStateManager.enableTexture2D();
+        GlStateManager.enableBlend();
+        GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
+        GlStateManager.disableAlpha();
+        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+        GlStateManager.bindTexture(chromeTex);
+        Gui.drawModalRectWithCustomSizedTexture(Math.round(left), Math.round(top), 0, 0,
+            Math.round(W * scale), Math.round(H * scale), W * scale, H * scale);
+        GlStateManager.enableAlpha();
+        GlStateManager.disableBlend();
+    }
+
+    private int stateHash() {
+        int h = 17;
+        h = 31 * h + activeView.ordinal();
+        h = 31 * h + inspectorTab.ordinal();
+        h = 31 * h + selectedPreset.ordinal();
+        h = 31 * h + (showLeftMedia ? 1 : 0);
+        h = 31 * h + (showRightInspector ? 1 : 0);
+        h = 31 * h + (listMode ? 1 : 0);
+        h = 31 * h + searchQuery.hashCode();
+        h = 31 * h + (searchFocused ? 1 : 0);
+        h = 31 * h + sortMode;
+        h = 31 * h + libraryScroll;
+        h = 31 * h + Float.floatToIntBits(timelineZoom);
+        h = 31 * h + StudioThumbs.version();
+        h = 31 * h + (ReplaySession.instance().isRecording() ? 1 : 0);
+        h = 31 * h + (int) ReplaySession.instance().elapsedSeconds();
+        h = 31 * h + ReplaySession.instance().targetHeight();
+        h = 31 * h + ReplaySession.instance().targetFps();
+        h = 31 * h + (StudioExporter.instance().isExporting() ? 1 : 0);
+        h = 31 * h + (ReplayPlayer.instance().isPlaying() ? 1 : 0);
+        h = 31 * h + (int) (ReplayPlayer.instance().playheadMs() / 50L);
+        h = 31 * h + ReplayPlayer.instance().keyframes().size();
+        h = 31 * h + timeline.clips().size();
+        for (RenderQueueManager.Job j : RenderQueueManager.instance().jobs()) {
+            h = 31 * h + j.status.ordinal() * 101 + Math.round(j.progress * 100);
+        }
+        h = 31 * h + (renamingFileName != null ? renamingFileName.hashCode() + renameBuffer.hashCode() : 0);
+        h = 31 * h + (hoverX / 12) * 31 + (hoverY / 12);
+        return h;
+    }
+
+    private void drawChromeImage() {
+        if (canvasImage == null) {
+            canvasImage = new BufferedImage(W * SS, H * SS, BufferedImage.TYPE_INT_ARGB);
+        }
+        Graphics2D g = canvasImage.createGraphics();
+        g.setComposite(AlphaComposite.Clear);
+        g.fillRect(0, 0, W * SS, H * SS);
+        g.setComposite(AlphaComposite.SrcOver);
+        g.scale(SS, SS);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+
+        // Main window body matching AetherModsScreen (#101216 @ 96%, 12px radius)
+        fillRound(g, 0, 0, W - 1, H - 1, 12, C_BG);
+        drawRound(g, 0.5F, 0.5F, W - 2, H - 2, 12, C_BORDER, 1.0F);
+
+        // Header divider
+        g.setColor(new Color(C_BORDER, true));
+        g.drawLine(0, TOP_H, W - 1, TOP_H);
+
+        drawTopNav(g);
+
+        if (activeView == View.LIBRARY) {
+            vpW = 0; vpH = 0;
+            drawLibrary(g);
+        } else if (activeView == View.EDITOR) {
+            drawEditorChrome(g);
+        } else {
+            vpW = 0; vpH = 0;
+            drawQueue(g);
+        }
+
+        g.dispose();
+        if (chromeTex < 0) chromeTex = GL11.glGenTextures();
+        TextureUtil.uploadTextureImage(chromeTex, canvasImage);
+        GlStateManager.bindTexture(chromeTex);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+    }
+
+    private void drawTopNav(Graphics2D g) {
+        g.setFont(F_BRAND);
+        g.setColor(new Color(C_TEXT, true));
+        g.drawString("AETHER STUDIO", 20, 29);
+
+        // View tabs
+        int tx = 172;
+        drawNavTab(g, tx, 10, 74, 26, "Library", activeView == View.LIBRARY);
+        drawNavTab(g, tx + 80, 10, 70, 26, "Editor", activeView == View.EDITOR);
+        drawNavTab(g, tx + 156, 10, 104, 26, "Render Queue", activeView == View.QUEUE);
+
+        // Right-aligned dynamic controls (never overlapping)
+        int rx = W - 16;
+        // Close icon
+        rx -= 28;
+        boolean closeHov = hitLogical(rx, 10, 26, 26);
+        fillRound(g, rx, 10, 26, 26, 6, closeHov ? C_CARD_HOVER : C_CARD);
+        drawRound(g, rx, 10, 26, 26, 6, closeHov ? C_ACCENT : C_BORDER, 1F);
+        drawCloseIcon(g, rx + 13, 23, C_TEXT_SEC);
+
+        rx -= 84;
+        boolean expHov = hitLogical(rx, 10, 76, 26);
+        pill(g, rx, 10, 76, 26, 6, "Exports", F_SMALL, expHov ? C_CARD_HOVER : C_CARD, C_BORDER, C_TEXT_SEC);
 
         ReplaySession session = ReplaySession.instance();
-        ReplayPlayer player = ReplayPlayer.instance();
-        StudioExporter exporter = StudioExporter.instance();
+        rx -= 98;
+        boolean rec = session.isRecording();
+        pill(g, rx, 10, 90, 26, 6, rec ? "Stop Rec" : "Start Rec", F_TITLE,
+            rec ? C_ERROR : C_ACCENT, rec ? C_ERROR : C_ACCENT, C_TEXT);
 
-        this.fontRendererObj.drawStringWithShadow("AETHER STUDIO", winL + 10, winT + 10, TEXT_PRIMARY);
-
-        // Header buttons (right-aligned, compact & never overlapping)
-        int btnY = winT + 5;
-        int closeL = winR - 46;
-        drawPillButton(closeL, btnY, 38, 18, "Close", BG_CARD, mouseX, mouseY, false);
-
-        int expDirL = closeL - 56;
-        drawPillButton(expDirL, btnY, 50, 18, "Folder", BG_CARD, mouseX, mouseY, false);
-
-        int expL = expDirL - 76;
-        drawPillButton(expL, btnY, 70, 18,
-            exporter.isExporting() ? "Stop MP4" : (ffmpegAvailable ? "Export MP4" : "Export PNG"),
-            exporter.isExporting() ? RECORD_RED : BG_CARD, mouseX, mouseY, exporter.isExporting());
-
-        int recL = expL - 68;
-        drawPillButton(recL, btnY, 62, 18,
-            session.isRecording() ? "Stop Rec" : "Start Rec",
-            session.isRecording() ? RECORD_RED : ACCENT, mouseX, mouseY, true);
-
-        // Status indicator between title and buttons if space permits
-        int titleEnd = winL + 10 + this.fontRendererObj.getStringWidth("AETHER STUDIO") + 10;
-        if (recL - titleEnd > 70) {
-            String status = session.isRecording()
-                ? String.format("REC %ds", session.elapsedSeconds())
-                : exporter.isExporting()
-                    ? String.format("EXP %d", exporter.framesExported())
-                    : (ffmpegAvailable ? "MP4 Ready" : "PNG Mode");
-            int col = session.isRecording() ? RECORD_RED : exporter.isExporting() ? SUCCESS : TEXT_MUTED;
-            this.fontRendererObj.drawStringWithShadow(status, titleEnd, winT + 10, col);
+        // Status pill to the left of Start Rec
+        String status = rec ? String.format("REC %ds", session.elapsedSeconds())
+            : StudioExporter.instance().isExporting() ? "Exporting..." : encoderSummary;
+        g.setFont(F_SMALL);
+        FontMetrics fm = g.getFontMetrics();
+        int sw = Math.min(160, fm.stringWidth(status) + 20);
+        rx -= (sw + 10);
+        if (rx > tx + 270) {
+            pill(g, rx, 11, sw, 24, 12, ellipsize(fm, status, sw - 14), F_SMALL,
+                C_SIDEBAR, C_BORDER, rec ? C_ERROR : C_TEXT_MUTED);
         }
+    }
 
-        // 2-column body + slim bottom timeline
-        int timelineH = 48;
-        int bodyT = headerB + 1;
-        int bodyB = winB - timelineH;
-        int sidebarW = Math.min(156, Math.max(106, (winR - winL) / 4));
-        int sideL = winL + 1;
-        int sideR = sideL + sidebarW;
-        int viewL = sideR + 1;
-        int viewR = winR - 1;
+    private void drawNavTab(Graphics2D g, int x, int y, int w, int h, String label, boolean active) {
+        boolean hov = hitLogical(x, y, w, h);
+        int bg = active ? C_CARD_HOVER : (hov ? C_CARD : 0);
+        int border = active ? C_ACCENT : (hov ? C_BORDER : 0);
+        if (bg != 0) fillRound(g, x, y, w, h, 6, bg);
+        if (border != 0) drawRound(g, x, y, w, h, 6, border, 1F);
+        g.setFont(F_TITLE);
+        FontMetrics fm = g.getFontMetrics();
+        g.setColor(new Color(active ? C_TEXT : C_TEXT_SEC, true));
+        g.drawString(label, x + (w - fm.stringWidth(label)) * 0.5F, y + (h + fm.getAscent() - fm.getDescent()) * 0.5F);
+    }
 
-        // Left Sidebar: Recordings
-        Gui.drawRect(sideL, bodyT, sideR, bodyB, BG_PANEL);
-        Gui.drawRect(sideR, bodyT, sideR + 1, bodyB, BORDER);
-        this.fontRendererObj.drawStringWithShadow("RECORDINGS", sideL + 8, bodyT + 7, TEXT_MUTED);
+    private void drawLibrary(Graphics2D g) {
+        int barY = TOP_H + 14;
+        // Search box
+        int searchW = 240;
+        fillRound(g, 20, barY, searchW, 30, 7, C_CARD);
+        drawRound(g, 20, barY, searchW, 30, 7, searchFocused ? C_ACCENT : C_BORDER, 1F);
+        g.setFont(F_BODY);
+        g.setColor(new Color(searchQuery.isEmpty() ? C_TEXT_MUTED : C_TEXT, true));
+        String sText = searchQuery.isEmpty() ? (searchFocused ? "|" : "Search recordings...") : searchQuery + (searchFocused ? "|" : "");
+        g.drawString(sText, 30, barY + 19);
 
-        List<File> files = ReplaySession.listRecordings(this.mc != null ? this.mc.mcDataDir : null);
-        File loaded = player.loadedFile();
+        String sortLabel = sortMode == 0 ? "Sort: Newest" : sortMode == 1 ? "Sort: Name" : "Sort: Size";
+        boolean sortHov = hitLogical(270, barY, 96, 30);
+        pill(g, 270, barY, 96, 30, 7, sortLabel, F_SMALL, sortHov ? C_CARD_HOVER : C_CARD, C_BORDER, C_TEXT_SEC);
+
+        boolean viewHov = hitLogical(374, barY, 74, 30);
+        pill(g, 374, barY, 74, 30, 7, listMode ? "View: List" : "View: Grid", F_SMALL,
+            viewHov ? C_CARD_HOVER : C_CARD, C_BORDER, C_TEXT_SEC);
+
+        List<File> files = filteredRecordings();
+        g.setFont(F_SMALL);
+        g.setColor(new Color(C_TEXT_MUTED, true));
+        String countText = files.size() + (files.size() == 1 ? " recording" : " recordings");
+        g.drawString(countText, W - 20 - g.getFontMetrics().stringWidth(countText), barY + 19);
+
+        int gridY = barY + 44;
+        int gridH = H - gridY - 18;
         if (files.isEmpty()) {
-            this.fontRendererObj.drawStringWithShadow("No clips yet", sideL + 8, bodyT + 22, TEXT_MUTED);
-        } else {
-            int rowH = 24;
-            int maxRows = Math.max(1, (bodyB - bodyT - 22) / (rowH + 3));
-            for (int i = 0; i < Math.min(files.size(), maxRows); i++) {
+            g.setFont(F_HEADING);
+            g.setColor(new Color(C_TEXT_SEC, true));
+            String msg = "No recordings yet";
+            g.drawString(msg, (W - g.getFontMetrics().stringWidth(msg)) * 0.5F, gridY + gridH * 0.45F);
+            g.setFont(F_BODY);
+            g.setColor(new Color(C_TEXT_MUTED, true));
+            String sub = "Press Start Rec in-world to capture 1080p/1440p/4K gameplay";
+            g.drawString(sub, (W - g.getFontMetrics().stringWidth(sub)) * 0.5F, gridY + gridH * 0.45F + 22);
+            return;
+        }
+
+        File gameDir = this.mc != null ? this.mc.mcDataDir : null;
+        File loaded = ReplayPlayer.instance().loadedFile();
+
+        g.setClip(16, gridY, W - 32, gridH);
+        if (listMode) {
+            int rowH = 48;
+            for (int i = 0; i < files.size(); i++) {
+                int ry = gridY + i * (rowH + 8) - libraryScroll;
+                if (ry + rowH < gridY || ry > gridY + gridH) continue;
                 File f = files.get(i);
-                int ry = bodyT + 20 + i * (rowH + 3);
                 boolean sel = loaded != null && loaded.equals(f);
-                boolean hov = hit(mouseX, mouseY, sideL + 6, ry, sidebarW - 12, rowH);
-                Gui.drawRect(sideL + 6, ry, sideR - 6, ry + rowH, (sel || hov) ? BG_HOVER : BG_CARD);
-                drawBorder(sideL + 6, ry, sideR - 6, ry + rowH, sel ? ACCENT : BORDER);
-
-                String shortName = f.getName().replace("replay-", "").replace(".aetherrec", "");
-                if (shortName.length() > 13) shortName = shortName.substring(shortName.length() - 13);
-                this.fontRendererObj.drawStringWithShadow(shortName, sideL + 11, ry + 4, sel ? TEXT_PRIMARY : TEXT_SECONDARY);
-                File mp4 = ReplaySession.mp4FileFor(f);
-                boolean hasMp4 = mp4 != null && mp4.isFile();
-                boolean hasVid = hasMp4 || ReplaySession.videoFileFor(f).isFile();
-                long kb = Math.max(1L, (hasMp4 ? mp4.length() : f.length()) / 1024L);
-                String sizeStr = kb >= 1024L ? String.format(Locale.ROOT, "%.1fM", kb / 1024.0D) : (kb + "K");
-                String meta = sizeStr + (hasMp4 ? " \u2022 MP4" : hasVid ? " \u2022 VID" : " \u2022 PATH");
-                this.fontRendererObj.drawStringWithShadow(meta, sideL + 11, ry + 14, hasVid ? SUCCESS : TEXT_MUTED);
-            }
-        }
-
-        // Center Video Player (uncluttered, full width!)
-        Gui.drawRect(viewL, bodyT, viewR, bodyB, 0xFF0B0D10);
-        drawVideoViewport(player, viewL, bodyT, viewR, bodyB, mouseX, mouseY);
-
-        // Bottom Timeline & Transport Bar
-        Gui.drawRect(winL + 1, bodyB, winR - 1, bodyB + 1, BORDER);
-        Gui.drawRect(winL + 1, bodyB + 1, winR - 1, winB - 1, BG_PANEL);
-        drawTimeline(player, winL + 10, bodyB + 7, winR - 10, mouseX, mouseY);
-    }
-
-    private void drawVideoViewport(ReplayPlayer player, int left, int top, int right, int bottom, int mouseX, int mouseY) {
-        if (player.frames().isEmpty()) {
-            drawCenteredString(this.fontRendererObj, "Select a clip on the left, or click Start Rec",
-                (left + right) / 2, (top + bottom) / 2 - 4, TEXT_MUTED);
-            return;
-        }
-
-        int pad = 8;
-        int infoBarH = 14;
-        int availW = Math.max(20, right - left - pad * 2);
-        int availH = Math.max(20, bottom - top - pad * 2 - infoBarH);
-
-        if (player.hasVideo()) {
-            int idx = player.currentVideoFrameIndex();
-            uploadVideoFrameIfNeeded(player, idx);
-            if (videoTexture != null && videoTexW > 0 && videoTexH > 0) {
-                float aspect = (float) videoTexW / videoTexH;
-                int drawW = availW;
-                int drawH = Math.round(drawW / aspect);
-                if (drawH > availH) {
-                    drawH = availH;
-                    drawW = Math.round(drawH * aspect);
+                boolean hov = hitLogical(20, ry, W - 40, rowH);
+                fillRound(g, 20, ry, W - 40, rowH, 8, (sel || hov) ? C_CARD_HOVER : C_CARD);
+                drawRound(g, 20, ry, W - 40, rowH, 8, sel ? C_ACCENT : C_BORDER, 1F);
+                BufferedImage thumb = StudioThumbs.get(gameDir, f);
+                if (thumb != null) {
+                    g.setClip(new RoundRectangle2D.Float(28, ry + 6, 64, 36, 8, 8));
+                    g.drawImage(thumb, 28, ry + 6, 64, 36, null);
+                    g.setClip(16, gridY, W - 32, gridH);
+                } else {
+                    fillRound(g, 28, ry + 6, 64, 36, 4, C_SIDEBAR);
                 }
-                int dx = left + (right - left - drawW) / 2;
-                int dy = top + pad + (availH - drawH) / 2;
-                drawBorder(dx - 1, dy - 1, dx + drawW + 1, dy + drawH + 1, BORDER);
-                drawTextureRect(videoTexture.getGlTextureId(), dx, dy, drawW, drawH);
-
-                if (!player.isPlaying()) {
-                    int cx = dx + drawW / 2;
-                    int cy = dy + drawH / 2;
-                    boolean hov = hit(mouseX, mouseY, cx - 16, cy - 11, 32, 22);
-                    Gui.drawRect(cx - 16, cy - 11, cx + 16, cy + 11, hov ? 0xCC6495ED : 0x9915171C);
-                    drawBorder(cx - 16, cy - 11, cx + 16, cy + 11, ACCENT);
-                    drawCenteredString(this.fontRendererObj, "\u25B6", cx + 1, cy - 4, TEXT_PRIMARY);
-                }
+                drawCardMeta(g, f, 104, ry + 18, W - 210, true);
+                boolean delHov = hitLogical(W - 86, ry + 12, 56, 24);
+                pill(g, W - 86, ry + 12, 56, 24, 5, "Delete", F_TINY,
+                    delHov ? C_ERROR : C_SIDEBAR, delHov ? C_ERROR : C_BORDER, delHov ? C_TEXT : C_TEXT_SEC);
             }
         } else {
-            drawPathFallback(player, left + pad, top + pad, right - pad, bottom - pad - infoBarH);
+            int cols = 4;
+            int gap = 12;
+            int cardW = (W - 40 - gap * (cols - 1)) / cols;
+            int cardH = 176;
+            for (int i = 0; i < files.size(); i++) {
+                int col = i % cols;
+                int row = i / cols;
+                int cx = 20 + col * (cardW + gap);
+                int cy = gridY + row * (cardH + gap) - libraryScroll;
+                if (cy + cardH < gridY || cy > gridY + gridH) continue;
+
+                File f = files.get(i);
+                boolean sel = loaded != null && loaded.equals(f);
+                boolean hov = hitLogical(cx, cy, cardW, cardH);
+                fillRound(g, cx, cy, cardW, cardH, 10, (sel || hov) ? C_CARD_HOVER : C_CARD);
+                drawRound(g, cx, cy, cardW, cardH, 10, sel ? C_ACCENT : C_BORDER, 1F);
+
+                int thW = cardW - 16;
+                int thH = Math.round(thW * 9.0F / 16.0F);
+                int tx = cx + 8;
+                int ty = cy + 8;
+                BufferedImage thumb = StudioThumbs.get(gameDir, f);
+                if (thumb != null) {
+                    g.setClip(new RoundRectangle2D.Float(tx, ty, thW, thH, 10, 10));
+                    g.drawImage(thumb, tx, ty, thW, thH, null);
+                    g.setClip(16, gridY, W - 32, gridH);
+                } else {
+                    fillRound(g, tx, ty, thW, thH, 6, C_SIDEBAR);
+                    g.setFont(F_TINY);
+                    g.setColor(new Color(C_TEXT_MUTED, true));
+                    g.drawString("Loading preview...", tx + 10, ty + thH / 2 + 4);
+                }
+                drawCardMeta(g, f, cx + 10, ty + thH + 18, cardW - 42, false);
+                int dx = cx + cardW - 26;
+                int dy = ty + thH + 8;
+                boolean delHov = hitLogical(dx, dy, 18, 18);
+                fillRound(g, dx, dy, 18, 18, 4, delHov ? C_ERROR : C_SIDEBAR);
+                drawRound(g, dx, dy, 18, 18, 4, delHov ? C_ERROR : C_BORDER, 1F);
+                drawCloseIcon(g, dx + 9, dy + 9, delHov ? C_TEXT : C_TEXT_MUTED);
+            }
+        }
+        g.setClip(null);
+    }
+
+    private void drawCardMeta(Graphics2D g, File f, int x, int y, int maxW, boolean singleRow) {
+        String rawTitle = customTitles.containsKey(f.getName()) ? customTitles.get(f.getName())
+            : f.getName().replace("replay-", "").replace(".aetherrec", "");
+        if (f.getName().equals(renamingFileName)) rawTitle = renameBuffer + "|";
+        boolean fav = favorites.contains(f.getName());
+        g.setFont(F_TITLE);
+        g.setColor(new Color(C_TEXT, true));
+        g.drawString(ellipsize(g.getFontMetrics(), (fav ? "\u2605 " : "") + rawTitle, maxW), x, y);
+
+        File mp4 = ReplaySession.mp4FileFor(f);
+        boolean hasMp4 = mp4 != null && mp4.isFile();
+        boolean hasVid = hasMp4 || ReplaySession.videoFileFor(f).isFile();
+        long kb = Math.max(1L, (hasMp4 ? mp4.length() : f.length()) / 1024L);
+        String sizeStr = kb >= 1024L ? String.format(Locale.ROOT, "%.1f MB", kb / 1024.0D) : (kb + " KB");
+        String type = hasMp4 ? "MP4" : hasVid ? "VIDEO" : "PATH";
+        g.setFont(F_TINY);
+        g.setColor(new Color(hasVid ? C_SUCCESS : C_TEXT_MUTED, true));
+        g.drawString(type + "  \u2022  " + sizeStr, x, singleRow ? y + 14 : y + 15);
+    }
+
+    private void drawEditorChrome(Graphics2D g) {
+        int bodyT = TOP_H + 1;
+        int bodyB = H - TIMELINE_H;
+        int leftW = showLeftMedia ? 190 : 28;
+        int rightW = showRightInspector ? 228 : 28;
+
+        // Left media panel
+        g.setColor(new Color(C_SIDEBAR, true));
+        g.fillRect(1, bodyT, leftW, bodyB - bodyT);
+        g.setColor(new Color(C_BORDER, true));
+        g.drawLine(leftW, bodyT, leftW, bodyB);
+        if (showLeftMedia) {
+            g.setFont(F_TINY);
+            g.setColor(new Color(C_TEXT_MUTED, true));
+            g.drawString("MEDIA LIBRARY", 12, bodyT + 18);
+            pill(g, leftW - 26, bodyT + 7, 18, 18, 4, "<", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC);
+
+            List<File> files = filteredRecordings();
+            File loaded = ReplayPlayer.instance().loadedFile();
+            for (int i = 0; i < Math.min(files.size(), 9); i++) {
+                File f = files.get(i);
+                int ry = bodyT + 30 + i * 42;
+                boolean sel = loaded != null && loaded.equals(f);
+                boolean hov = hitLogical(10, ry, leftW - 20, 36);
+                fillRound(g, 10, ry, leftW - 20, 36, 6, (sel || hov) ? C_CARD_HOVER : C_CARD);
+                drawRound(g, 10, ry, leftW - 20, 36, 6, sel ? C_ACCENT : C_BORDER, 1F);
+                g.setFont(F_SMALL);
+                g.setColor(new Color(sel ? C_TEXT : C_TEXT_SEC, true));
+                String name = f.getName().replace("replay-", "").replace(".aetherrec", "");
+                g.drawString(ellipsize(g.getFontMetrics(), name, leftW - 36), 18, ry + 15);
+                File mp4 = ReplaySession.mp4FileFor(f);
+                String meta = (mp4 != null && mp4.isFile()) ? "MP4" : "REPLAY";
+                g.setFont(F_TINY);
+                g.setColor(new Color(C_TEXT_MUTED, true));
+                g.drawString(meta, 18, ry + 28);
+            }
+        } else {
+            pill(g, 5, bodyT + 7, 18, 18, 4, ">", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC);
         }
 
-        // Clean single-line info strip below video (never overlaps footage!)
-        ReplayPlayer.Frame cur = player.currentFrame();
-        if (cur != null) {
-            String info = String.format(Locale.ROOT, "XYZ %.0f, %.0f, %.0f   \u2022   Keys: %d (%s)",
-                cur.x, cur.y, cur.z, player.keyframes().size(), player.curve().name());
-            this.fontRendererObj.drawStringWithShadow(info, left + pad, bottom - 13, TEXT_SECONDARY);
+        // Right contextual inspector
+        int inspX = W - rightW;
+        g.setColor(new Color(C_SIDEBAR, true));
+        g.fillRect(inspX, bodyT, rightW - 1, bodyB - bodyT);
+        g.setColor(new Color(C_BORDER, true));
+        g.drawLine(inspX, bodyT, inspX, bodyB);
+        if (showRightInspector) {
+            pill(g, inspX + 8, bodyT + 7, 18, 18, 4, ">", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC);
+            drawInspectorTabs(g, inspX + 32, bodyT + 7, rightW - 42);
+            drawInspectorBody(g, inspX + 12, bodyT + 38, rightW - 24);
+        } else {
+            pill(g, inspX + 5, bodyT + 7, 18, 18, 4, "<", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC);
+        }
+
+        // Transparent viewport cutout so live videoTexture renders crisply inside!
+        vpX = leftW + 1;
+        vpY = bodyT;
+        vpW = inspX - vpX;
+        vpH = bodyB - vpY;
+        g.setComposite(AlphaComposite.Clear);
+        g.fillRect(vpX, vpY, vpW, vpH);
+        g.setComposite(AlphaComposite.SrcOver);
+
+        // Bottom multitrack timeline
+        g.setColor(new Color(C_SIDEBAR, true));
+        g.fillRect(1, bodyB, W - 2, TIMELINE_H - 1);
+        g.setColor(new Color(C_BORDER, true));
+        g.drawLine(0, bodyB, W - 1, bodyB);
+        drawRealTimeline(g, bodyB);
+    }
+
+    private void drawInspectorTabs(Graphics2D g, int x, int y, int w) {
+        int tw = (w - 9) / 4;
+        String[] labels = { "Cam", "Cast", "Audio", "Export" };
+        InspectorTab[] tabs = InspectorTab.values();
+        for (int i = 0; i < 4; i++) {
+            boolean act = inspectorTab == tabs[i];
+            pill(g, x + i * (tw + 3), y, tw, 20, 5, labels[i], F_TINY,
+                act ? C_ACCENT : C_CARD, act ? C_ACCENT : C_BORDER, act ? C_TEXT : C_TEXT_SEC);
         }
     }
 
-    private void uploadVideoFrameIfNeeded(ReplayPlayer player, int idx) {
-        if (idx < 0) return;
-        File f = player.loadedFile();
-        if (f != null && f.equals(uploadedFile) && idx == uploadedFrameIdx && videoTexture != null) {
+    private void drawInspectorBody(Graphics2D g, int x, int y, int w) {
+        ReplayPlayer player = ReplayPlayer.instance();
+        if (inspectorTab == InspectorTab.CAMERA) {
+            inspectorRow(g, x, y, w, "Camera Mode", freeCam.mode().name().replace('_', ' '));
+            inspectorRow(g, x, y + 34, w, "Curve", player.curve().name());
+            pill(g, x, y + 72, w, 26, 6, "+ Add Keyframe", F_SMALL, C_CARD, C_BORDER, C_TEXT);
+            pill(g, x, y + 104, w, 26, 6, "Clear Keyframes (" + player.keyframes().size() + ")", F_SMALL, C_CARD, C_BORDER, C_TEXT_SEC);
+        } else if (inspectorTab == InspectorTab.CAST) {
+            CastProfile cp = DeterministicReplayEngine.instance().castProfile();
+            inspectorRow(g, x, y, w, "HUD Visibility", cp.hudPreset.name());
+            inspectorRow(g, x, y + 34, w, "Weather", cp.weatherOverride.name());
+            inspectorRow(g, x, y + 68, w, "Hide Mobs", cp.hideMobs ? "Enabled" : "Disabled");
+            inspectorRow(g, x, y + 102, w, "9:16 Safe Zone", cp.verticalSafeArea9x16 ? "Shown" : "Hidden");
+        } else if (inspectorTab == InspectorTab.AUDIO) {
+            inspectorRow(g, x, y, w, "Game Audio", audioMgr.track(AudioTrackManager.SourceType.GAME_AUDIO).enabled ? "Enabled" : "Muted");
+            inspectorRow(g, x, y + 34, w, "Desktop Audio", audioMgr.track(AudioTrackManager.SourceType.DESKTOP_AUDIO).enabled ? "Enabled" : "Off (Opt-in)");
+            inspectorRow(g, x, y + 68, w, "Microphone", audioMgr.track(AudioTrackManager.SourceType.MICROPHONE).enabled ? "Enabled" : "Off (Opt-in)");
+        } else {
+            inspectorRow(g, x, y, w, "Preset", selectedPreset.label);
+            inspectorRow(g, x, y + 34, w, "Resolution", ReplaySession.instance().resolutionLabel());
+            inspectorRow(g, x, y + 68, w, "Frame Rate", ReplaySession.instance().targetFps() + " FPS");
+            inspectorRow(g, x, y + 102, w, "Encoder", encoderSummary);
+            boolean exp = StudioExporter.instance().isExporting();
+            pill(g, x, y + 142, w, 28, 7, exp ? "Stop Export" : "Export MP4", F_TITLE,
+                exp ? C_ERROR : C_ACCENT, exp ? C_ERROR : C_ACCENT, C_TEXT);
+        }
+    }
+
+    private void inspectorRow(Graphics2D g, int x, int y, int w, String label, String value) {
+        boolean hov = hitLogical(x, y, w, 28);
+        fillRound(g, x, y, w, 28, 6, hov ? C_CARD_HOVER : C_CARD);
+        drawRound(g, x, y, w, 28, 6, C_BORDER, 1F);
+        g.setFont(F_TINY);
+        g.setColor(new Color(C_TEXT_MUTED, true));
+        g.drawString(label, x + 8, y + 18);
+        g.setFont(F_SMALL);
+        g.setColor(new Color(C_TEXT, true));
+        String v = ellipsize(g.getFontMetrics(), value, w / 2);
+        g.drawString(v, x + w - 8 - g.getFontMetrics().stringWidth(v), y + 18);
+    }
+
+    private void drawRealTimeline(Graphics2D g, int topY) {
+        ReplayPlayer player = ReplayPlayer.instance();
+        long dur = Math.max(1000L, player.durationMs());
+
+        // Transport bar
+        int ty = topY + 8;
+        int bx = 14;
+        pill(g, bx, ty, 52, 22, 6, player.isPlaying() ? "Pause" : "Play", F_SMALL, C_ACCENT, C_ACCENT, C_TEXT); bx += 58;
+        pill(g, bx, ty, 38, 22, 6, "-0.5s", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC); bx += 44;
+        pill(g, bx, ty, 38, 22, 6, "+0.5s", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC); bx += 44;
+        pill(g, bx, ty, 44, 22, 6, String.format(Locale.ROOT, "%.2gx", player.speed()), F_TINY, C_CARD, C_BORDER, C_TEXT_SEC); bx += 50;
+        pill(g, bx, ty, 42, 22, 6, "Split", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC); bx += 48;
+        pill(g, bx, ty, 42, 22, 6, "Delete", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC); bx += 48;
+        pill(g, bx, ty, 40, 22, 6, "Undo", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC); bx += 46;
+        pill(g, bx, ty, 40, 22, 6, "Redo", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC); bx += 46;
+        pill(g, bx, ty, 48, 22, 6, timeline.isSnapEnabled() ? "Snap: On" : "Snap: Off", F_TINY, C_CARD, C_BORDER, C_TEXT_SEC);
+
+        String tc = String.format(Locale.ROOT, "%02d:%04.1f / %02d:%04.1f",
+            (int) (player.playheadMs() / 60000L), (player.playheadMs() % 60000L) / 1000.0D,
+            (int) (dur / 60000L), (dur % 60000L) / 1000.0D);
+        g.setFont(F_SMALL);
+        g.setColor(new Color(C_TEXT_SEC, true));
+        g.drawString(tc, W - 18 - g.getFontMetrics().stringWidth(tc), ty + 15);
+
+        // Track labels + Ruler + Lanes
+        int labelW = 72;
+        int trackX = 14 + labelW;
+        int trackW = W - 28 - labelW;
+        int rulerY = topY + 36;
+        g.setColor(new Color(C_CARD, true));
+        g.fillRect(trackX, rulerY, trackW, 14);
+        g.setFont(F_TINY);
+        int ticks = 8;
+        for (int i = 0; i <= ticks; i++) {
+            int tx = trackX + (trackW * i) / ticks;
+            g.setColor(new Color(C_BORDER, true));
+            g.drawLine(tx, rulerY + 8, tx, rulerY + 14);
+            g.setColor(new Color(C_TEXT_MUTED, true));
+            String lbl = String.format(Locale.ROOT, "%.1fs", (dur * i / (double) ticks) / 1000.0D);
+            if (i < ticks) g.drawString(lbl, tx + 3, rulerY + 10);
+        }
+
+        String[] trackNames = { "VIDEO", "CAMERA", "AUDIO" };
+        int laneY = rulerY + 16;
+        int laneH = 20;
+        for (int t = 0; t < 3; t++) {
+            int ly = laneY + t * (laneH + 3);
+            fillRound(g, 14, ly, labelW - 6, laneH, 4, C_CARD);
+            g.setFont(F_TINY);
+            g.setColor(new Color(C_TEXT_MUTED, true));
+            g.drawString(trackNames[t], 22, ly + 14);
+            fillRound(g, trackX, ly, trackW, laneH, 4, 0xFF121419);
+        }
+
+        // Video clip blocks + trim handles
+        for (TimelineProject.Clip c : timeline.clips()) {
+            if (c.track != TimelineProject.TrackType.VIDEO) continue;
+            int cx = trackX + (int) Math.round((c.startMs / (double) dur) * trackW);
+            int cw = Math.max(12, (int) Math.round((c.durationMs() / (double) dur) * trackW));
+            fillRound(g, cx, laneY + 1, cw, laneH - 2, 4, 0xFF24344D);
+            drawRound(g, cx, laneY + 1, cw, laneH - 2, 4, C_ACCENT, 1F);
+            // Left/Right trim handles
+            g.setColor(new Color(C_TEXT, true));
+            g.fillRect(cx + 2, laneY + 4, 2, laneH - 8);
+            g.fillRect(cx + cw - 4, laneY + 4, 2, laneH - 8);
+        }
+
+        // Camera keyframes
+        int camY = laneY + laneH + 3;
+        for (CameraPathMath.Keyframe k : player.keyframes()) {
+            int kx = trackX + (int) Math.round((k.timeMs / (double) dur) * trackW);
+            g.setColor(new Color(C_SUCCESS, true));
+            g.fillPolygon(new int[]{ kx, kx + 4, kx, kx - 4 }, new int[]{ camY + 5, camY + 10, camY + 15, camY + 10 }, 4);
+        }
+
+        // Playhead line + top handle
+        int px = trackX + (int) Math.round((player.playheadMs() / (double) dur) * trackW);
+        g.setColor(new Color(C_ACCENT, true));
+        g.setStroke(new BasicStroke(1.5F));
+        g.drawLine(px, rulerY, px, laneY + 3 * (laneH + 3) - 3);
+        g.fillPolygon(new int[]{ px - 5, px + 5, px }, new int[]{ rulerY, rulerY, rulerY + 7 }, 3);
+    }
+
+    private void drawQueue(Graphics2D g) {
+        int y = TOP_H + 18;
+        g.setFont(F_HEADING);
+        g.setColor(new Color(C_TEXT, true));
+        g.drawString("Render Queue", 22, y + 14);
+        List<RenderQueueManager.Job> jobs = RenderQueueManager.instance().jobs();
+        if (jobs.isEmpty()) {
+            g.setFont(F_BODY);
+            g.setColor(new Color(C_TEXT_MUTED, true));
+            String msg = "No render jobs queued — open a clip in Editor and click Export MP4";
+            g.drawString(msg, (W - g.getFontMetrics().stringWidth(msg)) * 0.5F, H * 0.5F);
             return;
         }
-        ReplayPlayer.VideoFrame vf = player.videoFrame(idx);
-        if (vf == null) return;
-        try {
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(vf.jpegBytes));
-            if (img == null) return;
-            int w = img.getWidth();
-            int h = img.getHeight();
+        int jy = y + 34;
+        for (RenderQueueManager.Job j : jobs) {
+            if (jy + 68 > H - 18) break;
+            fillRound(g, 22, jy, W - 44, 60, 8, C_CARD);
+            drawRound(g, 22, jy, W - 44, 60, 8, C_BORDER, 1F);
+            g.setFont(F_TITLE);
+            g.setColor(new Color(C_TEXT, true));
+            g.drawString(j.title + "  \u2022  " + j.preset.label, 34, jy + 20);
+
+            int pct = Math.round(j.progress * 100.0F);
+            long eta = j.etaSeconds();
+            String statusText = j.status.name();
+            if (j.status == RenderQueueManager.Status.RUNNING) {
+                statusText = "RENDERING  \u2022  " + pct + "%" + (eta >= 0L ? ("  \u2022  ETA " + eta + "s") : "");
+            } else if (j.status == RenderQueueManager.Status.COMPLETED) {
+                statusText = "COMPLETED  \u2022  100%";
+            } else if (j.status == RenderQueueManager.Status.FAILED && j.errorMessage != null) {
+                statusText = "FAILED  \u2022  " + j.errorMessage;
+            }
+            int stCol = j.status == RenderQueueManager.Status.COMPLETED ? C_SUCCESS
+                : j.status == RenderQueueManager.Status.FAILED ? C_ERROR : C_ACCENT;
+            g.setFont(F_SMALL);
+            g.setColor(new Color(stCol, true));
+            g.drawString(statusText, 34, jy + 36);
+
+            // Progress bar
+            int barX = 34, barY = jy + 44, barW = W - 160, barH = 6;
+            fillRound(g, barX, barY, barW, barH, 3, C_SIDEBAR);
+            int fillW = Math.max(0, Math.round(barW * Math.max(0.0F, Math.min(1.0F, j.progress))));
+            if (fillW > 0) {
+                fillRound(g, barX, barY, Math.max(6, fillW), barH, 3,
+                    j.status == RenderQueueManager.Status.COMPLETED ? C_SUCCESS : C_ACCENT);
+            }
+
+            if (j.status == RenderQueueManager.Status.QUEUED || j.status == RenderQueueManager.Status.RUNNING) {
+                boolean hov = hitLogical(W - 110, jy + 17, 74, 26);
+                pill(g, W - 110, jy + 17, 74, 26, 6, "Cancel", F_SMALL,
+                    hov ? C_ERROR : C_SIDEBAR, hov ? C_ERROR : C_BORDER, hov ? C_TEXT : C_TEXT_SEC);
+            } else if (j.status == RenderQueueManager.Status.FAILED || j.status == RenderQueueManager.Status.CANCELLED) {
+                boolean hov = hitLogical(W - 110, jy + 17, 74, 26);
+                pill(g, W - 110, jy + 17, 74, 26, 6, "Retry", F_SMALL,
+                    hov ? C_ACCENT : C_SIDEBAR, hov ? C_ACCENT : C_BORDER, C_TEXT);
+            }
+            jy += 68;
+        }
+    }
+
+    private void drawVideoAt(ReplayPlayer player, int x, int y, int maxW, int maxH) {
+        if (player.frames().isEmpty() || !player.hasVideo()) return;
+        int idx = player.currentVideoFrameIndex();
+        BufferedImage img = player.decodedPreviewImage(idx);
+        if (img != null && (!player.loadedFile().equals(uploadedFile) || idx != uploadedFrameIdx || videoTexture == null)) {
+            int w = img.getWidth(), h = img.getHeight();
             if (videoTexture == null || videoTexW != w || videoTexH != h) {
                 if (videoTexture != null) videoTexture.deleteGlTexture();
                 videoTexture = new DynamicTexture(w, h);
@@ -244,181 +726,268 @@ public final class GuiAetherStudio extends GuiScreen {
             }
             img.getRGB(0, 0, w, h, videoTexture.getTextureData(), 0, w);
             videoTexture.updateDynamicTexture();
-            uploadedFile = f;
+            uploadedFile = player.loadedFile();
             uploadedFrameIdx = idx;
-        } catch (Throwable ignored) {
         }
+        if (videoTexture == null || videoTexW <= 0 || videoTexH <= 0) return;
+        float aspect = (float) videoTexW / videoTexH;
+        int dw = maxW, dh = Math.round(dw / aspect);
+        if (dh > maxH) { dh = maxH; dw = Math.round(dh * aspect); }
+        int dx = x + (maxW - dw) / 2;
+        int dy = y + (maxH - dh) / 2;
+        GlStateManager.enableTexture2D();
+        GlStateManager.disableBlend();
+        GlStateManager.color(1F, 1F, 1F, 1F);
+        GlStateManager.bindTexture(videoTexture.getGlTextureId());
+        Tessellator tess = Tessellator.getInstance();
+        WorldRenderer wr = tess.getWorldRenderer();
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+        wr.pos(dx, dy + dh, 0).tex(0, 1).endVertex();
+        wr.pos(dx + dw, dy + dh, 0).tex(1, 1).endVertex();
+        wr.pos(dx + dw, dy, 0).tex(1, 0).endVertex();
+        wr.pos(dx, dy, 0).tex(0, 0).endVertex();
+        tess.draw();
     }
 
-    private void drawPathFallback(ReplayPlayer player, int left, int top, int right, int bottom) {
-        List<ReplayPlayer.Frame> frames = player.frames();
-        double minX = Double.MAX_VALUE, maxX = -Double.MAX_VALUE;
-        double minZ = Double.MAX_VALUE, maxZ = -Double.MAX_VALUE;
-        for (ReplayPlayer.Frame f : frames) {
-            if (f.x < minX) minX = f.x;
-            if (f.x > maxX) maxX = f.x;
-            if (f.z < minZ) minZ = f.z;
-            if (f.z > maxZ) maxZ = f.z;
+    private List<File> filteredRecordings() {
+        List<File> all = ReplaySession.listRecordings(this.mc != null ? this.mc.mcDataDir : null);
+        List<File> out = new ArrayList<File>();
+        String q = searchQuery.trim().toLowerCase(Locale.ROOT);
+        for (File f : all) {
+            if (q.isEmpty() || f.getName().toLowerCase(Locale.ROOT).contains(q)) out.add(f);
         }
-        double spanX = Math.max(8.0D, maxX - minX);
-        double spanZ = Math.max(8.0D, maxZ - minZ);
-        int pad = 14;
-        int w = Math.max(10, right - left - pad * 2);
-        int h = Math.max(10, bottom - top - pad * 2);
-        int step = Math.max(1, frames.size() / 220);
-        for (int i = 0; i < frames.size(); i += step) {
-            ReplayPlayer.Frame f = frames.get(i);
-            int px = left + pad + (int) Math.round(((f.x - minX) / spanX) * w);
-            int pz = top + pad + (int) Math.round(((f.z - minZ) / spanZ) * h);
-            Gui.drawRect(px, pz, px + 2, pz + 2, 0x806495ED);
-        }
-        ReplayPlayer.Frame cur = player.currentFrame();
-        if (cur != null) {
-            int cx = left + pad + (int) Math.round(((cur.x - minX) / spanX) * w);
-            int cz = top + pad + (int) Math.round(((cur.z - minZ) / spanZ) * h);
-            Gui.drawRect(cx - 3, cz - 3, cx + 3, cz + 3, SUCCESS);
-        }
-    }
-
-    private void drawTimeline(ReplayPlayer player, int left, int top, int right, int mouseX, int mouseY) {
-        Gui.drawRect(left, top, right, top + 6, BG_CARD);
-        drawBorder(left, top, right, top + 6, BORDER);
-        long dur = player.durationMs();
-        if (dur > 0L) {
-            float prog = (float) player.playheadMs() / dur;
-            int fillX = left + Math.round(prog * (right - left));
-            Gui.drawRect(left + 1, top + 1, Math.max(left + 1, fillX), top + 5, ACCENT);
-            for (CameraPathMath.Keyframe k : player.keyframes()) {
-                int kx = left + Math.round(((float) k.timeMs / dur) * (right - left));
-                Gui.drawRect(kx - 1, top - 2, kx + 2, top + 8, SUCCESS);
-            }
-        }
-
-        int by = top + 13;
-        int x = left;
-        drawPillButton(x, by, 44, 18, player.isPlaying() ? "Pause" : "Play", ACCENT, mouseX, mouseY, true);
-        x += 48;
-        drawPillButton(x, by, 34, 18, "-0.5", BG_CARD, mouseX, mouseY, false);
-        x += 38;
-        drawPillButton(x, by, 34, 18, "+0.5", BG_CARD, mouseX, mouseY, false);
-        x += 38;
-        drawPillButton(x, by, 40, 18, String.format(Locale.ROOT, "%.2gx", player.speed()), BG_CARD, mouseX, mouseY, false);
-        x += 44;
-        drawPillButton(x, by, 44, 18, "+ Key", BG_CARD, mouseX, mouseY, false);
-        x += 48;
-        drawPillButton(x, by, 42, 18, "Clear", BG_CARD, mouseX, mouseY, false);
-        x += 46;
-        drawPillButton(x, by, 46, 18, ReplaySession.instance().resolutionLabel(), BG_CARD, mouseX, mouseY, false);
-        x += 50;
-        drawPillButton(x, by, 44, 18, ReplaySession.instance().targetFps() + " FPS", BG_CARD, mouseX, mouseY, false);
-
-        String timeLabel = String.format(Locale.ROOT, "%.1fs / %.1fs",
-            player.playheadMs() / 1000.0D, dur / 1000.0D);
-        int tw = this.fontRendererObj.getStringWidth(timeLabel);
-        if (right - tw > x + 48) {
-            this.fontRendererObj.drawStringWithShadow(timeLabel, right - tw, by + 5, TEXT_SECONDARY);
-        }
+        if (sortMode == 1) Collections.sort(out, Comparator.comparing(File::getName));
+        else if (sortMode == 2) Collections.sort(out, (a, b) -> Long.compare(b.length(), a.length()));
+        return out;
     }
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) {
-        if (mouseButton != 0) return;
+        if (mouseButton != 0 && mouseButton != 1) return;
+        int px = (int) ((mouseX - left) / scale);
+        int py = (int) ((mouseY - top) / scale);
 
-        int m = 10;
-        int winL = m, winT = m, winR = this.width - m, winB = this.height - m;
-        int btnY = winT + 5;
-        int closeL = winR - 46;
-        int expDirL = closeL - 56;
-        int expL = expDirL - 76;
-        int recL = expL - 68;
-
-        File gameDir = this.mc != null ? this.mc.mcDataDir : null;
-        if (hit(mouseX, mouseY, closeL, btnY, 38, 18)) {
-            this.mc.displayGuiScreen(parent);
-            return;
-        }
-        if (hit(mouseX, mouseY, expDirL, btnY, 50, 18)) {
-            openFolder(StudioExporter.exportsDir(gameDir));
-            return;
-        }
-        if (hit(mouseX, mouseY, expL, btnY, 70, 18)) {
-            StudioExporter exporter = StudioExporter.instance();
-            if (exporter.isExporting()) {
-                exporter.stop();
-            } else if (ReplayPlayer.instance().loadedFile() != null) {
-                exporter.exportClipAsync(gameDir, ReplayPlayer.instance().loadedFile(),
-                    ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps());
-            } else if (this.mc != null) {
-                exporter.startLiveCapture(gameDir, this.mc.displayWidth, this.mc.displayHeight,
-                    ReplaySession.instance().targetFps());
-            }
-            return;
-        }
-        if (hit(mouseX, mouseY, recL, btnY, 62, 18)) {
-            if (ReplaySession.instance().isRecording()) ReplaySession.instance().stop();
-            else ReplaySession.instance().start(this.mc);
-            return;
-        }
-
-        int timelineH = 48;
-        int bodyT = winT + 28 + 1;
-        int bodyB = winB - timelineH;
-        int sidebarW = Math.min(156, Math.max(106, (winR - winL) / 4));
-        int sideL = winL + 1;
-        int sideR = sideL + sidebarW;
-        int viewL = sideR + 1;
-        int viewR = winR - 1;
-
-        List<File> files = ReplaySession.listRecordings(gameDir);
-        int rowH = 24;
-        for (int i = 0; i < files.size(); i++) {
-            int ry = bodyT + 20 + i * (rowH + 3);
-            if (ry + rowH > bodyB) break;
-            if (hit(mouseX, mouseY, sideL + 6, ry, sidebarW - 12, rowH)) {
-                ReplayPlayer.instance().load(files.get(i));
+        // Top nav
+        if (py >= 0 && py <= TOP_H) {
+            if (inBox(px, py, 172, 10, 74, 26)) { activeView = View.LIBRARY; dirty(); return; }
+            if (inBox(px, py, 252, 10, 70, 26)) { activeView = View.EDITOR; dirty(); return; }
+            if (inBox(px, py, 328, 10, 104, 26)) { activeView = View.QUEUE; dirty(); return; }
+            int closeX = W - 44;
+            int expX = closeX - 84;
+            int recX = expX - 98;
+            if (inBox(px, py, closeX, 10, 26, 26)) { mc.displayGuiScreen(parent); return; }
+            if (inBox(px, py, expX, 10, 76, 26)) { openFolder(StudioExporter.exportsDir(mc != null ? mc.mcDataDir : null)); return; }
+            if (inBox(px, py, recX, 10, 90, 26)) {
+                if (ReplaySession.instance().isRecording()) ReplaySession.instance().stop();
+                else ReplaySession.instance().start(mc);
+                dirty();
                 return;
             }
-        }
-
-        if (hit(mouseX, mouseY, viewL, bodyT, viewR - viewL, bodyB - bodyT) && !ReplayPlayer.instance().frames().isEmpty()) {
-            ReplayPlayer.instance().setPlaying(!ReplayPlayer.instance().isPlaying());
             return;
         }
 
-        int trackL = winL + 10;
-        int trackR = winR - 10;
-        int trackT = bodyB + 7;
-        if (mouseX >= trackL && mouseX <= trackR && mouseY >= trackT - 4 && mouseY <= trackT + 10) {
-            scrubbing = true;
-            scrubTo(mouseX, trackL, trackR);
-            return;
-        }
+        if (activeView == View.LIBRARY) {
+            int barY = TOP_H + 14;
+            searchFocused = inBox(px, py, 20, barY, 240, 30);
+            if (inBox(px, py, 270, barY, 96, 30)) { sortMode = (sortMode + 1) % 3; dirty(); return; }
+            if (inBox(px, py, 374, barY, 74, 30)) { listMode = !listMode; dirty(); return; }
 
-        int by = trackT + 13;
-        int x = trackL;
-        if (hit(mouseX, mouseY, x, by, 44, 18)) {
-            ReplayPlayer.instance().setPlaying(!ReplayPlayer.instance().isPlaying());
-        } else if (hit(mouseX, mouseY, x + 48, by, 34, 18)) {
-            ReplayPlayer.instance().seekMs(ReplayPlayer.instance().playheadMs() - 500L);
-        } else if (hit(mouseX, mouseY, x + 86, by, 34, 18)) {
-            ReplayPlayer.instance().seekMs(ReplayPlayer.instance().playheadMs() + 500L);
-        } else if (hit(mouseX, mouseY, x + 124, by, 40, 18)) {
-            ReplayPlayer.instance().cycleSpeed();
-        } else if (hit(mouseX, mouseY, x + 168, by, 44, 18)) {
-            ReplayPlayer.instance().addKeyframeAtPlayhead();
-        } else if (hit(mouseX, mouseY, x + 216, by, 42, 18)) {
-            ReplayPlayer.instance().clearKeyframes();
-        } else if (hit(mouseX, mouseY, x + 262, by, 46, 18)) {
-            ReplaySession.instance().cycleResolution();
-        } else if (hit(mouseX, mouseY, x + 312, by, 44, 18)) {
-            ReplaySession.instance().cycleFps();
+            int gridY = barY + 44;
+            List<File> files = filteredRecordings();
+            if (listMode) {
+                for (int i = 0; i < files.size(); i++) {
+                    int ry = gridY + i * 56 - libraryScroll;
+                    if (inBox(px, py, W - 86, ry + 12, 56, 24)) {
+                        deleteRecording(files.get(i));
+                        return;
+                    }
+                    if (inBox(px, py, 20, ry, W - 40, 48)) {
+                        openClipInEditor(files.get(i));
+                        return;
+                    }
+                }
+            } else {
+                int cols = 4, gap = 12, cardW = (W - 40 - gap * 3) / cols, cardH = 176;
+                for (int i = 0; i < files.size(); i++) {
+                    int cx = 20 + (i % cols) * (cardW + gap);
+                    int cy = gridY + (i / cols) * (cardH + gap) - libraryScroll;
+                    int thH = Math.round((cardW - 16) * 9.0F / 16.0F);
+                    if (inBox(px, py, cx + cardW - 26, cy + 8 + thH + 8, 18, 18)) {
+                        deleteRecording(files.get(i));
+                        return;
+                    }
+                    if (inBox(px, py, cx, cy, cardW, cardH)) {
+                        if (mouseButton == 1) {
+                            String name = files.get(i).getName();
+                            if (favorites.contains(name)) favorites.remove(name); else favorites.add(name);
+                            dirty();
+                        } else {
+                            openClipInEditor(files.get(i));
+                        }
+                        return;
+                    }
+                }
+            }
+        } else if (activeView == View.QUEUE) {
+            int jy = TOP_H + 18 + 34;
+            File gd = mc != null ? mc.mcDataDir : null;
+            for (RenderQueueManager.Job j : RenderQueueManager.instance().jobs()) {
+                if (jy + 68 > H - 18) break;
+                if (inBox(px, py, W - 110, jy + 17, 74, 26)) {
+                    if (j.status == RenderQueueManager.Status.QUEUED || j.status == RenderQueueManager.Status.RUNNING) {
+                        RenderQueueManager.instance().cancel(j.id);
+                    } else if (j.status == RenderQueueManager.Status.FAILED || j.status == RenderQueueManager.Status.CANCELLED) {
+                        RenderQueueManager.Job retried = RenderQueueManager.instance().retry(j.id);
+                        if (retried != null && retried.sourceReplay != null) {
+                            StudioExporter.instance().exportClipAsync(gd, retried.sourceReplay,
+                                ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(),
+                                retried, ReplayPlayer.instance().durationMs());
+                        }
+                    }
+                    dirty();
+                    return;
+                }
+                jy += 68;
+            }
+        } else if (activeView == View.EDITOR) {
+            int bodyT = TOP_H + 1, bodyB = H - TIMELINE_H;
+            int leftW = showLeftMedia ? 190 : 28;
+            int rightW = showRightInspector ? 228 : 28;
+            int inspX = W - rightW;
+
+            if (showLeftMedia && inBox(px, py, leftW - 26, bodyT + 7, 18, 18)) { showLeftMedia = false; dirty(); return; }
+            if (!showLeftMedia && inBox(px, py, 5, bodyT + 7, 18, 18)) { showLeftMedia = true; dirty(); return; }
+            if (showRightInspector && inBox(px, py, inspX + 8, bodyT + 7, 18, 18)) { showRightInspector = false; dirty(); return; }
+            if (!showRightInspector && inBox(px, py, inspX + 5, bodyT + 7, 18, 18)) { showRightInspector = true; dirty(); return; }
+
+            if (showLeftMedia && px < leftW && py > bodyT + 30 && py < bodyB) {
+                int idx = (py - (bodyT + 30)) / 42;
+                List<File> files = filteredRecordings();
+                if (idx >= 0 && idx < files.size()) openClipInEditor(files.get(idx));
+                return;
+            }
+            if (showRightInspector && px > inspX && py < bodyB) {
+                handleInspectorClick(px, py, inspX + 12, bodyT, rightW - 24);
+                return;
+            }
+            if (inBox(px, py, vpX, vpY, vpW, vpH)) {
+                ReplayPlayer.instance().setPlaying(!ReplayPlayer.instance().isPlaying());
+                dirty();
+                return;
+            }
+            if (py >= bodyB) handleTimelineClick(px, py, bodyB);
         }
     }
 
+    private void deleteRecording(File f) {
+        if (f == null) return;
+        File gd = mc != null ? mc.mcDataDir : null;
+        if (f.equals(ReplayPlayer.instance().loadedFile())) {
+            ReplayPlayer.instance().load(null);
+        }
+        File mp4 = ReplaySession.mp4FileFor(f);
+        File vid = ReplaySession.videoFileFor(f);
+        File thumb = BoundedPreviewCache.thumbnailFile(gd, f);
+        if (mp4 != null && mp4.isFile()) mp4.delete();
+        if (vid != null && vid.isFile()) vid.delete();
+        if (thumb != null && thumb.isFile()) thumb.delete();
+        f.delete();
+        dirty();
+    }
+
+    private void openClipInEditor(File f) {
+        ReplayPlayer.instance().load(f);
+        if (timeline.clips().isEmpty()) {
+            timeline.addClip(TimelineProject.TrackType.VIDEO, f.getAbsolutePath(),
+                0L, 0L, Math.max(1000L, ReplayPlayer.instance().durationMs()));
+        }
+        activeView = View.EDITOR;
+        dirty();
+    }
+
+    private void handleInspectorClick(int px, int py, int x, int bodyT, int w) {
+        int tw = (w - 18) / 4;
+        int tx = x + 20;
+        InspectorTab[] tabs = InspectorTab.values();
+        for (int i = 0; i < 4; i++) {
+            if (inBox(px, py, tx + i * (tw + 3), bodyT + 7, tw, 20)) { inspectorTab = tabs[i]; dirty(); return; }
+        }
+        int y = bodyT + 38;
+        if (inspectorTab == InspectorTab.CAMERA) {
+            if (inBox(px, py, x, y, w, 28)) {
+                FreeCamController.Mode[] ms = FreeCamController.Mode.values();
+                freeCam.setMode(ms[(freeCam.mode().ordinal() + 1) % ms.length]);
+            } else if (inBox(px, py, x, y + 34, w, 28)) ReplayPlayer.instance().cycleCurve();
+            else if (inBox(px, py, x, y + 72, w, 26)) ReplayPlayer.instance().addKeyframeAtPlayhead();
+            else if (inBox(px, py, x, y + 104, w, 26)) ReplayPlayer.instance().clearKeyframes();
+        } else if (inspectorTab == InspectorTab.CAST) {
+            CastProfile cp = DeterministicReplayEngine.instance().castProfile();
+            if (inBox(px, py, x, y, w, 28)) {
+                CastProfile.HudVisibilityPreset[] ps = CastProfile.HudVisibilityPreset.values();
+                cp.hudPreset = ps[(cp.hudPreset.ordinal() + 1) % ps.length];
+            } else if (inBox(px, py, x, y + 34, w, 28)) {
+                CastProfile.WeatherOverride[] ws = CastProfile.WeatherOverride.values();
+                cp.weatherOverride = ws[(cp.weatherOverride.ordinal() + 1) % ws.length];
+            } else if (inBox(px, py, x, y + 68, w, 28)) cp.hideMobs = !cp.hideMobs;
+            else if (inBox(px, py, x, y + 102, w, 28)) cp.verticalSafeArea9x16 = !cp.verticalSafeArea9x16;
+        } else if (inspectorTab == InspectorTab.AUDIO) {
+            if (inBox(px, py, x, y, w, 28)) audioMgr.track(AudioTrackManager.SourceType.GAME_AUDIO).enabled ^= true;
+            else if (inBox(px, py, x, y + 34, w, 28)) audioMgr.track(AudioTrackManager.SourceType.DESKTOP_AUDIO).enabled ^= true;
+            else if (inBox(px, py, x, y + 68, w, 28)) audioMgr.track(AudioTrackManager.SourceType.MICROPHONE).enabled ^= true;
+        } else {
+            if (inBox(px, py, x, y, w, 28)) {
+                RenderPreset[] ps = RenderPreset.values();
+                selectedPreset = ps[(selectedPreset.ordinal() + 1) % ps.length];
+            } else if (inBox(px, py, x, y + 34, w, 28)) ReplaySession.instance().cycleResolution();
+            else if (inBox(px, py, x, y + 68, w, 28)) ReplaySession.instance().cycleFps();
+            else if (inBox(px, py, x, y + 142, w, 28)) {
+                StudioExporter exporter = StudioExporter.instance();
+                File gd = mc != null ? mc.mcDataDir : null;
+                if (exporter.isExporting()) exporter.stop();
+                else if (ReplayPlayer.instance().loadedFile() != null) {
+                    File src = ReplayPlayer.instance().loadedFile();
+                    RenderQueueManager.Job job = RenderQueueManager.instance().enqueue(
+                        src.getName(), src, StudioExporter.exportsDir(gd), selectedPreset);
+                    exporter.exportClipAsync(gd, src,
+                        ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(),
+                        job, ReplayPlayer.instance().durationMs());
+                    activeView = View.QUEUE;
+                }
+            }
+        }
+        dirty();
+    }
+
+    private void handleTimelineClick(int px, int py, int topY) {
+        int ty = topY + 8, bx = 14;
+        ReplayPlayer player = ReplayPlayer.instance();
+        if (inBox(px, py, bx, ty, 52, 22)) player.setPlaying(!player.isPlaying());
+        else if (inBox(px, py, bx += 58, ty, 38, 22)) player.seekMs(player.playheadMs() - 500L);
+        else if (inBox(px, py, bx += 44, ty, 38, 22)) player.seekMs(player.playheadMs() + 500L);
+        else if (inBox(px, py, bx += 44, ty, 44, 22)) player.cycleSpeed();
+        else if (inBox(px, py, bx += 50, ty, 42, 22) && !timeline.clips().isEmpty()) {
+            timeline.splitAt(timeline.clips().get(0).id, player.playheadMs());
+        } else if (inBox(px, py, bx += 48, ty, 42, 22) && timeline.clips().size() > 1) {
+            timeline.rippleDelete(timeline.clips().get(timeline.clips().size() - 1).id);
+        } else if (inBox(px, py, bx += 48, ty, 40, 22)) timeline.undo();
+        else if (inBox(px, py, bx += 46, ty, 40, 22)) timeline.redo();
+        else if (inBox(px, py, bx += 46, ty, 48, 22)) timeline.setSnapEnabled(!timeline.isSnapEnabled());
+        else {
+            int trackX = 14 + 72, trackW = W - 28 - 72;
+            if (px >= trackX && px <= trackX + trackW && py >= topY + 34) {
+                scrubbing = true;
+                scrubAt(px, trackX, trackW);
+            }
+        }
+        dirty();
+    }
+
     @Override
-    protected void mouseClickMove(int mouseX, int mouseY, int clickedMouseButton, long timeSinceLastClick) {
-        if (scrubbing && clickedMouseButton == 0) {
-            scrubTo(mouseX, 20, this.width - 20);
+    protected void mouseClickMove(int mouseX, int mouseY, int btn, long t) {
+        if (scrubbing && btn == 0) {
+            int px = (int) ((mouseX - left) / scale);
+            scrubAt(px, 14 + 72, W - 28 - 72);
+            dirty();
         }
     }
 
@@ -427,57 +996,62 @@ public final class GuiAetherStudio extends GuiScreen {
         scrubbing = false;
     }
 
-    private static void scrubTo(int mouseX, int left, int right) {
-        ReplayPlayer player = ReplayPlayer.instance();
-        long dur = player.durationMs();
+    @Override
+    public void handleMouseInput() {
+        super.handleMouseInput();
+        int wheel = Mouse.getEventDWheel();
+        if (wheel != 0 && activeView == View.LIBRARY) {
+            libraryScroll = Math.max(0, libraryScroll + (wheel < 0 ? 48 : -48));
+            dirty();
+        }
+    }
+
+    @Override
+    protected void keyTyped(char typedChar, int keyCode) {
+        if (keyCode == Keyboard.KEY_ESCAPE) {
+            mc.displayGuiScreen(parent);
+            return;
+        }
+        if (activeView == View.LIBRARY && searchFocused) {
+            if (keyCode == Keyboard.KEY_BACK && !searchQuery.isEmpty()) {
+                searchQuery = searchQuery.substring(0, searchQuery.length() - 1);
+            } else if (typedChar >= 32 && typedChar < 127 && searchQuery.length() < 40) {
+                searchQuery += typedChar;
+            }
+            dirty();
+            return;
+        }
+        if (activeView == View.EDITOR) {
+            if (keyCode == Keyboard.KEY_SPACE) ReplayPlayer.instance().setPlaying(!ReplayPlayer.instance().isPlaying());
+            else if (keyCode == Keyboard.KEY_H) hideChrome = !hideChrome;
+            else if (keyCode == Keyboard.KEY_S && !timeline.clips().isEmpty()) {
+                timeline.splitAt(timeline.clips().get(0).id, ReplayPlayer.instance().playheadMs());
+            } else if (keyCode == Keyboard.KEY_Z && isCtrlKeyDown()) timeline.undo();
+            dirty();
+        }
+    }
+
+    private static void scrubAt(int px, int trackX, int trackW) {
+        ReplayPlayer p = ReplayPlayer.instance();
+        long dur = p.durationMs();
         if (dur <= 0L) return;
-        float t = Math.max(0.0F, Math.min(1.0F, (float) (mouseX - left) / Math.max(1, right - left)));
-        player.seekMs(Math.round(t * dur));
+        float t = Math.max(0F, Math.min(1F, (float) (px - trackX) / Math.max(1, trackW)));
+        p.seekMs(Math.round(t * dur));
     }
 
-    private void drawPillButton(int x, int y, int w, int h, String text, int fill,
-                                int mouseX, int mouseY, boolean filledAccent) {
-        boolean hov = hit(mouseX, mouseY, x, y, w, h);
-        int bg = filledAccent ? fill : (hov ? BG_HOVER : fill);
-        Gui.drawRect(x, y, x + w, y + h, bg);
-        drawBorder(x, y, x + w, y + h, filledAccent ? fill : (hov ? ACCENT : BORDER));
-        int tw = this.fontRendererObj.getStringWidth(text);
-        this.fontRendererObj.drawStringWithShadow(text, x + (w - tw) / 2, y + (h - 8) / 2, TEXT_PRIMARY);
+    private boolean hitLogical(int x, int y, int w, int h) {
+        return inBox(hoverX, hoverY, x, y, w, h);
     }
 
-    private static void drawBorder(int l, int t, int r, int b, int color) {
-        Gui.drawRect(l, t, r, t + 1, color);
-        Gui.drawRect(l, b - 1, r, b, color);
-        Gui.drawRect(l, t, l + 1, b, color);
-        Gui.drawRect(r - 1, t, r, b, color);
-    }
-
-    private static boolean hit(int mx, int my, int x, int y, int w, int h) {
-        return mx >= x && mx <= x + w && my >= y && my <= y + h;
-    }
-
-    private static void drawTextureRect(int texId, int x, int y, int w, int h) {
-        GlStateManager.enableTexture2D();
-        GlStateManager.disableBlend();
-        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-        GlStateManager.bindTexture(texId);
-        Tessellator tess = Tessellator.getInstance();
-        WorldRenderer wr = tess.getWorldRenderer();
-        wr.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-        wr.pos(x, y + h, 0.0D).tex(0.0D, 1.0D).endVertex();
-        wr.pos(x + w, y + h, 0.0D).tex(1.0D, 1.0D).endVertex();
-        wr.pos(x + w, y, 0.0D).tex(1.0D, 0.0D).endVertex();
-        wr.pos(x, y, 0.0D).tex(0.0D, 0.0D).endVertex();
-        tess.draw();
+    private static boolean inBox(int px, int py, int x, int y, int w, int h) {
+        return px >= x && px <= x + w && py >= y && py <= y + h;
     }
 
     private static void openFolder(File dir) {
         if (dir == null) return;
         try {
             if (!dir.isDirectory()) dir.mkdirs();
-            if (java.awt.Desktop.isDesktopSupported()) {
-                java.awt.Desktop.getDesktop().open(dir);
-            }
+            if (java.awt.Desktop.isDesktopSupported()) java.awt.Desktop.getDesktop().open(dir);
         } catch (Throwable ignored) {
         }
     }

@@ -1,6 +1,7 @@
 package dev.aether.fabric.studio;
 
 import dev.aether.fabric.service.NotificationService;
+import dev.aether.fabric.studio.jobs.RenderQueueManager;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
@@ -221,10 +222,19 @@ public final class StudioExporter {
      * Exports an existing recording (.mp4 or .aethervid) to a finalized H.264 MP4 in {@code aether/exports/}.
      */
     public void exportClipAsync(File gameDir, File replayFile, int targetHeight, int fps) {
+        exportClipAsync(gameDir, replayFile, targetHeight, fps, null, 0L);
+    }
+
+    public void exportClipAsync(File gameDir, File replayFile, int targetHeight, int fps,
+                                RenderQueueManager.Job job, long durationMs) {
         if (exporting || replayFile == null) return;
         String ffmpeg = findFfmpeg(gameDir);
         if (ffmpeg == null) {
             lastStatus = "FFmpeg not found";
+            if (job != null) {
+                job.status = RenderQueueManager.Status.FAILED;
+                job.errorMessage = "FFmpeg not found";
+            }
             NotificationService.push(NotificationService.Level.ERROR, "Aether Studio", "FFmpeg is required for MP4 export", 3000L);
             return;
         }
@@ -234,6 +244,10 @@ public final class StudioExporter {
         boolean hasVid = srcVid != null && srcVid.isFile() && srcVid.length() > 0L;
         if (!hasMp4 && !hasVid) {
             lastStatus = "No video in selected clip";
+            if (job != null) {
+                job.status = RenderQueueManager.Status.FAILED;
+                job.errorMessage = "No video track";
+            }
             NotificationService.push(NotificationService.Level.WARNING, "Aether Studio", "Selected clip has no video track", 3000L);
             return;
         }
@@ -244,6 +258,12 @@ public final class StudioExporter {
         exporting = true;
         outputTarget = outMp4;
         lastStatus = "Exporting " + outMp4.getName() + "...";
+        if (job != null) {
+            job.status = RenderQueueManager.Status.RUNNING;
+            job.startedAtMs = System.currentTimeMillis();
+            job.progress = 0.01F;
+        }
+        final long totalUs = Math.max(100_000L, durationMs * 1000L);
 
         Thread t = new Thread(() -> {
             Process proc = null;
@@ -252,6 +272,7 @@ public final class StudioExporter {
                     String vf = targetHeight > 0 ? ("scale=-2:" + targetHeight + ",fps=" + fps) : ("fps=" + fps);
                     ProcessBuilder pb = new ProcessBuilder(
                         ffmpeg, "-y", "-loglevel", "error",
+                        "-progress", "pipe:1", "-nostats",
                         "-i", srcMp4.getAbsolutePath(),
                         "-vf", vf,
                         "-c:v", "libx264",
@@ -263,11 +284,13 @@ public final class StudioExporter {
                     );
                     pb.redirectErrorStream(true);
                     proc = pb.start();
-                    drainAsync(proc);
+                    if (job != null) job.activeProcess = proc;
+                    drainProgress(proc, job, totalUs);
                 } else {
                     String vf = targetHeight > 0 ? ("scale=-2:" + targetHeight) : "null";
                     ProcessBuilder pb = new ProcessBuilder(
                         ffmpeg, "-y", "-loglevel", "error",
+                        "-progress", "pipe:1", "-nostats",
                         "-f", "image2pipe", "-vcodec", "mjpeg",
                         "-r", "30",
                         "-i", "-",
@@ -282,7 +305,9 @@ public final class StudioExporter {
                     );
                     pb.redirectErrorStream(true);
                     proc = pb.start();
-                    drainAsync(proc);
+                    if (job != null) job.activeProcess = proc;
+                    final Process pRef = proc;
+                    new Thread(() -> drainProgress(pRef, job, totalUs), "Aether-Export-Progress").start();
                     try (java.io.DataInputStream in = new java.io.DataInputStream(
                             new java.io.BufferedInputStream(new java.io.FileInputStream(srcVid)));
                          OutputStream out = new BufferedOutputStream(proc.getOutputStream(), 65536)) {
@@ -305,22 +330,56 @@ public final class StudioExporter {
                     }
                 }
                 int code = proc.waitFor();
-                if (code == 0 && outMp4.isFile() && outMp4.length() > 0L) {
+                if (job != null && job.status == RenderQueueManager.Status.CANCELLED) {
+                    lastStatus = "Export cancelled";
+                } else if (code == 0 && outMp4.isFile() && outMp4.length() > 0L) {
+                    if (job != null) {
+                        job.progress = 1.0F;
+                        job.status = RenderQueueManager.Status.COMPLETED;
+                    }
                     lastStatus = "Exported " + outMp4.getName();
                     NotificationService.push(NotificationService.Level.SUCCESS, "Aether Studio", lastStatus, 3500L);
                 } else {
+                    if (job != null) {
+                        job.status = RenderQueueManager.Status.FAILED;
+                        job.errorMessage = "Exit code " + code;
+                    }
                     lastStatus = "Export failed (code " + code + ")";
                     NotificationService.push(NotificationService.Level.ERROR, "Aether Studio", lastStatus, 3500L);
                 }
             } catch (Throwable e) {
+                if (job != null && job.status != RenderQueueManager.Status.CANCELLED) {
+                    job.status = RenderQueueManager.Status.FAILED;
+                    job.errorMessage = e.getMessage();
+                }
                 lastStatus = "Export error: " + e.getMessage();
             } finally {
+                if (job != null) job.activeProcess = null;
                 if (proc != null && proc.isAlive()) proc.destroy();
                 exporting = false;
             }
         }, "Aether-Studio-Clip-Export");
         t.setDaemon(true);
         t.start();
+    }
+
+    private static void drainProgress(Process proc, RenderQueueManager.Job job, long totalUs) {
+        try (java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.InputStreamReader(proc.getInputStream()))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (job != null && line.startsWith("out_time_us=")) {
+                    try {
+                        long us = Long.parseLong(line.substring("out_time_us=".length()).trim());
+                        if (us >= 0L) {
+                            job.progress = Math.max(0.01F, Math.min(0.99F, (float) us / totalUs));
+                        }
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        }
     }
 
     /** Drains process stdout/stderr on a daemon thread so FFmpeg never blocks on a full pipe (Java 8 safe). */

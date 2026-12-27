@@ -1,10 +1,12 @@
 package dev.aether.fabric.studio;
 
 import dev.aether.fabric.service.NotificationService;
+import dev.aether.fabric.studio.capture.FramePacer;
+import dev.aether.fabric.studio.capture.PboFramePool;
+import dev.aether.fabric.studio.encode.EncoderRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.entity.Entity;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
@@ -36,7 +38,10 @@ import java.util.zip.GZIPOutputStream;
  */
 public final class ReplaySession {
 
+    public enum LifecycleState { IDLE, STARTING, RECORDING, FINALIZING, COMPLETE, FAILED, CANCELLED }
+
     private static final long MEMORY_BUDGET_BYTES = 8L * 1024L * 1024L;
+    private static final long VIDEO_POOL_BUDGET_BYTES = 128L * 1024L * 1024L;
     private static final ReplaySession INSTANCE = new ReplaySession();
 
     static {
@@ -44,6 +49,7 @@ public final class ReplaySession {
     }
 
     private final Object lock = new Object();
+    private volatile LifecycleState state = LifecycleState.IDLE;
     private boolean recording;
     private long startMs;
     private long framesRecorded;
@@ -64,11 +70,11 @@ public final class ReplaySession {
     private Thread writerThread;
     private Thread videoThread;
     private ArrayBlockingQueue<RawVideoFrame> videoQueue;
-    private ByteBuffer videoReadBuf;
+    private final PboFramePool framePool = new PboFramePool(VIDEO_POOL_BUDGET_BYTES);
+    private FramePacer framePacer = new FramePacer(60);
     private Framebuffer captureFbo;
     private int captureFboW;
     private int captureFboH;
-    private long lastVideoCaptureNs;
     private int targetHeight = 1080; // 0 = Native, 720, 1080, 1440, 2160
     private int targetFps = 60;      // 30, 60, 120
     private final InstantReplayRing instantRing = new InstantReplayRing(60, 64L * 1024L * 1024L);
@@ -185,6 +191,7 @@ public final class ReplaySession {
             File gameDir = mc != null ? mc.mcDataDir : new File(".");
             File dir = replaysDir(gameDir);
             String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+            state = LifecycleState.STARTING;
             activeFile = new File(dir, "replay-" + stamp + ".aetherrec");
             activeVideoFile = new File(dir, "replay-" + stamp + ".aethervid");
             activeMp4File = new File(dir, "replay-" + stamp + ".mp4");
@@ -193,10 +200,11 @@ public final class ReplaySession {
             videoQueue = new ArrayBlockingQueue<RawVideoFrame>(16);
             framesRecorded = 0L;
             bytesWritten = 0L;
-            lastVideoCaptureNs = 0L;
             activeCapW = 0;
             activeCapH = 0;
             activeFps = targetFps;
+            framePacer = new FramePacer(activeFps);
+            framePacer.reset(System.nanoTime());
             usingFfmpeg = false;
             startMs = System.currentTimeMillis();
             try {
@@ -213,21 +221,29 @@ public final class ReplaySession {
 
                 String ffmpeg = StudioExporter.findFfmpeg(gameDir);
                 if (ffmpeg != null) {
-                    ProcessBuilder pb = new ProcessBuilder(
-                        ffmpeg, "-y", "-loglevel", "error",
-                        "-f", "rawvideo",
-                        "-pix_fmt", "rgb24",
-                        "-s", activeCapW + "x" + activeCapH,
-                        "-r", Integer.toString(activeFps),
-                        "-i", "-",
-                        "-vf", "vflip",
-                        "-c:v", "libx264",
-                        "-preset", "ultrafast",
-                        "-crf", "16",
-                        "-pix_fmt", "yuv420p",
-                        "-movflags", "+faststart",
-                        activeMp4File.getAbsolutePath()
-                    );
+                    EncoderRegistry.EncoderInfo enc = EncoderRegistry.preferredH264(ffmpeg);
+                    List<String> cmd = new ArrayList<String>();
+                    cmd.add(ffmpeg);
+                    cmd.add("-y");
+                    cmd.add("-loglevel"); cmd.add("error");
+                    cmd.add("-f"); cmd.add("rawvideo");
+                    cmd.add("-pix_fmt"); cmd.add("rgb24");
+                    cmd.add("-s"); cmd.add(activeCapW + "x" + activeCapH);
+                    cmd.add("-r"); cmd.add(Integer.toString(activeFps));
+                    cmd.add("-i"); cmd.add("-");
+                    cmd.add("-vf"); cmd.add("vflip");
+                    cmd.add("-c:v"); cmd.add(enc.id);
+                    if ("libx264".equals(enc.id)) {
+                        cmd.add("-preset"); cmd.add("ultrafast");
+                        cmd.add("-crf"); cmd.add("16");
+                    } else if (enc.id.contains("nvenc")) {
+                        cmd.add("-preset"); cmd.add("p4");
+                        cmd.add("-cq"); cmd.add("18");
+                    }
+                    cmd.add("-pix_fmt"); cmd.add("yuv420p");
+                    cmd.add("-movflags"); cmd.add("+faststart");
+                    cmd.add(activeMp4File.getAbsolutePath());
+                    ProcessBuilder pb = new ProcessBuilder(cmd);
                     pb.redirectErrorStream(true);
                     ffmpegProcess = pb.start();
                     StudioExporter.drainAsync(ffmpegProcess);
@@ -241,6 +257,7 @@ public final class ReplaySession {
 
                 StudioRecovery.writeManifest(manifestFile, "RECORDING", 0L, false);
                 recording = true;
+                state = LifecycleState.RECORDING;
                 writerThread = new Thread(this::drainLoop, "Aether-Studio-Writer");
                 writerThread.setDaemon(true);
                 writerThread.start();
@@ -251,6 +268,7 @@ public final class ReplaySession {
                     "Recording " + resolutionLabel() + " @ " + activeFps + "fps", 2500L);
             } catch (IOException e) {
                 recording = false;
+                state = LifecycleState.FAILED;
                 closeQuietly();
                 NotificationService.push(NotificationService.Level.ERROR, "Aether Studio", "Failed to start recording", 3000L);
             }
@@ -302,16 +320,17 @@ public final class ReplaySession {
         }
     }
 
-    /** Captures a high-resolution (1080p/1440p/2160p/Native) frame at up to 120 FPS on the render thread. */
+    /** Captures a high-resolution (1080p/1440p/2160p/Native) frame using async PBO readback & monotonic pacing. */
     public void captureVideoFrame(Minecraft mc) {
         if (!recording || mc == null) return;
         Framebuffer main = mc.getFramebuffer();
         if (main == null || main.framebufferWidth <= 0 || main.framebufferHeight <= 0) return;
-        long nowNs = System.nanoTime();
-        long minIntervalNs = 1_000_000_000L / Math.max(1, activeFps);
-        if (lastVideoCaptureNs != 0L && (nowNs - lastVideoCaptureNs) < minIntervalNs) return;
-        if (videoQueue == null || videoQueue.remainingCapacity() == 0) return;
-        lastVideoCaptureNs = nowNs;
+        int due = framePacer.framesDue(System.nanoTime());
+        if (due <= 0) return;
+        if (videoQueue == null || videoQueue.remainingCapacity() == 0) {
+            framePacer.recordDrop();
+            return;
+        }
 
         int srcW = main.framebufferTextureWidth > 0 ? main.framebufferTextureWidth : main.framebufferWidth;
         int srcH = main.framebufferTextureHeight > 0 ? main.framebufferTextureHeight : main.framebufferHeight;
@@ -319,17 +338,11 @@ public final class ReplaySession {
         int capH = usingFfmpeg ? activeCapH
             : Math.max(90, Math.round((float) capW * main.framebufferHeight / Math.max(1, main.framebufferWidth)));
 
-        int needed = capW * capH * 3;
-        if (videoReadBuf == null || videoReadBuf.capacity() < needed) {
-            videoReadBuf = BufferUtils.createByteBuffer(needed);
-        }
-        videoReadBuf.clear();
-
+        byte[] rgb = null;
         try {
             if (capW == srcW && capH == srcH) {
                 main.bindFramebuffer(false);
-                GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-                GL11.glReadPixels(0, 0, capW, capH, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, videoReadBuf);
+                rgb = framePool.captureBoundFramebuffer(capW, capH);
             } else {
                 if (captureFbo == null || captureFboW != capW || captureFboH != capH) {
                     if (captureFbo != null) captureFbo.deleteFramebuffer();
@@ -342,19 +355,26 @@ public final class ReplaySession {
                 GL30.glBlitFramebuffer(0, 0, srcW, srcH, 0, 0, capW, capH,
                     GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
                 captureFbo.bindFramebuffer(false);
-                GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-                GL11.glReadPixels(0, 0, capW, capH, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, videoReadBuf);
+                rgb = framePool.captureBoundFramebuffer(capW, capH);
                 main.bindFramebuffer(false);
             }
         } catch (Throwable ignored) {
             main.bindFramebuffer(false);
             return;
         }
-
-        byte[] rgb = new byte[needed];
-        videoReadBuf.get(rgb);
-        videoQueue.offer(new RawVideoFrame(System.currentTimeMillis() - startMs, capW, capH, rgb));
+        if (rgb == null) return;
+        long ts = System.currentTimeMillis() - startMs;
+        for (int i = 0; i < due; i++) {
+            if (!videoQueue.offer(new RawVideoFrame(ts, capW, capH, i == 0 ? rgb : rgb.clone()))) {
+                framePacer.recordDrop();
+                if (i == 0) framePool.release(rgb);
+                break;
+            }
+        }
     }
+
+    public LifecycleState state() { return state; }
+    public long droppedFrames() { return framePacer.droppedFrames(); }
 
     public void stop() {
         Thread joinTarget;
@@ -362,6 +382,7 @@ public final class ReplaySession {
         synchronized (lock) {
             if (!recording) return;
             recording = false;
+            state = LifecycleState.FINALIZING;
             joinTarget = writerThread;
             joinVideo = videoThread;
         }
@@ -390,8 +411,11 @@ public final class ReplaySession {
                 }
             }
             if (activeFile != null) {
+                state = LifecycleState.COMPLETE;
                 NotificationService.push(NotificationService.Level.SUCCESS, "Aether Studio",
                     "Saved " + activeFile.getName(), 3000L);
+            } else {
+                state = LifecycleState.IDLE;
             }
         }
     }
@@ -447,6 +471,7 @@ public final class ReplaySession {
                         ffmpegStdin = null;
                     }
                 }
+                framePool.release(raw.rgb);
                 continue;
             }
             int outW = raw.w;

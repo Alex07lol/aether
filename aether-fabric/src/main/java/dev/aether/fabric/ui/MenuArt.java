@@ -25,7 +25,7 @@ import org.lwjgl.opengl.GL11;
 
 /** Rasterize each distinct menu control once, at its actual framebuffer size. */
 final class MenuArt {
-    enum Style { TRAY, CAPE, GLASS, MAIN, MODS, PACKS, GEAR, PERSON, CLOSE, ACCOUNT, PANEL, INPUT, ROW, MUTED, HEADING, TEXT, ON, OFF, BRAND, FOOTER, HIGHLIGHT }
+    enum Style { TRAY, CAPE, GLASS, MAIN, MODS, STUDIO, PACKS, GEAR, PERSON, CLOSE, ACCOUNT, PANEL, INPUT, ROW, MUTED, HEADING, TEXT, ON, OFF, BRAND, FOOTER, HIGHLIGHT }
 
     private static final Font MEDIUM = font("Medium");
     private static final Font SEMIBOLD = font("SemiBold");
@@ -101,8 +101,8 @@ final class MenuArt {
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        boolean icon = style == Style.CAPE || style == Style.MODS || style == Style.PACKS || style == Style.GEAR
-            || style == Style.PERSON || style == Style.CLOSE;
+        boolean icon = style == Style.CAPE || style == Style.MODS || style == Style.STUDIO
+            || style == Style.PACKS || style == Style.GEAR || style == Style.PERSON || style == Style.CLOSE;
         boolean row = style == Style.ROW || style == Style.ON || style == Style.OFF;
         if (style == Style.HIGHLIGHT) {
             float arc = scale*14;
@@ -208,6 +208,16 @@ final class MenuArt {
             case MODS:
                 for (int x : new int[]{-6,1}) for (int y : new int[]{-6,1})
                     g.fill(new RoundRectangle2D.Float(x,y,5,5,2,2));
+                break;
+            case STUDIO:
+                g.draw(new RoundRectangle2D.Float(-6.5f,-4.2f,9.0f,8.4f,2.2f,2.2f));
+                Path2D lens = new Path2D.Float();
+                lens.moveTo(2.8f,-1.8f);
+                lens.lineTo(6.5f,-3.6f);
+                lens.lineTo(6.5f,3.6f);
+                lens.lineTo(2.8f,1.8f);
+                lens.closePath();
+                g.draw(lens);
                 break;
             case PACKS:
                 Path2D layers = new Path2D.Float();

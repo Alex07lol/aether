@@ -5,6 +5,16 @@ import dev.aether.fabric.studio.BoundedRecordQueue.Record;
 import dev.aether.fabric.studio.CameraPathMath.Curve;
 import dev.aether.fabric.studio.CameraPathMath.Keyframe;
 import dev.aether.fabric.studio.InstantReplayRing.Segment;
+import dev.aether.fabric.studio.audio.AudioTrackManager;
+import dev.aether.fabric.studio.camera.FreeCamController;
+import dev.aether.fabric.studio.capture.FramePacer;
+import dev.aether.fabric.studio.encode.RenderPreset;
+import dev.aether.fabric.studio.jobs.RenderQueueManager;
+import dev.aether.fabric.studio.render.OffscreenHiResRenderer;
+import dev.aether.fabric.studio.render.TemporalAccumulator;
+import dev.aether.fabric.studio.replay.DeterministicReplayEngine;
+import dev.aether.fabric.studio.storage.CinematicContainer;
+import dev.aether.fabric.studio.timeline.TimelineProject;
 import java.util.Arrays;
 import java.util.List;
 
@@ -16,6 +26,8 @@ public final class AetherStudioTest {
         testInstantReplayPinningAndExpiration();
         testCameraAngleWrapping();
         testReplayRoundTrip();
+        testFramePacerAndContainerSeeking();
+        testFreeCamTimelineTemporalAndQueue();
         System.out.println("AetherStudioTest passed");
     }
 
@@ -86,6 +98,74 @@ public final class AetherStudioTest {
         } catch (java.io.IOException e) {
             throw new AssertionError(e);
         }
+    }
+
+    private static void testFramePacerAndContainerSeeking() {
+        FramePacer pacer = new FramePacer(60);
+        pacer.reset(1_000_000_000L);
+        assertEq(1, pacer.framesDue(1_000_000_000L), "first frame due");
+        assertEq(0, pacer.framesDue(1_005_000_000L), "ahead of schedule");
+        assertTrue(pacer.framesDue(1_050_000_000L) >= 2, "duplicates due frames on FPS dip");
+
+        try {
+            java.io.File cin = java.io.File.createTempFile("aether-cin-", ".aethercin");
+            cin.deleteOnExit();
+            List<CinematicContainer.Event> events = Arrays.asList(
+                new CinematicContainer.Event(0L, CinematicContainer.EventType.CHECKPOINT, new byte[]{1}),
+                new CinematicContainer.Event(500L, CinematicContainer.EventType.PLAYER_STATE, new byte[]{2}),
+                new CinematicContainer.Event(1000L, CinematicContainer.EventType.CHECKPOINT, new byte[]{3}),
+                new CinematicContainer.Event(1500L, CinematicContainer.EventType.ENTITY_MOVE, new byte[]{4})
+            );
+            CinematicContainer.writeAtomic(cin, 0, 12345L, events);
+            CinematicContainer.LoadedReplay loaded = CinematicContainer.readStreaming(cin);
+            assertEq(4, loaded.events.size(), "4 events read");
+            assertEq(2, loaded.checkpoints.size(), "2 checkpoints indexed");
+            assertTrue(!loaded.truncated, "not truncated");
+
+            DeterministicReplayEngine engine = DeterministicReplayEngine.instance();
+            engine.openSession(loaded);
+            engine.seekToMs(1200L);
+            assertEq(3, engine.eventCursor(), "checkpoint seek lands on event 3");
+            engine.closeSession();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void testFreeCamTimelineTemporalAndQueue() {
+        FreeCamController cam = new FreeCamController();
+        cam.setPose(0, 64, 0, 0, 0, 0, 70); cam.addKeyframe(0L);
+        cam.setPose(10, 64, 0, 90, 0, 0, 80); cam.addKeyframe(1000L);
+        cam.setPose(20, 68, 0, 180, 0, 0, 90); cam.addKeyframe(2000L);
+        cam.setPose(30, 64, 0, -90, 0, 0, 70); cam.addKeyframe(3000L);
+        assertTrue(cam.sampleCatmullRom(1500L) != null, "catmull-rom sample");
+        assertTrue(cam.undo() && cam.keyframes().size() == 3, "freecam undo");
+        assertTrue(cam.redo() && cam.keyframes().size() == 4, "freecam redo");
+
+        double[] w = TemporalAccumulator.computeWeights(16, TemporalAccumulator.WeightCurve.GAUSSIAN);
+        double sum = 0.0D;
+        for (double v : w) sum += v;
+        assertTrue(Math.abs(sum - 1.0D) < 1e-6, "temporal weights normalized");
+
+        int[] dims = OffscreenHiResRenderer.clampDimensions(3840, 2160, 2, 4096);
+        assertEq(4096, dims[2], "supersample clamped to max texture");
+
+        TimelineProject tl = new TimelineProject("Test");
+        TimelineProject.Clip c = tl.addClip(TimelineProject.TrackType.VIDEO, "a.mp4", 0L, 0L, 2000L);
+        assertTrue(tl.splitAt(c.id, 1000L), "split at playhead");
+        assertEq(2, tl.clips().size(), "two clips after split");
+        assertTrue(tl.undo() && tl.clips().size() == 1, "timeline undo");
+
+        AudioTrackManager audio = new AudioTrackManager();
+        assertTrue(!audio.track(AudioTrackManager.SourceType.MICROPHONE).enabled, "mic disabled by default");
+        assertTrue(!audio.track(AudioTrackManager.SourceType.DESKTOP_AUDIO).enabled, "desktop disabled by default");
+
+        RenderQueueManager rq = RenderQueueManager.instance();
+        RenderQueueManager.Job job = rq.enqueue("clip", new java.io.File("a.mp4"), new java.io.File("out.mp4"), RenderPreset.CINEMATIC);
+        rq.cancel(job.id);
+        assertTrue(job.status == RenderQueueManager.Status.CANCELLED, "job cancelled");
+        rq.retry(job.id);
+        assertTrue(job.status == RenderQueueManager.Status.QUEUED, "job retried");
     }
 
     private static void assertEq(int expected, int actual, String msg) {

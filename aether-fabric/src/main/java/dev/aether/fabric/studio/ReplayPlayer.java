@@ -1,5 +1,8 @@
 package dev.aether.fabric.studio;
 
+import dev.aether.fabric.studio.preview.BoundedPreviewCache;
+
+import java.awt.image.BufferedImage;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -69,6 +72,7 @@ public final class ReplayPlayer {
     private File loadedFile;
     private List<Frame> frames = Collections.emptyList();
     private List<VideoFrame> videoFrames = Collections.emptyList();
+    private final BoundedPreviewCache previewCache = new BoundedPreviewCache();
     private volatile Process previewProc;
     private final List<CameraPathMath.Keyframe> keyframes = new ArrayList<CameraPathMath.Keyframe>();
     private CameraPathMath.Curve curve = CameraPathMath.Curve.SMOOTHSTEP;
@@ -134,6 +138,7 @@ public final class ReplayPlayer {
         this.frames = parsed;
         this.loadedFile = file;
         stopPreviewDecoder();
+        previewCache.resetForNewRecording();
         File vid = ReplaySession.videoFileFor(file);
         if (vid != null && vid.isFile()) {
             this.videoFrames = loadVideoFrames(vid);
@@ -259,6 +264,25 @@ public final class ReplayPlayer {
     public synchronized VideoFrame videoFrame(int index) {
         if (index < 0 || index >= videoFrames.size()) return null;
         return videoFrames.get(index);
+    }
+
+    /** Non-blocking bounded LRU lookup; triggers async JPEG decode on cache miss. */
+    public BufferedImage decodedPreviewImage(int index) {
+        if (index < 0 || index >= videoFrames.size()) return null;
+        BufferedImage cached = previewCache.getIfDecoded(index);
+        if (cached != null) return cached;
+        VideoFrame vf = videoFrames.get(index);
+        if (vf != null) {
+            previewCache.requestDecode(index, vf.jpegBytes);
+            // Prefetch next 2 frames for smooth playback
+            for (int lookahead = 1; lookahead <= 2; lookahead++) {
+                if (index + lookahead < videoFrames.size()) {
+                    VideoFrame next = videoFrames.get(index + lookahead);
+                    if (next != null) previewCache.requestDecode(index + lookahead, next.jpegBytes);
+                }
+            }
+        }
+        return null;
     }
 
     private static Frame parseFrame(byte[] payload) {
