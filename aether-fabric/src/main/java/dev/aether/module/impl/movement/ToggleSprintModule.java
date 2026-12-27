@@ -4,8 +4,6 @@ import dev.aether.module.AbstractModule;
 import dev.aether.module.ClientModule.ModuleCategory;
 import dev.aether.module.ClientModule.ModuleMetadata;
 
-import org.lwjgl.input.Keyboard;
-
 /**
  * Toggle sprint module - allows the player to hold sprint without continuously pressing the sprint key.
  * <p>
@@ -31,6 +29,5 @@ public class ToggleSprintModule extends AbstractModule {
             .description("Colour of the status text");
         addColor("backgroundColor", "Background Color", 0x6F000000)
             .description("Colour of the status background box");
-        addKeybind("keybind", "Keybind", Keyboard.KEY_X);
     }
 }

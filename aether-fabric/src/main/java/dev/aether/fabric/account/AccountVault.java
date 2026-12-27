@@ -7,8 +7,11 @@ import com.sun.jna.Structure;
 import com.sun.jna.WString;
 import com.sun.jna.ptr.PointerByReference;
 import com.sun.jna.win32.StdCallLibrary;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -18,11 +21,15 @@ public final class AccountVault {
     private static final int GENERIC = 1;
     private static final int LOCAL_MACHINE = 2;
     private static final int MAX_BYTES = 2560;
+    private static final boolean IS_WINDOWS = System.getProperty("os.name", "")
+        .toLowerCase(Locale.ROOT).contains("win");
     private final Path directory;
     private final String prefix;
+    private final String clientId;
 
     AccountVault(File root, String client) {
         directory = new File(root, "config/aether-microsoft").toPath();
+        clientId = client;
         prefix = "AetherClient/" + client + "/";
     }
 
@@ -81,6 +88,10 @@ public final class AccountVault {
         Files.createDirectories(directory);
         byte[] data = token.getBytes(StandardCharsets.UTF_8);
         if (data.length == 0 || data.length > MAX_BYTES) throw new MicrosoftLogin.Failure("Invalid refresh token");
+        if (!IS_WINDOWS) {
+            saveLinuxKeyring(id, name, token);
+            return;
+        }
         Memory memory = new Memory(data.length);
         Path temp = Files.createTempFile(directory, "profile-", ".tmp");
         try {
@@ -102,10 +113,36 @@ public final class AccountVault {
         }
     }
 
+    private void saveLinuxKeyring(String id, String name, String token) throws IOException {
+        Path temp = Files.createTempFile(directory, "profile-", ".tmp");
+        try {
+            Files.write(temp, name.getBytes(StandardCharsets.US_ASCII));
+            Process p = new ProcessBuilder("secret-tool", "store",
+                "--label=Aether Account " + name,
+                "service", "AetherClient", "client", clientId, "account", id).start();
+            try (OutputStream out = p.getOutputStream()) {
+                out.write(token.getBytes(StandardCharsets.UTF_8));
+            }
+            if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() != 0) {
+                throw new MicrosoftLogin.Failure("Linux keyring (secret-tool) unavailable");
+            }
+            Files.move(temp, directory.resolve(id), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MicrosoftLogin.Failure("Keyring interrupted");
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
     String read(String id) throws IOException {
         WString key = target(id);
+        if (!Files.isRegularFile(directory.resolve(id))) throw new MicrosoftLogin.Failure("Sign in again");
+        if (!IS_WINDOWS) {
+            return readLinuxKeyring(id);
+        }
         PointerByReference result = new PointerByReference();
-        if (!Files.isRegularFile(directory.resolve(id)) || !WinCred.API.CredReadW(key, GENERIC, 0, result))
+        if (!WinCred.API.CredReadW(key, GENERIC, 0, result))
             throw new MicrosoftLogin.Failure("Sign in again");
         try {
             Credential value = new Credential(result.getValue());
@@ -118,6 +155,26 @@ public final class AccountVault {
             }
         } finally {
             WinCred.API.CredFree(result.getValue());
+        }
+    }
+
+    private String readLinuxKeyring(String id) throws IOException {
+        try {
+            Process p = new ProcessBuilder("secret-tool", "lookup",
+                "service", "AetherClient", "client", clientId, "account", id).start();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (InputStream in = p.getInputStream()) {
+                byte[] buf = new byte[512];
+                int n;
+                while ((n = in.read(buf)) != -1) baos.write(buf, 0, n);
+            }
+            if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() != 0 || baos.size() == 0) {
+                throw new MicrosoftLogin.Failure("Sign in again");
+            }
+            return new String(baos.toByteArray(), StandardCharsets.UTF_8).trim();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new MicrosoftLogin.Failure("Sign in again");
         }
     }
 
@@ -142,8 +199,18 @@ public final class AccountVault {
     }
 
     private void remove(String id) throws IOException {
-        if (!WinCred.API.CredDeleteW(target(id), GENERIC, 0) && Native.getLastError() != 1168)
-            throw new MicrosoftLogin.Failure("Cannot forget account");
+        if (IS_WINDOWS) {
+            if (!WinCred.API.CredDeleteW(target(id), GENERIC, 0) && Native.getLastError() != 1168)
+                throw new MicrosoftLogin.Failure("Cannot forget account");
+        } else {
+            try {
+                Process p = new ProcessBuilder("secret-tool", "clear",
+                    "service", "AetherClient", "client", clientId, "account", id).start();
+                p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         Files.deleteIfExists(directory.resolve(id));
     }
 }

@@ -151,10 +151,14 @@ public final class AetherStudioTest {
         assertEq(4096, dims[2], "supersample clamped to max texture");
 
         TimelineProject tl = new TimelineProject("Test");
-        TimelineProject.Clip c = tl.addClip(TimelineProject.TrackType.VIDEO, "a.mp4", 0L, 0L, 2000L);
-        assertTrue(tl.splitAt(c.id, 1000L), "split at playhead");
-        assertEq(2, tl.clips().size(), "two clips after split");
-        assertTrue(tl.undo() && tl.clips().size() == 1, "timeline undo");
+        TimelineProject.Clip c = tl.addClip(TimelineProject.TrackType.VIDEO, "a.mp4", 0L, 0L, 20000L);
+        assertTrue(tl.splitAt(c.id, 5000L), "split at 5s");
+        TimelineProject.Clip mid = tl.clips().get(1);
+        assertTrue(tl.splitAt(mid.id, 10000L), "split at 10s");
+        assertEq(3, tl.clips().size(), "three clips after two splits");
+        assertTrue(tl.rippleDelete(mid.id), "remove 5-10s segment");
+        assertTrue(Math.abs(tl.totalDurationMs() - 15000L) < 100L, "15s duration after removing 5-10s");
+        assertTrue(tl.undo() && Math.abs(tl.totalDurationMs() - 20000L) < 100L, "undo restores 20s duration");
 
         AudioTrackManager audio = new AudioTrackManager();
         assertTrue(!audio.track(AudioTrackManager.SourceType.MICROPHONE).enabled, "mic disabled by default");

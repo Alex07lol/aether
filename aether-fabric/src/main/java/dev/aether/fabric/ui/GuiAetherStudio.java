@@ -184,6 +184,20 @@ public final class GuiAetherStudio extends GuiScreen {
         GlStateManager.bindTexture(chromeTex);
         Gui.drawModalRectWithCustomSizedTexture(Math.round(left), Math.round(top), 0, 0,
             Math.round(W * scale), Math.round(H * scale), W * scale, H * scale);
+
+        // Dynamic overlay layer (playhead + live REC dot) so playback never re-uploads 9.5 MiB chromeTex!
+        if (activeView == View.EDITOR) {
+            ReplayPlayer p = ReplayPlayer.instance();
+            long dur = Math.max(1000L, p.durationMs());
+            int trackX = 14 + 72;
+            int trackW = W - 28 - 72;
+            float prog = Math.max(0.0F, Math.min(1.0F, (float) p.playheadMs() / dur));
+            int px = Math.round(left + (trackX + prog * trackW) * scale);
+            int ry1 = Math.round(top + (H - TIMELINE_H + 36) * scale);
+            int ry2 = Math.round(top + (H - TIMELINE_H + 36 + 16 + 3 * 23 - 3) * scale);
+            Gui.drawRect(px, ry1, px + Math.max(1, Math.round(1.5F * scale)), ry2, 0xFF6495ED);
+        }
+
         GlStateManager.enableAlpha();
         GlStateManager.disableBlend();
     }
@@ -203,19 +217,20 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + Float.floatToIntBits(timelineZoom);
         h = 31 * h + StudioThumbs.version();
         h = 31 * h + (ReplaySession.instance().isRecording() ? 1 : 0);
-        h = 31 * h + (int) ReplaySession.instance().elapsedSeconds();
         h = 31 * h + ReplaySession.instance().targetHeight();
         h = 31 * h + ReplaySession.instance().targetFps();
         h = 31 * h + (StudioExporter.instance().isExporting() ? 1 : 0);
         h = 31 * h + (ReplayPlayer.instance().isPlaying() ? 1 : 0);
-        h = 31 * h + (int) (ReplayPlayer.instance().playheadMs() / 50L);
         h = 31 * h + ReplayPlayer.instance().keyframes().size();
         h = 31 * h + timeline.clips().size();
+        for (TimelineProject.Clip c : timeline.clips()) {
+            h = 31 * h + c.id.hashCode() + (int) c.durationMs();
+        }
         for (RenderQueueManager.Job j : RenderQueueManager.instance().jobs()) {
             h = 31 * h + j.status.ordinal() * 101 + Math.round(j.progress * 100);
         }
         h = 31 * h + (renamingFileName != null ? renamingFileName.hashCode() + renameBuffer.hashCode() : 0);
-        h = 31 * h + (hoverX / 12) * 31 + (hoverY / 12);
+        h = 31 * h + (hoverX / 16) * 31 + (hoverY / 16);
         return h;
     }
 
@@ -944,7 +959,15 @@ public final class GuiAetherStudio extends GuiScreen {
                 StudioExporter exporter = StudioExporter.instance();
                 File gd = mc != null ? mc.mcDataDir : null;
                 if (exporter.isExporting()) exporter.stop();
-                else if (ReplayPlayer.instance().loadedFile() != null) {
+                else if (!timeline.clips().isEmpty()) {
+                    File src = ReplayPlayer.instance().loadedFile();
+                    String title = src != null ? src.getName() : "Timeline";
+                    RenderQueueManager.Job job = RenderQueueManager.instance().enqueue(
+                        title, src, StudioExporter.exportsDir(gd), selectedPreset);
+                    exporter.exportTimelineAsync(gd, new ArrayList<TimelineProject.Clip>(timeline.clips()),
+                        ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(), job);
+                    activeView = View.QUEUE;
+                } else if (ReplayPlayer.instance().loadedFile() != null) {
                     File src = ReplayPlayer.instance().loadedFile();
                     RenderQueueManager.Job job = RenderQueueManager.instance().enqueue(
                         src.getName(), src, StudioExporter.exportsDir(gd), selectedPreset);

@@ -1,7 +1,9 @@
 package dev.aether.fabric.studio;
 
 import dev.aether.fabric.service.NotificationService;
+import dev.aether.fabric.studio.encode.EncoderRegistry;
 import dev.aether.fabric.studio.jobs.RenderQueueManager;
+import dev.aether.fabric.studio.timeline.TimelineProject;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
@@ -359,6 +361,144 @@ public final class StudioExporter {
                 exporting = false;
             }
         }, "Aether-Studio-Clip-Export");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
+     * Exports an immutable snapshot of edited {@link TimelineProject.Clip}s using FFmpeg's
+     * {@code filter_complex} (trim, speed, transitions, concat) so deleted/split sections
+     * and clip ordering are faithfully reflected in the output MP4.
+     */
+    public void exportTimelineAsync(File gameDir, java.util.List<TimelineProject.Clip> snapshotClips,
+                                    int targetHeight, int fps, RenderQueueManager.Job job) {
+        if (exporting || snapshotClips == null || snapshotClips.isEmpty()) return;
+        String ffmpeg = findFfmpeg(gameDir);
+        if (ffmpeg == null) {
+            lastStatus = "FFmpeg not found";
+            if (job != null) {
+                job.status = RenderQueueManager.Status.FAILED;
+                job.errorMessage = "FFmpeg not found";
+            }
+            return;
+        }
+        final java.util.List<TimelineProject.Clip> videoClips = new java.util.ArrayList<TimelineProject.Clip>();
+        long totalDurationMs = 0L;
+        for (TimelineProject.Clip c : snapshotClips) {
+            if (c.track == TimelineProject.TrackType.VIDEO) {
+                File src = ReplaySession.mp4FileFor(new File(c.sourcePath));
+                if (src != null && src.isFile() && src.length() > 0L) {
+                    videoClips.add(c);
+                    totalDurationMs += c.durationMs();
+                }
+            }
+        }
+        if (videoClips.isEmpty()) {
+            // Fallback to single clip export if source is legacy .aethervid
+            exportClipAsync(gameDir, new File(snapshotClips.get(0).sourcePath), targetHeight, fps, job,
+                snapshotClips.get(0).durationMs());
+            return;
+        }
+
+        File outDir = exportsDir(gameDir);
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+        File outMp4 = new File(outDir, "aether-timeline-" + stamp + ".mp4");
+        exporting = true;
+        outputTarget = outMp4;
+        lastStatus = "Exporting timeline...";
+        if (job != null) {
+            job.status = RenderQueueManager.Status.RUNNING;
+            job.startedAtMs = System.currentTimeMillis();
+            job.progress = 0.01F;
+        }
+        final long totalUs = Math.max(100_000L, totalDurationMs * 1000L);
+
+        Thread t = new Thread(() -> {
+            Process proc = null;
+            try {
+                java.util.List<String> cmd = new java.util.ArrayList<String>();
+                cmd.add(ffmpeg);
+                cmd.add("-y");
+                cmd.add("-loglevel"); cmd.add("error");
+                cmd.add("-progress"); cmd.add("pipe:1");
+                cmd.add("-nostats");
+
+                StringBuilder filter = new StringBuilder();
+                StringBuilder concatIn = new StringBuilder();
+                int idx = 0;
+                for (TimelineProject.Clip c : videoClips) {
+                    File mp4 = ReplaySession.mp4FileFor(new File(c.sourcePath));
+                    cmd.add("-i"); cmd.add(mp4.getAbsolutePath());
+                    double startSec = c.inMs / 1000.0D;
+                    double endSec = c.outMs / 1000.0D;
+                    double ptsFactor = 1.0D / Math.max(0.1D, c.speed);
+                    filter.append(String.format(Locale.ROOT,
+                        "[%d:v]trim=start=%.3f:end=%.3f,setpts=(PTS-STARTPTS)*%.4f",
+                        idx, startSec, endSec, ptsFactor));
+                    if (targetHeight > 0) {
+                        filter.append(",scale=-2:").append(targetHeight);
+                    }
+                    filter.append(",fps=").append(fps).append(",setsar=1");
+                    if (c.transition == TimelineProject.Transition.FADE_IN) {
+                        filter.append(",fade=t=in:st=0:d=0.4");
+                    } else if (c.transition == TimelineProject.Transition.FADE_OUT) {
+                        double durSec = c.durationMs() / 1000.0D;
+                        filter.append(String.format(Locale.ROOT, ",fade=t=out:st=%.3f:d=0.4", Math.max(0.0D, durSec - 0.4D)));
+                    }
+                    filter.append("[v").append(idx).append("];");
+                    concatIn.append("[v").append(idx).append("]");
+                    idx++;
+                }
+                filter.append(concatIn).append("concat=n=").append(idx).append(":v=1:a=0[outv]");
+
+                EncoderRegistry.EncoderInfo enc = EncoderRegistry.preferredH264(ffmpeg);
+                cmd.add("-filter_complex"); cmd.add(filter.toString());
+                cmd.add("-map"); cmd.add("[outv]");
+                cmd.add("-c:v"); cmd.add(enc.id);
+                if ("libx264".equals(enc.id)) {
+                    cmd.add("-preset"); cmd.add("fast");
+                    cmd.add("-crf"); cmd.add("16");
+                }
+                cmd.add("-pix_fmt"); cmd.add("yuv420p");
+                cmd.add("-movflags"); cmd.add("+faststart");
+                cmd.add(outMp4.getAbsolutePath());
+
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                pb.redirectErrorStream(true);
+                proc = pb.start();
+                if (job != null) job.activeProcess = proc;
+                drainProgress(proc, job, totalUs);
+
+                int code = proc.waitFor();
+                if (job != null && job.status == RenderQueueManager.Status.CANCELLED) {
+                    lastStatus = "Export cancelled";
+                } else if (code == 0 && outMp4.isFile() && outMp4.length() > 0L) {
+                    if (job != null) {
+                        job.progress = 1.0F;
+                        job.status = RenderQueueManager.Status.COMPLETED;
+                    }
+                    lastStatus = "Exported " + outMp4.getName();
+                    NotificationService.push(NotificationService.Level.SUCCESS, "Aether Studio", lastStatus, 3500L);
+                } else {
+                    if (job != null) {
+                        job.status = RenderQueueManager.Status.FAILED;
+                        job.errorMessage = "Exit code " + code;
+                    }
+                    lastStatus = "Export failed (code " + code + ")";
+                    NotificationService.push(NotificationService.Level.ERROR, "Aether Studio", lastStatus, 3500L);
+                }
+            } catch (Throwable e) {
+                if (job != null && job.status != RenderQueueManager.Status.CANCELLED) {
+                    job.status = RenderQueueManager.Status.FAILED;
+                    job.errorMessage = e.getMessage();
+                }
+                lastStatus = "Export error: " + e.getMessage();
+            } finally {
+                if (job != null) job.activeProcess = null;
+                if (proc != null && proc.isAlive()) proc.destroy();
+                exporting = false;
+            }
+        }, "Aether-Studio-Timeline-Export");
         t.setDaemon(true);
         t.start();
     }

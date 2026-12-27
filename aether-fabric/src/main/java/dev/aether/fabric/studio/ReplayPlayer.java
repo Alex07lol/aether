@@ -201,6 +201,10 @@ public final class ReplayPlayer {
                             frameBuf.write(b);
                             if (prev == 0xFF && b == 0xD9) {
                                 inFrame = false;
+                                if (target.size() >= 900) {
+                                    // Bound memory on long recordings by keeping a rolling 30s preview window
+                                    target.remove(0);
+                                }
                                 target.add(new VideoFrame((idx++) * 33L, frameBuf.toByteArray()));
                             }
                         }

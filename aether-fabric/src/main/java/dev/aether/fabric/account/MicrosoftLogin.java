@@ -2,7 +2,6 @@ package dev.aether.fabric.account;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.sun.net.httpserver.HttpServer;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -146,30 +145,9 @@ public final class MicrosoftLogin {
         String verifier = nonce();
         String challenge = encode(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
         String state = nonce();
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 4);
-        String redirect = "http://localhost:" + server.getAddress().getPort() + "/";
-        CompletableFuture<String> result = new CompletableFuture<>();
-        server.createContext("/", exchange -> {
-            try {
-                URI uri = exchange.getRequestURI();
-                String code = "GET".equals(exchange.getRequestMethod()) && "/".equals(uri.getPath())
-                    ? callback(uri.getRawQuery(), state) : null;
-                byte[] response = ("<!doctype html><title>Aether Client</title><script>history.replaceState(null,'','/')</script>"
-                    + (code == null ? "Invalid request." : "Return to Aether to check your sign-in."))
-                    .getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-                exchange.getResponseHeaders().set("Cache-Control", "no-store");
-                exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
-                exchange.sendResponseHeaders(code == null ? 400 : 200, response.length);
-                exchange.getResponseBody().write(response);
-                if (code != null) result.complete(code);
-            } finally {
-                exchange.close();
-            }
-        });
-        String code;
-        server.start();
-        try {
+        try (ServerSocket server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))) {
+            server.setSoTimeout(300000);
+            String redirect = "http://localhost:" + server.getLocalPort() + "/";
             String url = AUTH + "authorize?response_type=code&prompt=select_account&code_challenge_method=S256"
                 + "&client_id=" + client + "&redirect_uri=" + escape(redirect) + "&scope=" + scope
                 + "&state=" + state + "&code_challenge=" + challenge;
@@ -178,15 +156,51 @@ public final class MicrosoftLogin {
             } else {
                 openSystemBrowser(url);
             }
-            code = result.get(5, TimeUnit.MINUTES);
-        } catch (TimeoutException e) {
-            throw new Failure("Sign-in timed out");
-        } finally {
-            server.stop(0);
+            String code = null;
+            long deadline = System.currentTimeMillis() + 300_000L;
+            while (code == null) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0L) throw new Failure("Sign-in timed out");
+                server.setSoTimeout((int) Math.min(Integer.MAX_VALUE, remaining));
+                try (Socket sock = server.accept()) {
+                    BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.US_ASCII));
+                    String reqLine = in.readLine();
+                    String pathAndQuery = "";
+                    if (reqLine != null) {
+                        String[] parts = reqLine.split(" ");
+                        if ("GET".equals(parts[0]) && parts.length >= 2) {
+                            pathAndQuery = parts[1];
+                        }
+                    }
+                    String parsed = null;
+                    int qIdx = pathAndQuery.indexOf('?');
+                    String path = qIdx >= 0 ? pathAndQuery.substring(0, qIdx) : pathAndQuery;
+                    String rawQuery = qIdx >= 0 ? pathAndQuery.substring(qIdx + 1) : null;
+                    if ("/".equals(path)) {
+                        parsed = callback(rawQuery, state);
+                    }
+                    String body = "<!doctype html><title>Aether Client</title><script>history.replaceState(null,'','/')</script>"
+                        + (parsed == null ? "Invalid request." : "Return to Aether to check your sign-in.");
+                    byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+                    String headers = (parsed == null ? "HTTP/1.1 400 Bad Request\r\n" : "HTTP/1.1 200 OK\r\n")
+                        + "Content-Type: text/html; charset=utf-8\r\n"
+                        + "Cache-Control: no-store\r\n"
+                        + "Referrer-Policy: no-referrer\r\n"
+                        + "Connection: close\r\n"
+                        + "Content-Length: " + bodyBytes.length + "\r\n\r\n";
+                    OutputStream out = sock.getOutputStream();
+                    out.write(headers.getBytes(StandardCharsets.US_ASCII));
+                    out.write(bodyBytes);
+                    out.flush();
+                    if (parsed != null) code = parsed;
+                } catch (SocketTimeoutException e) {
+                    throw new Failure("Sign-in timed out");
+                }
+            }
+            if (code.isEmpty()) throw new Failure("Sign-in declined");
+            return request(AUTH + "token", "client_id=" + client + "&grant_type=authorization_code&code="
+                + escape(code) + "&redirect_uri=" + escape(redirect) + "&code_verifier=" + verifier, null, "Microsoft");
         }
-        if (code.isEmpty()) throw new Failure("Sign-in declined");
-        return request(AUTH + "token", "client_id=" + client + "&grant_type=authorization_code&code="
-            + escape(code) + "&redirect_uri=" + escape(redirect) + "&code_verifier=" + verifier, null, "Microsoft");
     }
 
     private static Profile exchange(JsonObject ms) throws IOException {

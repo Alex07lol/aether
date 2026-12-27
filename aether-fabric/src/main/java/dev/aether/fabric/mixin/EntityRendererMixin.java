@@ -217,14 +217,29 @@ public abstract class EntityRendererMixin {
     private void aether$freelookCameraStart(float partialTicks, CallbackInfo ci) {
         aether$freelookSwapped = false;
         Minecraft mc = Minecraft.getMinecraft();
-        if (mc == null || !FreelookState.isActive()) {
+        if (mc == null) return;
+        Entity view = mc.getRenderViewEntity();
+        if (view == null) return;
+        if (dev.aether.fabric.studio.replay.DeterministicReplayEngine.instance().isReplaySessionActive()) {
+            dev.aether.fabric.studio.CameraPathMath.Keyframe cam =
+                dev.aether.fabric.studio.ReplayPlayer.instance().currentCamera();
+            if (cam != null) {
+                aether$savedYaw = view.rotationYaw;
+                aether$savedPitch = view.rotationPitch;
+                aether$savedPrevYaw = view.prevRotationYaw;
+                aether$savedPrevPitch = view.prevRotationPitch;
+                view.rotationYaw = cam.yaw;
+                view.prevRotationYaw = cam.yaw;
+                view.rotationPitch = cam.pitch;
+                view.prevRotationPitch = cam.pitch;
+                aether$freelookSwapped = true;
+                return;
+            }
+        }
+        if (!FreelookState.isActive()) {
             return;
         }
         if (!FreelookState.update(mc)) {
-            return;
-        }
-        Entity view = mc.getRenderViewEntity();
-        if (view == null) {
             return;
         }
         aether$savedYaw = view.rotationYaw;

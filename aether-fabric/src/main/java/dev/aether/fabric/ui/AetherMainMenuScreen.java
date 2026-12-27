@@ -76,7 +76,7 @@ public class AetherMainMenuScreen extends GuiScreen {
         }
         boolean device = "device".equals(method);
         boolean remember = rememberLogin || AccountVault.validId(method);
-        accountMessage = device ? "Requesting code..." : "browser".equals(method) ? "Continue in Brave" : "Refreshing...";
+        accountMessage = device ? "Requesting code..." : "browser".equals(method) ? "Continue in browser" : "Refreshing...";
         loginWorker = new Thread(() -> {
             Thread attempt = Thread.currentThread();
             try {
@@ -102,6 +102,9 @@ public class AetherMainMenuScreen extends GuiScreen {
                     refreshAccountLabel();
                 });
             } catch (Exception | LinkageError error) {
+                if (!(error instanceof MicrosoftLogin.Failure)) {
+                    System.err.println("[Aether/Auth] Microsoft sign-in error: " + error.getClass().getSimpleName());
+                }
                 String message = error instanceof MicrosoftLogin.Failure ? error.getMessage() : "Sign-in unavailable";
                 mc.addScheduledTask(() -> {
                     if (loginWorker != attempt) return;
@@ -330,7 +333,7 @@ public class AetherMainMenuScreen extends GuiScreen {
 
     private void microsoftRows() {
         row(Style.HEADING, "Microsoft accounts", null);
-        row(Style.ROW, "Sign in with Brave", () -> microsoftLogin("browser", false));
+        row(Style.ROW, "Sign in with Microsoft", () -> microsoftLogin("browser", false));
         row(Style.ROW, "Use a device code", () -> microsoftLogin("device", false));
         row(rememberLogin ? Style.ON : Style.OFF, "Remember me", () -> {
             confirmForget = false;
