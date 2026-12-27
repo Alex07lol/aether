@@ -1,0 +1,94 @@
+plugins {
+	id "net.fabricmc.fabric-loom-remap" version "${loom_version}"
+	id "legacy-looming" version "${loom_version}"
+}
+
+version = "0.1.0"
+group = "eu.makoclient"
+base { archivesName = "mako-oracle-189" }
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	mappings(legacy.yarn(project.minecraft_version, project.yarn_build))
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.encoding = "UTF-8"
+	it.options.release = 8
+}
+
+if (project.hasProperty("cinematicInput")) {
+	sourceSets.main.java.setSrcDirs(["src/cinematic/java"])
+	sourceSets.main.resources.setSrcDirs(["src/cinematic/resources"])
+}
+
+loom {
+	runs {
+		client {
+			if (project.hasProperty("cinematicInput")) {
+				vmArg "-Dmako.cinematic.input=${project.cinematicInput}"
+				vmArg "-Dmako.cinematic.output=${project.cinematicOutput}"
+				runDir "run-cinematic"
+			} else if (project.hasProperty("particlePort")) {
+				vmArg "-Dmako.particles.out=${project.particleOut}"
+				vmArg "-Dmako.particles.sample=${project.findProperty('particleSample') ?: '0'}"
+				vmArg "-Dmako.particles.end=${project.findProperty('particleEnd') ?: '47000'}"
+				programArgs "--server", "127.0.0.1", "--port", "${project.particlePort}", "--width", "854", "--height", "480"
+			} else if (project.hasProperty("handProbePort")) {
+				vmArg "-Dmako.hand.out=${project.handProbeOut}"
+				vmArg "-Dmako.hand.fast=${project.findProperty('handProbeFast') ?: 'false'}"
+				vmArg "-Dmako.hand.slim=${project.findProperty('handProbeSlim') ?: 'false'}"
+				programArgs "--server", "127.0.0.1", "--port", "${project.handProbePort}", "--width", "1280", "--height", "720"
+			} else if (project.hasProperty("replayPort")) {
+				// Joins a replay server and sends no input at all (an idle player).
+				programArgs "--server", "127.0.0.1", "--port", "${project.replayPort}", "--width", "854", "--height", "480"
+			} else if (project.hasProperty("shotPort")) {
+				if (project.hasProperty("shotDir")) {
+					vmArg "-Dmako.shot.dir=${project.shotDir}"
+				}
+				if (project.hasProperty("probeOut")) {
+					vmArg "-Dmako.probe.out=${project.probeOut}"
+					vmArg "-Dmako.probe.x0=${project.findProperty('probeX0') ?: '0'}"
+					vmArg "-Dmako.probe.x1=${project.findProperty('probeX1') ?: '1'}"
+					vmArg "-Dmako.probe.y=${project.findProperty('probeY') ?: '0'}"
+					vmArg "-Dmako.probe.ms=${project.findProperty('probeMs') ?: '12000'}"
+				}
+				vmArg "-Dmako.shot.start=${project.findProperty('shotStart') ?: '3000'}"
+				vmArg "-Dmako.shot.every=${project.findProperty('shotEvery') ?: '100'}"
+				vmArg "-Dmako.shot.count=${project.findProperty('shotCount') ?: '1'}"
+				vmArg "-Dmako.shot.tab=${project.findProperty('shotTab') ?: 'false'}"
+				vmArg "-Dmako.shot.screen=${project.findProperty('shotScreen') ?: ''}"
+				vmArg "-Dmako.shot.text=${project.findProperty('shotText') ?: 'Play.Example.com:25599'}"
+				vmArg "-Dmako.shot.scroll=${project.findProperty('shotScroll') ?: '0'}"
+				programArgs "--server", "127.0.0.1", "--port", "${project.shotPort}", "--width", "1280", "--height", "720"
+			} else if (project.hasProperty("benchPort")) {
+				vmArg "-Dmako.bench.info=${project.findProperty('benchInfo') ?: file('run/bench-info.txt').absolutePath}"
+				vmArg "-Dmako.bench.out=${project.findProperty('benchOut') ?: file('run/bench-frames.txt').absolutePath}"
+				vmArg "-Dmako.bench.warmup=${project.findProperty('benchWarmup') ?: '20'}"
+				vmArg "-Dmako.bench.seconds=${project.findProperty('benchSeconds') ?: '30'}"
+				programArgs "--server", "127.0.0.1", "--port", "${project.benchPort}", "--width", "1280", "--height", "720"
+			} else {
+				if (project.hasProperty("chatItemOut")) {
+					vmArg "-Dmako.oracle.chat-item=${project.chatItemOut}"
+				}
+				if (project.hasProperty('outlineOut')) {
+					vmArg "-Dmako.oracle.outlines=${project.outlineOut}"
+				}
+				vmArg "-Dmako.oracle.scenarios=${project.findProperty('oracleScenarios') ?: file('../../crates/mako-difftest/scenarios/1.8.9').absolutePath}"
+				vmArg "-Dmako.oracle.out=${project.findProperty('oracleOut') ?: file('../../crates/mako-difftest/traces/1.8.9').absolutePath}"
+				if (project.hasProperty("oracleShots")) {
+					// Screenshot runs use a fixed window size so frames match the Mako side pixel for pixel.
+					vmArg "-Dmako.oracle.shots=${project.oracleShots}"
+					programArgs "--width", "854", "--height", "480"
+				}
+				if (project.hasProperty("oracleBiome")) {
+					vmArg "-Dmako.oracle.biome=${project.oracleBiome}"
+				}
+				if (project.hasProperty("oracleDump")) {
+					vmArg "-Dmako.oracle.dump=${project.oracleDump}"
+				}
+			}
+		}
+	}
+}

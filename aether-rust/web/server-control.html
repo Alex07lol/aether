@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server Control – Mako Rust Minecraft Client</title>
+<meta name="description" content="Mako is a Rust Minecraft client for 1.8.9. See every feature a server can turn off for its players with the mako:control plugin channel.">
+<meta name="theme-color" content="#02060f">
+<meta property="og:title" content="Server Control – Mako Rust Minecraft Client">
+<meta property="og:description" content="Every feature of the Rust Minecraft client Mako that a server can turn off.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mako Client">
+<meta property="og:url" content="https://makoclient.com/server-control">
+<meta property="og:image" content="https://makoclient.com/assets/og-image-1200x630.png?v=2">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Mako Client logo over a pixel-art night sea: a free, open-source Minecraft client written in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://makoclient.com/assets/og-image-1200x630.png?v=2">
+<link rel="canonical" href="https://makoclient.com/server-control">
+<link rel="icon" href="assets/mako-favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon-48.png" sizes="48x48" type="image/png">
+<link rel="icon" href="/assets/favicon-96.png" sizes="96x96" type="image/png">
+<link rel="icon" href="/assets/favicon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preload" href="assets/fonts/poppins-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<style>
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
+  .text code, td code { color: var(--blue-light); }
+  pre { margin: 18px 0 0; padding: 18px 22px; overflow-x: auto; color: var(--text); line-height: 1.7; }
+  .table { margin: 24px 0 0; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { padding: 13px 16px; text-align: left; vertical-align: top; }
+  thead th { position: sticky; top: 0; background: rgba(8, 16, 30, 0.96); color: var(--text); font-size: 12.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; border-bottom: 1px solid var(--edge-hi); }
+  tbody tr + tr td { border-top: 1px solid var(--edge); }
+  tbody tr:hover td { background: rgba(159, 183, 214, 0.05); }
+  td { color: var(--muted); }
+  td:nth-child(2) { color: var(--text); font-weight: 600; white-space: nowrap; }
+  td:last-child { white-space: nowrap; }
+  @media (max-width: 720px) { td:nth-child(2), td:last-child { white-space: normal; } th, td { padding: 11px 12px; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+
+<canvas id="world" aria-hidden="true"></canvas>
+<div class="world-veil" aria-hidden="true"></div>
+
+<nav class="nav" aria-label="Main">
+  <div class="nav-in">
+    <a class="brand" href="/" aria-label="Mako Client home">
+      <svg viewBox="0 -2 462 302" aria-hidden="true">
+        <path fill="#EEF4FA" d="M1.5 216.2C21.8 189.5 48 166.5 74.3 145.5C100.7 124.5 130 105.9 159.9 90.7C165.7 60.3 153.9 27.5 138.8 0.6C181.6 -3 225.8 26.2 256 56C289.4 49.5 325.2 44.3 359 46.3C391.4 48.1 431.1 52.2 459 69.1C424.4 87.8 383.4 106.8 344.7 106.7C304.3 106.6 263.9 112.4 224.5 121.3C185 130.3 146.1 142.8 108.8 158.2C71.3 173.7 36 194.6 1.5 216.2Z"/>
+        <path fill="#0772FE" d="M31.3 212.4C79.2 185.1 133.2 166.1 186.9 153.1C180.6 175.6 182.1 193.3 195.3 212.2C200.9 192.2 212.2 173.2 227.5 158.9C242.8 144.8 260.6 132.2 281.2 127.7C301.5 123.3 322.4 119.2 343.2 119.3C363.2 119.4 383.8 107.4 401.6 98.1C420 88.5 438.7 78.5 457.6 70C441.7 93.9 416.2 112.2 391 127.2C365.8 142.3 338.1 153.9 309.8 162.5C282.2 171 255.2 191.6 242.8 217.8C230.7 243.2 248.9 277.1 268.2 297.4C240.8 287.4 216 269.2 193 251C170 232.8 148 207.8 119 203.2C90 198.5 59.8 207.1 31.3 212.4Z"/>
+        <path fill="#0772FE" d="M344.1 69.2C360.5 70.1 377.4 70.2 393.5 73.4C385.9 77.7 376 79.1 367.1 82.3C364.3 83.3 346.4 73.2 344.1 69.2Z"/>
+      </svg>
+      <span>mako <em>client</em></span>
+    </a>
+    <div class="nav-links">
+      <a href="./#menu">In game</a>
+      <a href="./#why">Why Mako</a>
+      <a class="wide-only" href="/#faq">FAQ</a>
+      <a class="wide-only" href="/server-control" aria-current="page">For servers</a>
+      <a class="nav-icon" href="https://discord.gg/nRaSdfs26F" rel="noopener noreferrer" aria-label="Discord" title="Discord"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
+      <a class="nav-icon" href="https://github.com/makoclient/makoclient" rel="noopener noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </div>
+    <a class="btn btn-sm" href="/download"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 2v8M4.5 6.8 8 10.3l3.5-3.5M2.5 13.5h11"/></svg>Download</a>
+  </div>
+</nav>
+
+<main id="content" class="page">
+  <section class="head">
+    <p class="kicker">For servers</p>
+    <h1>Every feature your server can turn off.</h1>
+    <p class="lead">Mako Client is a fair-play PvP client. Every built-in mod is off until the player turns it on, and every one can be turned off by the server the player joins.</p>
+    <ul class="promises">
+      <li><strong>No unfair advantage.</strong> No reach, aim assist, autoclicker, X-ray or ESP. Not as a mod, not hidden in a setting.</li>
+      <li><strong>Off by default.</strong> A new player gets vanilla 1.8.9 until they turn a mod on.</li>
+      <li><strong>Same packets as vanilla.</strong> No mod changes what the client sends to the server.</li>
+      <li><strong>Silent on servers that do not ask.</strong> The client sends nothing extra until your server uses the channel.</li>
+    </ul>
+  </section>
+
+  <section class="part">
+    <p class="kicker">How</p>
+    <h2>One plugin message.</h2>
+    <p class="text">Register the plugin channel <code>mako:control</code> and send a UTF-8 JSON message on it. Rules last for one connection. Use <code>*</code> to turn off every feature, including ones added in later versions, then <code>allow</code> the ones you want back. The Reconnect button and Mako cosmetics, the last two rows below, are not mods: they are on unless you turn them off. A feature you turn off stays visible in the player's mod menu as "Disabled by server", with your reason.</p>
+    <pre class="glass">{"v":1,"type":"disable","mods":[{"id":"freelook","reason":"Freelook is not allowed in ranked games."},"zoom"]}
+{"v":1,"type":"disable","mods":[{"id":"*","reason":"Tournament mode."}]}
+{"v":1,"type":"allow","mods":["fps","cps"]}
+{"v":1,"type":"reset"}</pre>
+  </section>
+
+  <section class="part">
+    <p class="kicker">Feature list</p>
+    <h2>Ids you can disable.</h2>
+    <div class="table glass">
+      <table>
+        <thead><tr><th>Id</th><th>Name</th><th>What it does</th><th>Default</th></tr></thead>
+        <tbody>
+<!-- server-features:start -->
+        <tr><td><code>keystrokes</code></td><td>Keystrokes</td><td>Shows your movement keys and mouse buttons.</td><td>Off</td></tr>
+        <tr><td><code>cps</code></td><td>CPS</td><td>Shows your clicks per second.</td><td>Off</td></tr>
+        <tr><td><code>fps</code></td><td>FPS</td><td>Shows your frames per second.</td><td>Off</td></tr>
+        <tr><td><code>armor_status</code></td><td>Armor status</td><td>Shows your armor and its durability.</td><td>Off</td></tr>
+        <tr><td><code>potion_status</code></td><td>Potion status</td><td>Shows active potion effects and their time left.</td><td>Off</td></tr>
+        <tr><td><code>coordinates</code></td><td>Coordinates</td><td>Shows your position and facing direction.</td><td>Off</td></tr>
+        <tr><td><code>toggle_sprint</code></td><td>Toggle sprint</td><td>Press sprint once to keep sprinting.</td><td>Off</td></tr>
+        <tr><td><code>snaplook</code></td><td>Snaplook</td><td>Hold the key to see yourself in third person</td><td>Off</td></tr>
+        <tr><td><code>qol_confirm_disconnect</code></td><td>Confirm Disconnect</td><td>Require a second click before disconnecting from multiplayer</td><td>Off</td></tr>
+        <tr><td><code>freelook</code></td><td>Freelook</td><td>Look around without turning your player.</td><td>Off</td></tr>
+        <tr><td><code>ping</code></td><td>Ping</td><td>Shows your server-reported latency.</td><td>Off</td></tr>
+        <tr><td><code>direction</code></td><td>Direction</td><td>Shows your heading as a direction, compass point or degrees.</td><td>Off</td></tr>
+        <tr><td><code>custom_crosshair</code></td><td>Custom crosshair</td><td>Customize the aiming mark at the center of your screen.</td><td>Off</td></tr>
+        <tr><td><code>zoom</code></td><td>Zoom</td><td>Magnifies your view while you hold the zoom key.</td><td>Off</td></tr>
+        <tr><td><code>fly_boost</code></td><td>Creative fly boost</td><td>Flies faster in creative when you hold sprint.</td><td>Off</td></tr>
+        <tr><td><code>item_counter</code></td><td>Item counter</td><td>Counts one item across your inventory and hotbar.</td><td>Off</td></tr>
+        <tr><td><code>playtime</code></td><td>Playtime</td><td>Shows how long you have been in this session.</td><td>Off</td></tr>
+        <tr><td><code>day_counter</code></td><td>Day counter</td><td>Shows the in-game day, counted like the F3 screen.</td><td>Off</td></tr>
+        <tr><td><code>stopwatch</code></td><td>Stopwatch</td><td>A stopwatch on a key: press to start, again to stop, again to reset.</td><td>Off</td></tr>
+        <tr><td><code>combo_counter</code></td><td>Combo counter</td><td>Counts your hits on players in a row without taking damage.</td><td>Off</td></tr>
+        <tr><td><code>health_indicator</code></td><td>Health indicator</td><td>Shows the health of other players under their name tag and above mobs.</td><td>Off</td></tr>
+        <tr><td><code>block_info</code></td><td>Block info</td><td>Shows the name of the block you are looking at and the tool it needs.</td><td>Off</td></tr>
+        <tr><td><code>cooldowns</code></td><td>Cooldowns</td><td>Shows a timer after you throw an ender pearl or eat a golden apple.</td><td>Off</td></tr>
+        <tr><td><code>clock</code></td><td>Clock</td><td>Shows the local time.</td><td>Off</td></tr>
+        <tr><td><code>pack_display</code></td><td>Pack display</td><td>Lists your active resource packs and opens the pack organizer in game.</td><td>Off</td></tr>
+        <tr><td><code>server_address</code></td><td>Server address</td><td>Shows the address of the server you joined.</td><td>Off</td></tr>
+        <tr><td><code>memory</code></td><td>Memory</td><td>Shows how much memory the game process uses.</td><td>Off</td></tr>
+        <tr><td><code>toggle_sneak</code></td><td>Toggle sneak</td><td>Press sneak once to keep sneaking.</td><td>Off</td></tr>
+        <tr><td><code>hurt_cam</code></td><td>Hurt cam</td><td>Scales the camera tilt when you take damage.</td><td>Off</td></tr>
+        <tr><td><code>block_outline</code></td><td>Block outline</td><td>Changes the colour, thickness and fill of the block selection outline.</td><td>Off</td></tr>
+        <tr><td><code>fov_changer</code></td><td>FOV changer</td><td>Sets a custom field of view up to 150 and stops sprinting and speed effects from changing it.</td><td>Off</td></tr>
+        <tr><td><code>hit_colour</code></td><td>Hit colour</td><td>Changes the colour and strength of the red flash on hurt entities.</td><td>Off</td></tr>
+        <tr><td><code>nick_hider</code></td><td>Nick hider</td><td>Replaces your own name with a custom text on your screen. Servers never see it.</td><td>Off</td></tr>
+        <tr><td><code>nametag</code></td><td>Nametag</td><td>Changes how name tags are drawn: the dark box, a text shadow and the size. Drawing only.</td><td>Off</td></tr>
+        <tr><td><code>glint_color</code></td><td>Glint color</td><td>Changes the color and speed of the enchantment glint.</td><td>Off</td></tr>
+        <tr><td><code>motion_blur</code></td><td>Motion blur</td><td>Blends each frame of the world with the one before it.</td><td>Off</td></tr>
+        <tr><td><code>particle_changer</code></td><td>Particle changer</td><td>Shows more or bigger crit and sharpness particles when hits land.</td><td>Off</td></tr>
+        <tr><td><code>menu_blur</code></td><td>Menu blur</td><td>Blurs the game behind menus and inventories and sets its colour strength.</td><td>Off</td></tr>
+        <tr><td><code>speedometer</code></td><td>Speedometer</td><td>Shows how fast you move.</td><td>Off</td></tr>
+        <tr><td><code>saturation</code></td><td>Saturation</td><td>Shows the saturation the server sent with your food level.</td><td>Off</td></tr>
+        <tr><td><code>compass</code></td><td>Compass</td><td>A compass strip that turns with you.</td><td>Off</td></tr>
+        <tr><td><code>inventory_hud</code></td><td>Inventory HUD</td><td>Shows the items of your inventory on the screen.</td><td>Off</td></tr>
+        <tr><td><code>paper_doll</code></td><td>Paper doll</td><td>Shows your own player model on the screen.</td><td>Off</td></tr>
+        <tr><td><code>low_fire</code></td><td>Low fire</td><td>Lowers the flames on your screen while you burn.</td><td>Off</td></tr>
+        <tr><td><code>view_model</code></td><td>View model</td><td>Moves and resizes your hand and the item in it. Drawing only.</td><td>Off</td></tr>
+        <tr><td><code>low_health</code></td><td>Low health warning</td><td>Tints the edges of the screen red while your health is low.</td><td>Off</td></tr>
+        <tr><td><code>scoreboard</code></td><td>Scoreboard</td><td>Changes the scoreboard on the side of the screen.</td><td>Off</td></tr>
+        <tr><td><code>chat</code></td><td>Chat</td><td>Adds times, stacked repeats and a smooth chat.</td><td>Off</td></tr>
+        <tr><td><code>tab_list</code></td><td>Tab list</td><td>Changes the player list that the Tab key opens.</td><td>Off</td></tr>
+        <tr><td><code>titles</code></td><td>Titles</td><td>Changes the big titles and the text above the hotbar.</td><td>Off</td></tr>
+        <tr><td><code>boss_bar</code></td><td>Boss bar</td><td>Changes the boss bar at the top of the screen.</td><td>Off</td></tr>
+        <tr><td><code>action_bar</code></td><td>Action bar</td><td>Moves and resizes the text above the hotbar that servers send. Drawing only.</td><td>Off</td></tr>
+        <tr><td><code>tnt_countdown</code></td><td>TNT countdown</td><td>Shows the seconds left above lit TNT.</td><td>Off</td></tr>
+        <tr><td><code>chunk_borders</code></td><td>Chunk borders</td><td>Draws lines on the edges of the chunk you stand in, like F3+G.</td><td>Off</td></tr>
+        <tr><td><code>hitbox</code></td><td>Hitbox</td><td>Colors the F3+B hitboxes. The boxes keep the vanilla size and never show whether a target is in reach.</td><td>Off</td></tr>
+        <tr><td><code>items_2d</code></td><td>2D items</td><td>Draws dropped items as flat pictures that face you, one per stack. Blocks stay 3D. Drawing only.</td><td>Off</td></tr>
+        <tr><td><code>item_physics</code></td><td>Item physics</td><td>Dropped items lie flat on the ground instead of floating and spinning. Drawing only: where items are and when you pick them up stays vanilla.</td><td>Off</td></tr>
+        <tr><td><code>kill_sounds</code></td><td>Kill sounds</td><td>Plays a sound of your choice on your screen when a player you just hit dies. Only you hear it.</td><td>Off</td></tr>
+        <tr><td><code>scroll_tooltips</code></td><td>Scrollable tooltips</td><td>Scroll item tooltips that are taller than the screen with the mouse wheel.</td><td>Off</td></tr>
+        <tr><td><code>environment</code></td><td>Environment</td><td>Sets your own time of day, weather, fog and clouds. Only you see it.</td><td>Off</td></tr>
+        <tr><td><code>custom_sky</code></td><td>Custom sky</td><td>Draws a new sky: a built-in one or the sky from your resource pack. Only you see it.</td><td>Off</td></tr>
+        <tr><td><code>fullbright</code></td><td>Fullbright</td><td>Lights up dark caves and nights so you can see everything.</td><td>Off</td></tr>
+        <tr><td><code>waypoints</code></td><td>Waypoints</td><td>Marks places you save yourself, with a name, a color, the distance and a beacon line. Saved per server and per world.</td><td>Off</td></tr>
+        <tr><td><code>smooth_swap</code></td><td>Smooth item swap</td><td>Your held item dips and rises smoothly when you switch items, instead of in straight steps.</td><td>Off</td></tr>
+        <tr><td><code>old_animations</code></td><td>1.7 animations</td><td>Brings back the 1.7 look of blocking, the bow, held items, eating and the red armor flash. Drawing only.</td><td>Off</td></tr>
+        <tr><td><code>reconnect</code></td><td>Reconnect button</td><td>Shows a Reconnect button on the Connection Lost and Failed to connect screens. The player has no setting for it.</td><td>On</td></tr>
+        <tr><td><code>cosmetics</code></td><td>Aether cosmetics</td><td>Shows equipped Aether capes and allows optional shared cape lookups.</td><td>On</td></tr>
+<!-- server-features:end -->
+        </tbody>
+      </table>
+    </div>
+    <p class="text">Questions or a feature you want to control? Write to <a href="mailto:support@makoclient.com">support@makoclient.com</a>.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-grid">
+    <div class="foot-brand">
+      <a class="brand" href="/" aria-label="Mako Client home">
+        <svg viewBox="0 -2 462 302" aria-hidden="true">
+          <path fill="#EEF4FA" d="M1.5 216.2C21.8 189.5 48 166.5 74.3 145.5C100.7 124.5 130 105.9 159.9 90.7C165.7 60.3 153.9 27.5 138.8 0.6C181.6 -3 225.8 26.2 256 56C289.4 49.5 325.2 44.3 359 46.3C391.4 48.1 431.1 52.2 459 69.1C424.4 87.8 383.4 106.8 344.7 106.7C304.3 106.6 263.9 112.4 224.5 121.3C185 130.3 146.1 142.8 108.8 158.2C71.3 173.7 36 194.6 1.5 216.2Z"/>
+          <path fill="#0772FE" d="M31.3 212.4C79.2 185.1 133.2 166.1 186.9 153.1C180.6 175.6 182.1 193.3 195.3 212.2C200.9 192.2 212.2 173.2 227.5 158.9C242.8 144.8 260.6 132.2 281.2 127.7C301.5 123.3 322.4 119.2 343.2 119.3C363.2 119.4 383.8 107.4 401.6 98.1C420 88.5 438.7 78.5 457.6 70C441.7 93.9 416.2 112.2 391 127.2C365.8 142.3 338.1 153.9 309.8 162.5C282.2 171 255.2 191.6 242.8 217.8C230.7 243.2 248.9 277.1 268.2 297.4C240.8 287.4 216 269.2 193 251C170 232.8 148 207.8 119 203.2C90 198.5 59.8 207.1 31.3 212.4Z"/>
+          <path fill="#0772FE" d="M344.1 69.2C360.5 70.1 377.4 70.2 393.5 73.4C385.9 77.7 376 79.1 367.1 82.3C364.3 83.3 346.4 73.2 344.1 69.2Z"/>
+        </svg>
+        <span>mako <em>client</em></span>
+      </a>
+      <p>Rust PvP client for Minecraft: Java Edition.</p>
+    </div>
+    <nav aria-label="Client">
+      <b class="foot-h">Client</b>
+      <a href="./#menu">In game</a>
+      <a href="./#why">Why Mako</a>
+      <a href="/download">Download</a>
+      <a href="https://github.com/makoclient/makoclient" rel="noopener noreferrer">Source code</a>
+    </nav>
+    <nav aria-label="Trust and servers">
+      <b class="foot-h">Trust &amp; Servers</b>
+      <a href="/server-control">For servers</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/stats">Player stats</a>
+      <a href="/download">Official downloads</a>
+      <a href="/#faq">FAQ</a>
+    </nav>
+    <nav aria-label="Community">
+      <b class="foot-h">Community</b>
+      <a href="https://discord.gg/nRaSdfs26F" rel="noopener noreferrer">Discord</a>
+      <a href="mailto:privacy@makoclient.com">Contact privacy</a>
+    </nav>
+  </div>
+  <div class="foot-bar">
+    <div class="foot-legal">
+      <p>© 2026 Mako Client · Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+      <a class="foot-up" href="#content">Back to top ↑</a>
+    </div>
+  </div>
+</footer>
+<script src="world.js"></script>
+<script src="world-bg.js"></script>
+</body>
+</html>

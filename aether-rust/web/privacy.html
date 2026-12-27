@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy · Mako Client</title>
+<meta name="description" content="What Mako Client collects, when, where it goes and how long we keep it. No ads, no selling of data, no third-party trackers.">
+<meta name="theme-color" content="#02060f">
+<meta property="og:title" content="Mako Client privacy">
+<meta property="og:description" content="What we collect, when, and how long we keep it.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mako Client">
+<meta property="og:url" content="https://makoclient.com/privacy">
+<meta property="og:image" content="https://makoclient.com/assets/og-image-1200x630.png?v=2">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Mako Client logo over a pixel-art night sea: a free, open-source Minecraft client written in Rust.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://makoclient.com/assets/og-image-1200x630.png?v=2">
+<link rel="canonical" href="https://makoclient.com/privacy">
+<link rel="icon" href="assets/mako-favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon-48.png" sizes="48x48" type="image/png">
+<link rel="icon" href="/assets/favicon-96.png" sizes="96x96" type="image/png">
+<link rel="icon" href="/assets/favicon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preload" href="assets/fonts/poppins-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+
+<canvas id="world" aria-hidden="true"></canvas>
+<div class="world-veil" aria-hidden="true"></div>
+
+<nav class="nav" aria-label="Main">
+  <div class="nav-in">
+    <a class="brand" href="/" aria-label="Mako Client home">
+      <svg viewBox="0 -2 462 302" aria-hidden="true">
+        <path fill="#EEF4FA" d="M1.5 216.2C21.8 189.5 48 166.5 74.3 145.5C100.7 124.5 130 105.9 159.9 90.7C165.7 60.3 153.9 27.5 138.8 0.6C181.6 -3 225.8 26.2 256 56C289.4 49.5 325.2 44.3 359 46.3C391.4 48.1 431.1 52.2 459 69.1C424.4 87.8 383.4 106.8 344.7 106.7C304.3 106.6 263.9 112.4 224.5 121.3C185 130.3 146.1 142.8 108.8 158.2C71.3 173.7 36 194.6 1.5 216.2Z"/>
+        <path fill="#0772FE" d="M31.3 212.4C79.2 185.1 133.2 166.1 186.9 153.1C180.6 175.6 182.1 193.3 195.3 212.2C200.9 192.2 212.2 173.2 227.5 158.9C242.8 144.8 260.6 132.2 281.2 127.7C301.5 123.3 322.4 119.2 343.2 119.3C363.2 119.4 383.8 107.4 401.6 98.1C420 88.5 438.7 78.5 457.6 70C441.7 93.9 416.2 112.2 391 127.2C365.8 142.3 338.1 153.9 309.8 162.5C282.2 171 255.2 191.6 242.8 217.8C230.7 243.2 248.9 277.1 268.2 297.4C240.8 287.4 216 269.2 193 251C170 232.8 148 207.8 119 203.2C90 198.5 59.8 207.1 31.3 212.4Z"/>
+        <path fill="#0772FE" d="M344.1 69.2C360.5 70.1 377.4 70.2 393.5 73.4C385.9 77.7 376 79.1 367.1 82.3C364.3 83.3 346.4 73.2 344.1 69.2Z"/>
+      </svg>
+      <span>mako <em>client</em></span>
+    </a>
+    <div class="nav-links">
+      <a href="./#menu">In game</a>
+      <a href="./#why">Why Mako</a>
+      <a class="wide-only" href="/#faq">FAQ</a>
+      <a class="wide-only" href="/server-control">For servers</a>
+      <a class="nav-icon" href="https://discord.gg/nRaSdfs26F" rel="noopener noreferrer" aria-label="Discord" title="Discord"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
+      <a class="nav-icon" href="https://github.com/makoclient/makoclient" rel="noopener noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </div>
+    <a class="btn btn-sm" href="/download"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 2v8M4.5 6.8 8 10.3l3.5-3.5M2.5 13.5h11"/></svg>Download</a>
+  </div>
+</nav>
+
+<main id="content" class="page">
+  <section class="head">
+    <p class="kicker">Privacy</p>
+    <h1>What we collect, and what we do not.</h1>
+    <p class="lead">Mako Client is made by a small independent team from Czechia. We keep as little data as we can. This page lists all of it.</p>
+    <ul class="promises">
+      <li><strong>No ads.</strong> Not on the website, not in the launcher, not in the game.</li>
+      <li><strong>We do not sell or share player data.</strong></li>
+      <li><strong>No third-party trackers</strong> on the website or in the client.</li>
+      <li><strong>We never receive your Microsoft or Minecraft tokens.</strong> Sign-in stays between your computer and Microsoft.</li>
+    </ul>
+    <p class="text">All our services run on our own Cloudflare Workers under makoclient.com. We use no other analytics, crash or advertising company.</p>
+  </section>
+
+  <section class="part">
+    <p class="kicker">Website</p>
+    <h2>Visiting makoclient.com.</h2>
+    <dl class="rows glass">
+      <div class="row">
+        <dt>Browsing</dt>
+        <dd><p>The site has no cookies and no third-party analytics, scripts or fonts. The only thing we count here is downloads. It is delivered by Cloudflare, so Cloudflare sees your IP address when you load a page, like any web host.</p></dd>
+      </div>
+      <div class="row">
+        <dt>Downloads<small>When you press Download</small></dt>
+        <dd>
+          <p>We add one to a daily total for that file, and one more when the whole file has arrived. We store no IP address, no cookie and nothing about you. The totals are public on <a href="/download">makoclient.com/download</a>.</p>
+          <p>The file comes to you through our site, also the Windows on ARM and Linux files that are kept on GitHub. The Linux command is not counted.</p>
+        </dd>
+      </div>
+      <div class="row">
+        <dt>Discord<small>Our server</small></dt>
+        <dd>
+          <p>Our Discord server is on Discord, a separate service with its own privacy policy. Our site only links to it and loads nothing from it.</p>
+          <p>Our Discord bot stores the Discord ID of everyone who enters a giveaway, until a week after the giveaway ends, and nothing else: no name, no email address, no IP address. The database is at Cloudflare, in the EU. The beta waitlist ended on 29 November 2026, when Mako Client became free for everyone; its data was deleted the same day. We have no email list.</p>
+        </dd>
+      </div>
+    </dl>
+  </section>
+
+  <section class="part">
+    <p class="kicker">Launcher and game</p>
+    <h2>What the software can send.</h2>
+    <p class="text">Everything below that comes to us goes only to our own servers. Builds made for development never send crash reports, the player count, usage statistics or benchmark results. They do send Quick setup results, and the Mako account requests for cosmetics when you play signed in.</p>
+    <dl class="rows glass">
+      <div class="row">
+        <dt>Crash reports<small>On by default, you can turn it off</small></dt>
+        <dd>
+          <p>Sent automatically after a crash, unless you turn off <strong>Send crash reports automatically</strong> in the launcher: Settings, Privacy.</p>
+          <p><strong>What:</strong> client version, operating system, CPU type, graphics card, graphics API and driver, the error message, where in the code it happened, the thread name and a backtrace. We remove tokens, your home folder and your user name from the text first. A report has no install ID. If the game ends in a way that leaves no error text, the report says only how long the game ran, whether you were in a world or in the menus, how far the start got (for example the window, the graphics card or the first frame), whether the launcher, Quick setup or something else started it, and the exit code or that the launcher saw no exit. When you stop the game from the launcher, nothing is sent.</p>
+          <p><strong>Kept:</strong> 90 days.</p>
+        </dd>
+      </div>
+      <div class="row">
+        <dt>Player count<small>On by default, you can turn it off</small></dt>
+        <dd>
+          <p>So we know how many people play and for how long. Sent once a day when you start the game, unless you turn off <strong>Count me as a player</strong> in the launcher: Settings, Privacy.</p>
+          <p><strong>What:</strong> client version, operating system, CPU type and today's date. If you played on an earlier day, also that date and how many minutes you were in a world. There is no install ID and no time of day. We store the date and the minutes as separate rows that hold only the date, so your days cannot be linked to each other or to you. Turning it off also deletes the count the game has not sent yet.</p>
+          <p><strong>Playing now:</strong> under the same setting, the open game says so every 5 minutes with a random number that is made new each time you start the game and is never saved. It says whether you are in a menu, in a world of your own or on a server (never which server), the client version, the game version (1.8.9 or 1.21.11) and your operating system: the Windows build number, or the name and version of your macOS or Linux system, and on Linux whether the window runs on Wayland or X11. We forget all of it 10 minutes after the last message. We look only at how many games are open for each system, version and activity, and keep the highest number so far. The number of open games, the highest number so far and the split by system, client version, game version and activity are public on <a href="/stats">makoclient.com/stats</a>. They are totals only, and a group of fewer than 3 games is merged into "other", so no row fits one player.</p>
+          <p><strong>Public:</strong> the totals (players per day, hours played, and the share of each system and client version) are public on <a href="/stats">makoclient.com/stats</a> and in our Discord. The running total of hours played is one number that we keep after the 90 days.</p>
+          <p><strong>Kept:</strong> 90 days.</p>
+        </dd>
+      </div>
+      <div class="row">
+        <dt>Usage statistics<small>Only if you allow it</small></dt>
+        <dd>
+          <p>The launcher asks once, for usage statistics and benchmark results together. The same answer covers Quick setup results. Nothing is ticked in advance and nothing is sent before you answer. You can change the answer later in Settings, Privacy.</p>
+          <p><strong>What:</strong> one summary per play session: a random install ID, client version, game version (1.8.9 or 1.21.11), the exact operating system (on Windows the build number and edition, on macOS the version, on Linux the distribution and its version, the kernel version, the desktop, and whether the window runs on Wayland or X11), CPU type, graphics card and driver, play time, number of frames, average FPS and 1% low FPS, render distance and window size.</p>
+          <p>Also the settings that decide how fast the game runs, as they were at the end: render distance, render scale, graphics quality, smooth lighting, VSync, frame rate limit, low latency mode, motion blur, fullscreen and the present mode. And how much of the session you played in a world of your own and how much on a server (never which server), and how many frames were slow, and which part took the time in them: waiting for the window or the graphics card, the game tick, building terrain, or drawing. These are counts and times only. Turning statistics off deletes the install ID and any summaries not yet sent.</p>
+          <p><strong>Kept:</strong> 90 days.</p>
+        </dd>
+      </div>
+      <div class="row">
+        <dt>Benchmark results<small>Only if you allow it, sent after each run</small></dt>
+        <dd>
+          <p>If you allowed usage statistics and benchmark results, each finished benchmark run is sent by itself. There is no second question per run. Nothing is sent without your answer, and builds made for development never send.</p>
+          <p><strong>What:</strong> client version, operating system, CPU name and cores, RAM size, graphics card and driver, resolution, refresh rate, and the results: FPS average, 1% and 0.1% lows, frame time (99th percentile and worst), GPU time, time to a full view and render distance. No install ID, no nickname, no name or account. The database is at Cloudflare, in the EU.</p>
+          <p><strong>Kept:</strong> there is no automatic deletion yet. Write to us and we delete your results.</p>
+        </dd>
+      </div>
+      <div class="row">
+        <dt>Quick setup results<small>Only if you allow it, sent after each Quick setup</small></dt>
+        <dd>
+          <p>If you allowed usage statistics and benchmark results, the launcher sends one report to telemetry.makoclient.com when Quick setup finishes. There is no second question. Unlike benchmark results, builds made for development send it too.</p>
+          <p><strong>What:</strong> launcher version, operating system, CPU type, CPU name and cores, RAM size, monitor refresh rate, whether the computer ran on battery and the target FPS. For each graphics API and setting that was tested: render distance, graphics quality, smooth lighting, the graphics card, backend and driver, whether the test worked, failed, crashed or timed out, average FPS and 1% low FPS. Then the settings Quick setup chose. No install ID, no nickname, no name or account. The database is at Cloudflare, in the EU.</p>
+          <p><strong>Kept:</strong> 90 days.</p>
+        </dd>
+      </div>
+      <div class="row">
+        <dt>Published screenshots<small>Not active yet</small></dt>
+        <dd>
+          <p>Publishing is not switched on yet: the game shows Coming soon and sends nothing. When it is on, a picture is sent only when you click Publish.</p>
+          <p>We store the picture and nothing about you: no account, name or IP address. We remove hidden data (metadata) from the PNG first. Anyone with the link can see it.</p>
+          <p><strong>Kept:</strong> deleted after 24 hours. A picture that someone reports is hidden at once and deleted within 14 days.</p>
+        </dd>
+      </div>
+      <div class="row">
+        <dt>Update checks</dt>
+        <dd><p>The launcher asks updates.makoclient.com for new versions. The request names the update channel, your operating system, CPU type and current version. An update is then downloaded, as a whole or only the changed files, with a normal download request. We do not store either.</p></dd>
+      </div>
+      <div class="row">
+        <dt>Microsoft sign-in</dt>
+        <dd><p>You sign in with Microsoft, and the launcher talks to Microsoft and Mojang directly. The refresh token is kept in your operating system's keychain. The access token stays in memory. None of it comes to us. Sign-out deletes the stored token.</p></dd>
+      </div>
+      <div class="row">
+        <dt>Texture packs from Modrinth<small>Only when you open the Packs page</small></dt>
+        <dd><p>The Packs page in the launcher asks Modrinth (api.modrinth.com and cdn.modrinth.com) for the list of packs, their icons and the pack you install. It sends your search words, the sort order and which pack you chose, with the user agent MakoLauncher and the launcher version. No account, name or install ID is sent. Modrinth sees your IP address, like any website. Nothing goes to Modrinth unless you open the Packs page. Nothing about it comes to us.</p></dd>
+      </div>
+      <div class="row">
+        <dt>Mako account and cosmetics<small>When you play signed in</small></dt>
+        <dd>
+          <p>The launcher and the game sign in to account.makoclient.com with Mojang's own check: your game tells Mojang it joins a one-time code, and our server asks Mojang to confirm it. Your Microsoft and Minecraft tokens never come to us.</p>
+          <p><strong>What we store:</strong> your Minecraft UUID and name, the time of your first and last sign-in, what you own (beta access, cosmetics), how you got it, and which cape you wear. No email, no IP address.</p>
+          <p><strong>Other players' capes:</strong> to show Mako capes, the game sends the UUIDs of the players it sees, at most 64 at a time. It sends no server address and no names. We do not store these requests. Servers can turn Mako cosmetics off for their players.</p>
+          <p><strong>Mojang checks:</strong> Mojang blocks requests from Cloudflare, so our server reaches Mojang through our own machine at Oracle Cloud in Frankfurt. It passes the sign-in check and name lookups and stores nothing.</p>
+          <p><strong>Kept:</strong> while the account exists. Write to us and we delete it.</p>
+        </dd>
+      </div>
+    </dl>
+    <p class="text">For crash reports, the player count, statistics, benchmark results, Quick setup results and update checks we do not store your IP address, user agent, player name, account, chat or the servers you play on. Your IP address is used in memory only, to limit how fast one computer can send, and is never written to our database.</p>
+  </section>
+
+  <section class="part">
+    <p class="kicker">Payments</p>
+    <h2>Buying beta access.</h2>
+    <dl class="rows glass">
+      <div class="row">
+        <dt>Stripe</dt>
+        <dd>
+          <p>You pay on Stripe's checkout page. Stripe handles your card data and your email address for the receipt. We never see your card.</p>
+          <p>We store your Minecraft UUID and name, what you bought and the payment reference. We use the name only to give the beta access and cosmetics to your account, and we look up the UUID for it at Mojang. A refund removes them.</p>
+          <p>If you answer <strong>Where did you find us?</strong> on the checkout page, Stripe keeps the answer with the payment. We use it only to count which channels bring buyers.</p>
+        </dd>
+      </div>
+    </dl>
+  </section>
+
+  <section class="part">
+    <p class="kicker">Your rights</p>
+    <h2>Ask us anything.</h2>
+    <p class="text">You can ask what we hold about you, ask us to correct or delete it, or ask us anything about this page: <a href="mailto:privacy@makoclient.com">privacy@makoclient.com</a>. If you are not happy with our answer, you can complain to the Czech data protection office (ÚOOÚ). If you are under 15, ask a parent before you sign up for anything.</p>
+    <p class="text">Last changed: 23 December 2026. If we ever change what we collect, we change this page first.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-grid">
+    <div class="foot-brand">
+      <a class="brand" href="/" aria-label="Mako Client home">
+        <svg viewBox="0 -2 462 302" aria-hidden="true">
+          <path fill="#EEF4FA" d="M1.5 216.2C21.8 189.5 48 166.5 74.3 145.5C100.7 124.5 130 105.9 159.9 90.7C165.7 60.3 153.9 27.5 138.8 0.6C181.6 -3 225.8 26.2 256 56C289.4 49.5 325.2 44.3 359 46.3C391.4 48.1 431.1 52.2 459 69.1C424.4 87.8 383.4 106.8 344.7 106.7C304.3 106.6 263.9 112.4 224.5 121.3C185 130.3 146.1 142.8 108.8 158.2C71.3 173.7 36 194.6 1.5 216.2Z"/>
+          <path fill="#0772FE" d="M31.3 212.4C79.2 185.1 133.2 166.1 186.9 153.1C180.6 175.6 182.1 193.3 195.3 212.2C200.9 192.2 212.2 173.2 227.5 158.9C242.8 144.8 260.6 132.2 281.2 127.7C301.5 123.3 322.4 119.2 343.2 119.3C363.2 119.4 383.8 107.4 401.6 98.1C420 88.5 438.7 78.5 457.6 70C441.7 93.9 416.2 112.2 391 127.2C365.8 142.3 338.1 153.9 309.8 162.5C282.2 171 255.2 191.6 242.8 217.8C230.7 243.2 248.9 277.1 268.2 297.4C240.8 287.4 216 269.2 193 251C170 232.8 148 207.8 119 203.2C90 198.5 59.8 207.1 31.3 212.4Z"/>
+          <path fill="#0772FE" d="M344.1 69.2C360.5 70.1 377.4 70.2 393.5 73.4C385.9 77.7 376 79.1 367.1 82.3C364.3 83.3 346.4 73.2 344.1 69.2Z"/>
+        </svg>
+        <span>mako <em>client</em></span>
+      </a>
+      <p>Rust PvP client for Minecraft: Java Edition.</p>
+    </div>
+    <nav aria-label="Client">
+      <b class="foot-h">Client</b>
+      <a href="./#menu">In game</a>
+      <a href="./#why">Why Mako</a>
+      <a href="/download">Download</a>
+      <a href="https://github.com/makoclient/makoclient" rel="noopener noreferrer">Source code</a>
+    </nav>
+    <nav aria-label="Trust and servers">
+      <b class="foot-h">Trust &amp; Servers</b>
+      <a href="/server-control">For servers</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/stats">Player stats</a>
+      <a href="/download">Official downloads</a>
+      <a href="/#faq">FAQ</a>
+    </nav>
+    <nav aria-label="Community">
+      <b class="foot-h">Community</b>
+      <a href="https://discord.gg/nRaSdfs26F" rel="noopener noreferrer">Discord</a>
+      <a href="mailto:privacy@makoclient.com">Contact privacy</a>
+    </nav>
+  </div>
+  <div class="foot-bar">
+    <div class="foot-legal">
+      <p>© 2026 Mako Client · Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+      <a class="foot-up" href="#content">Back to top ↑</a>
+    </div>
+  </div>
+</footer>
+<script src="world.js"></script>
+<script src="world-bg.js"></script>
+</body>
+</html>

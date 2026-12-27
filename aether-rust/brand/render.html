@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mako render</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #02060f; overflow: hidden; }
+  #stage { position: relative; }
+  canvas { display: block; image-rendering: pixelated; }
+  @font-face { font-family: "Poppins"; font-weight: 600; src: url("../web/assets/fonts/poppins-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Poppins"; font-weight: 400; src: url("../web/assets/fonts/poppins-latin-400-normal.woff2") format("woff2"); }
+  #tag { position: absolute; left: 0; right: 0; text-align: center; font-family: "Poppins", sans-serif; font-weight: 400; color: #b9c9dc; text-shadow: 0 2px 12px rgba(2, 6, 15, 0.9); }
+  #tag strong { color: #eef4fa; font-weight: 600; }
+  #tag small { display: block; margin-top: 0.55em; font-size: 0.62em; letter-spacing: 0.08em; color: #5aa2ff; font-weight: 600; }
+  #mark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); white-space: nowrap; line-height: 1; filter: drop-shadow(0 0 24px rgba(7, 114, 254, 0.45)); }
+  #mark img { display: block; }
+  #mark.row img { display: inline; }
+  #mark span { font-family: "Poppins", sans-serif; font-weight: 600; color: #0772fe; letter-spacing: -0.01em; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas><div id="mark"></div><div id="tag"></div></div>
+<script src="../web/scene.js"></script>
+<script>
+  const q = new URLSearchParams(location.search);
+  const W = +q.get("w") || 1920;
+  const H = +q.get("h") || 1080;
+  const PX = +q.get("px") || 5;
+  const SEED = +q.get("seed") || 7;
+  const LOGO = q.get("logo") || "none";
+  const LOGO_W = +q.get("lw") || 0.36;
+  const LOGO_Y = q.has("ly") ? +q.get("ly") : 0.5;
+  // Optional text under the logo: `tag` (a **bold** part allowed), `tag2` (small line), `ty` (top, 0..1), `ts` (size, x width).
+  const TAG = q.get("tag");
+  const TAG2 = q.get("tag2");
+  const TAG_Y = q.has("ty") ? +q.get("ty") : 0.62;
+  const TAG_S = +q.get("ts") || 0.034;
+
+  const aw = Math.ceil(W / PX);
+  const ah = Math.ceil(H / PX);
+  const low = document.createElement("canvas");
+  low.width = aw;
+  low.height = ah;
+  const lctx = low.getContext("2d");
+  const opts = {};
+  if (q.has("hz")) opts.horizon = +q.get("hz");
+  if (q.has("mx")) opts.moonX = +q.get("mx");
+  if (q.has("my")) opts.moonY = +q.get("my");
+  if (q.has("fx")) opts.finX = +q.get("fx");
+  const scene = MakoScene.build(aw, ah, SEED, opts);
+  if (q.has("clear")) {
+    const [x0, y0, x1, y1] = q.get("clear").split(",").map(Number);
+    scene.stars = scene.stars.filter((s) => s.x < x0 * aw || s.x > x1 * aw || s.y < y0 * ah || s.y > y1 * ah);
+  }
+  MakoScene.draw(lctx, scene, 3);
+
+  const c = document.getElementById("c");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(low, 0, 0, aw * PX, ah * PX);
+
+  if (LOGO !== "none") {
+    const mark = document.getElementById("mark");
+    mark.style.top = LOGO_Y * 100 + "%";
+    const img = document.createElement("img");
+    if (LOGO === "shark") {
+      img.src = "logo/mako-shark.svg";
+      img.style.width = Math.round(W * LOGO_W) + "px";
+      mark.appendChild(img);
+    } else {
+      const lh = Math.round((W * LOGO_W) / 6);
+      mark.className = "row";
+      mark.style.fontSize = Math.round(lh * 0.71) + "px";
+      img.src = "logo/mako-logo-on-dark.svg";
+      img.style.height = lh + "px";
+      img.style.verticalAlign = Math.round(lh * -0.246) + "px";
+      const sub = document.createElement("span");
+      sub.textContent = "client";
+      sub.style.marginLeft = Math.round(lh * 0.16) + "px";
+      mark.append(img, sub);
+    }
+  }
+
+  if (TAG) {
+    const tag = document.getElementById("tag");
+    tag.style.top = TAG_Y * 100 + "%";
+    tag.style.fontSize = Math.round(W * TAG_S) + "px";
+    const parts = TAG.split("**");
+    parts.forEach((text, i) => tag.append(i % 2 ? Object.assign(document.createElement("strong"), { textContent: text }) : text));
+    if (TAG2) tag.append(Object.assign(document.createElement("small"), { textContent: TAG2 }));
+  }
+</script>
+</body>
+</html>

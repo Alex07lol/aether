@@ -1,0 +1,24 @@
+{
+  "name": "mako-updates",
+  "compatibility_date": "2026-11-01",
+  "main": "worker.js",
+  "assets": {
+    "directory": "../../.local/updates-site",
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "run_worker_first": ["/cosmetics/*"]
+  },
+  "r2_buckets": [
+    {
+      "binding": "COSMETICS",
+      "bucket_name": "mako-cosmetics"
+    }
+  ],
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "updates.makoclient.com",
+      "custom_domain": true
+    }
+  ]
+}

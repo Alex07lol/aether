@@ -1,0 +1,353 @@
+name: Anticheat
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths:
+      - 'crates/mako-client/src/app.rs'
+      - 'crates/mako-client/src/net.rs'
+      - 'crates/mako-client/src/sim.rs'
+      - 'crates/mako-client/src/headless.rs'
+      - 'crates/mako-client/src/input.rs'
+      - 'crates/mako-client/src/bot.rs'
+      - 'crates/mako-client/src/bot/**'
+      - 'crates/mako-client-survival/**'
+      - 'crates/mako-client-base/**'
+      - 'crates/mako-client/src/containers.rs'
+      - 'crates/mako-protocol/**'
+      - 'crates/mako-physics/**'
+      - 'crates/mako-world/**'
+      - 'crates/mako-physics-v774/**'
+      - 'crates/mako-world-v774/**'
+      - 'crates/mako-client-v774/src/**'
+      - 'tools/anticheat-1211/**'
+      - 'crates/mako-inventory/**'
+      - 'tools/anticheat/**'
+      - 'tools/anticheat-test.sh'
+      - 'tools/anticheat-shard.sh'
+      - 'tools/anticheat-merge.sh'
+      - 'tools/anticheat-guard.sh'
+      - 'tools/grim-server.sh'
+      - 'tools/grim-report.sh'
+      - '.github/workflows/anticheat.yml'
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: 'Minecraft versions to run'
+        type: choice
+        options: ['both', '1.8.9', '1.21.11']
+        default: 'both'
+      scenarios:
+        description: 'Comma separated scenarios (empty = all)'
+        required: false
+        default: ''
+      repeat_hit_stand:
+        description: 'Extra hit-stand runs'
+        required: false
+        default: '10'
+      grim_channel:
+        description: 'GrimAC channel: release or alpha'
+        required: false
+        default: 'release'
+      scenarios_1211:
+        description: 'Comma separated 1.21.11 scenarios (empty = all)'
+        required: false
+        default: ''
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && format('grim-dispatch-{0}', github.run_id) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'anticheat' && github.event.label.name != 'anticheat-1211') && format('grim-ignore-{0}', github.run_id) || format('grim-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  build:
+    name: build-client
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'anticheat') && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.versions != '1.21.11') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'anticheat-1211') && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.versions != '1.8.9') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: System libraries
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: grim
+      - name: Build the client once for every shard
+        run: |
+          cargo build -q -p mako-client
+          mkdir -p client-bin
+          cp "${CARGO_TARGET_DIR:-target}/debug/mako-client" client-bin/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mako-client-debug
+          path: client-bin/mako-client
+          retention-days: 1
+          overwrite: true
+          compression-level: 1
+
+  grim-shard:
+    name: grim-shard (${{ matrix.shard }})
+    needs: build
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'anticheat') && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.versions != '1.21.11') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scenarios of this shard
+        id: list
+        env:
+          SCENARIOS: ${{ inputs.scenarios }}
+          REPEAT: ${{ inputs.repeat_hit_stand || '10' }}
+        run: |
+          if [ -n "$SCENARIOS" ]; then
+            list="$SCENARIOS"
+          else
+            list="idle,walk,sprint,sprint-jump,strafe-circle,sneak-edge,stairs,jump-spam,swing"
+            for f in tools/anticheat/scenarios/*.route; do list="$list,$(basename "$f" .route)"; done
+          fi
+          for _ in $(seq 1 "$REPEAT"); do list="$list,hit-stand"; done
+          slice="$(bash tools/anticheat-shard.sh --list "$list" --shards 6 --index "${{ matrix.shard }}" --weights tools/anticheat/shard-weights.txt)"
+          echo "scenarios=$slice" >> "$GITHUB_OUTPUT"
+          echo "shard ${{ matrix.shard }} of 6: $slice"
+      - name: System libraries
+        if: steps.list.outputs.scenarios != ''
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev pkg-config
+      - uses: actions/setup-java@v5
+        if: steps.list.outputs.scenarios != ''
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v8
+        if: steps.list.outputs.scenarios != ''
+        with:
+          name: mako-client-debug
+          path: client-bin
+      - name: Run against Grim
+        if: steps.list.outputs.scenarios != ''
+        id: run
+        env:
+          GRIM_CHANNEL: ${{ inputs.grim_channel || 'release' }}
+          MAKO_ACCEPT_EULA: '1'
+          MAKO_TICK_TRACE: '1'
+          MAKO_CLIENT_BIN: ${{ github.workspace }}/client-bin/mako-client
+          MAKO_ANTICHEAT_ROWS: ${{ github.workspace }}/shard/rows.txt
+        run: |
+          chmod +x client-bin/mako-client
+          mkdir -p shard
+          set +e
+          bash tools/anticheat-test.sh --scenarios "${{ steps.list.outputs.scenarios }}" --grim-channel "$GRIM_CHANNEL" 2>&1 | tee shard/anticheat.txt
+          echo "${PIPESTATUS[0]}" > shard/exit-code
+      - name: Grim server log
+        if: always() && steps.list.outputs.scenarios != ''
+        run: |
+          tail -n 80 .local/grim-server/logs/latest.log 2>/dev/null || ls -la .local/grim-server 2>/dev/null || true
+          tail -n 40 .local/grim-server/console.log 2>/dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.list.outputs.scenarios != ''
+        with:
+          name: grim-189-runs-${{ matrix.shard }}
+          path: .local/grim-server/runs/
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.list.outputs.scenarios != ''
+        with:
+          name: grim-189-result-${{ matrix.shard }}
+          path: shard/
+          retention-days: 7
+          overwrite: true
+      - name: Fail on flags or client errors
+        if: steps.list.outputs.scenarios != ''
+        run: exit "$(cat shard/exit-code)"
+
+  grim:
+    name: grim
+    needs: grim-shard
+    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'anticheat') && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.versions != '1.21.11')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: grim-189-result-*
+          path: results
+      - name: Merge the shard results
+        id: merge
+        run: |
+          set +e
+          bash tools/anticheat-merge.sh --title '## Grim anticheat run' --out summary.md results/*/
+          code=$?
+          # A shard without a result is only fine when it had nothing to run (custom scenarios).
+          if [ "$code" = 3 ] && [ "${{ needs.grim-shard.result }}" = success ]; then
+            code=0
+            for d in results/*/; do [ -f "$d/exit-code" ] || continue; c=$(cat "$d/exit-code"); [ "$c" -gt "$code" ] && code=$c; done
+          fi
+          if [ "${{ needs.grim-shard.result }}" != success ] && [ "$code" = 0 ]; then code=3; fi
+          if [ "$code" = 3 ]; then printf '\nA shard job failed before it produced a result: %s\n' "${{ needs.grim-shard.result }}" >> summary.md; fi
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Comment on the PR
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body-file summary.md
+      - name: Fail on any Grim flag, client error or failed shard
+        run: exit "${{ steps.merge.outputs.code }}"
+
+  grim-1211-shard:
+    name: grim-1211-shard (${{ matrix.shard }})
+    needs: build
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'anticheat-1211') && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.versions != '1.8.9') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scenarios of this shard
+        id: list
+        env:
+          SCENARIOS: ${{ inputs.scenarios_1211 }}
+        run: |
+          list="$SCENARIOS"
+          if [ -z "$list" ]; then
+            list=""
+            for f in tools/anticheat-1211/scenarios/*.route; do list="$list,$(basename "$f" .route)"; done
+            list="${list#,}"
+          fi
+          slice="$(bash tools/anticheat-shard.sh --list "$list" --shards 6 --index "${{ matrix.shard }}" --weights tools/anticheat-1211/shard-weights.txt)"
+          echo "scenarios=$slice" >> "$GITHUB_OUTPUT"
+          echo "shard ${{ matrix.shard }} of 6: $slice"
+      - name: System libraries
+        if: steps.list.outputs.scenarios != ''
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev pkg-config
+      - uses: actions/setup-java@v5
+        if: steps.list.outputs.scenarios != ''
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Cache Mojang data reports
+        if: steps.list.outputs.scenarios != ''
+        uses: actions/cache@v6
+        with:
+          path: .local/grim-server/minecraft
+          key: mc-reports-1.21.11
+      - uses: actions/download-artifact@v8
+        if: steps.list.outputs.scenarios != ''
+        with:
+          name: mako-client-debug
+          path: client-bin
+      - name: Run against Grim
+        if: steps.list.outputs.scenarios != ''
+        id: run
+        env:
+          GRIM_CHANNEL: ${{ inputs.grim_channel || 'release' }}
+          MAKO_ACCEPT_EULA: '1'
+          MAKO_TICK_TRACE: '1'
+          MAKO_CLIENT_BIN: ${{ github.workspace }}/client-bin/mako-client
+          MAKO_ANTICHEAT_ROWS: ${{ github.workspace }}/shard/rows.txt
+        run: |
+          chmod +x client-bin/mako-client
+          mkdir -p shard
+          set +e
+          bash tools/anticheat-test.sh --mc-version 1.21.11 --scenarios "${{ steps.list.outputs.scenarios }}" --grim-channel "$GRIM_CHANNEL" 2>&1 | tee shard/anticheat.txt
+          echo "${PIPESTATUS[0]}" > shard/exit-code
+      - name: Grim server log
+        if: always() && steps.list.outputs.scenarios != ''
+        run: |
+          tail -n 80 .local/grim-server/logs/latest.log 2>/dev/null || ls -la .local/grim-server 2>/dev/null || true
+          tail -n 40 .local/grim-server/console.log 2>/dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.list.outputs.scenarios != ''
+        with:
+          name: grim-1211-runs-${{ matrix.shard }}
+          path: .local/grim-server/runs/
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.list.outputs.scenarios != ''
+        with:
+          name: grim-1211-result-${{ matrix.shard }}
+          path: shard/
+          retention-days: 7
+          overwrite: true
+      - name: Fail on flags or client errors
+        if: steps.list.outputs.scenarios != ''
+        run: exit "$(cat shard/exit-code)"
+
+  grim-1211:
+    name: grim-1211
+    needs: grim-1211-shard
+    if: ${{ !cancelled() && ((github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'anticheat-1211') && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.versions != '1.8.9')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: grim-1211-result-*
+          path: results
+      - name: Merge the shard results
+        id: merge
+        run: |
+          set +e
+          bash tools/anticheat-merge.sh --title '## Grim anticheat run, 1.21.11' --out summary.md results/*/
+          code=$?
+          # A shard without a result is only fine when it had nothing to run (custom scenarios).
+          if [ "$code" = 3 ] && [ "${{ needs.grim-1211-shard.result }}" = success ]; then
+            code=0
+            for d in results/*/; do [ -f "$d/exit-code" ] || continue; c=$(cat "$d/exit-code"); [ "$c" -gt "$code" ] && code=$c; done
+          fi
+          if [ "${{ needs.grim-1211-shard.result }}" != success ] && [ "$code" = 0 ]; then code=3; fi
+          if [ "$code" = 3 ]; then printf '\nA shard job failed before it produced a result: %s\n' "${{ needs.grim-1211-shard.result }}" >> summary.md; fi
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Comment on the PR
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body-file summary.md
+      - name: Fail on any Grim flag, client error or failed shard
+        run: exit "${{ steps.merge.outputs.code }}"
+
+  grim-guard:
+    name: grim-189-before-merge
+    needs: grim
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require a passing 1.8.9 Grim run for the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GRIM_RESULT: ${{ needs.grim.result }}
+        run: bash tools/anticheat-guard.sh

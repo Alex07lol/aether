@@ -1,0 +1,64 @@
+{
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 40.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    16
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "time set 13000",
+    "difficulty peaceful",
+    "gamerule advance_time false",
+    "fill -3 4 -3 4 6 5 air"
+   ]
+  },
+  {
+   "tick": 2,
+   "commands": [
+    "tp @p 0.5 4.0 0.5 0 40",
+    "setblock 0 4 1 minecraft:red_bed[facing=east,part=foot]",
+    "setblock 1 4 1 minecraft:red_bed[facing=east,part=head]"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 8,
+   "keys": ""
+  },
+  {
+   "ticks": 6,
+   "keys": ""
+  },
+  {
+   "ticks": 4,
+   "keys": "U"
+  },
+  {
+   "ticks": 50,
+   "keys": ""
+  }
+ ],
+ "name": "east_first",
+ "camera_pos": true,
+ "camera_eye": true
+}
