@@ -50,7 +50,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new ToggleSprintModule());
         AbstractModule.registerModule(new ToggleSneakModule());
         AbstractModule.registerModule(new SnaplookModule());
-        AbstractModule.registerModule(new ZoomModule());
+        enableDefault(new ZoomModule());
         AbstractModule.registerModule(new FreelookModule());
         AbstractModule.registerModule(new BlockOverlayModule());
         AbstractModule.registerModule(new RawInputModule());
@@ -225,8 +225,8 @@ public final class AetherFabricClient implements ClientModInitializer {
             int key = module.keybind();
             if (key != Keyboard.KEY_NONE && KeyState.pressed(key)) {
                 String id = module.metadata().id();
-                // Freelook and Snaplook use their key as a hold key while enabled in the GUI.
-                if ("freelook".equals(id) || "snaplook".equals(id)) {
+                // Freelook, Snaplook, and Zoom use their key as a hold key while enabled in the GUI.
+                if ("freelook".equals(id) || "snaplook".equals(id) || "zoom".equals(id)) {
                     continue;
                 }
                 module.toggle();

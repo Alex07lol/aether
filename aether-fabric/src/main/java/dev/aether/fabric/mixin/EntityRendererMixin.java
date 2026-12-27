@@ -163,17 +163,21 @@ public abstract class EntityRendererMixin {
     @Inject(method = "getFOVModifier", at = @At("RETURN"), cancellable = true, require = 1)
     private void aether$zoomFov(float partialTicks, boolean useFovSetting,
                                 CallbackInfoReturnable<Float> info) {
+        if (!useFovSetting) {
+            return;
+        }
         AbstractModule module = AetherModuleEffects.setting(ZoomModule.ID);
         if (module == null) {
             return;
         }
         float base = info.getReturnValue();
-        boolean on = module.isEnabled() && Minecraft.getMinecraft().thePlayer != null;
+        Minecraft mc = Minecraft.getMinecraft();
+        boolean on = mc.thePlayer != null && ZoomModule.isHoldingKey(mc, module);
         if (!on && !aether$zooming) {
             SmoothFov.snap(base);
             return;
         }
-        float zoom = on ? module.intValue("zoomPercent", 30) / 100.0F : 1.0F;
+        float zoom = on ? module.intValue("zoomPercent", 55) / 100.0F : 1.0F;
         int easeMs = module.boolValue("smooth", true) ? module.intValue("easeMs", 150) : 0;
         float value = SmoothFov.ease(base * zoom, easeMs);
         if (!on && Math.abs(value - base) < 0.002F) {

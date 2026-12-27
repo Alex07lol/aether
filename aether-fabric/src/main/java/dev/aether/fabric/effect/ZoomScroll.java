@@ -22,10 +22,11 @@ public final class ZoomScroll {
         AbstractModule module = AbstractModule.getModule(ZoomModule.ID);
         Minecraft mc = Minecraft.getMinecraft();
         if (module == null || !module.isEnabled() || mc == null || mc.thePlayer == null
-            || mc.currentScreen != null || !module.boolValue("scrollZoom", true)) {
+            || mc.currentScreen != null || !module.boolValue("scrollZoom", true)
+            || !ZoomModule.isHoldingKey(mc, module)) {
             return false;
         }
-        int current = module.intValue("zoomPercent", 30);
+        int current = module.intValue("zoomPercent", 55);
         int min = Math.max(5, Math.min(100, module.intValue("minZoom", 15)));
         int max = Math.max(min, Math.min(100, module.intValue("maxZoom", 90)));
         int step = Math.max(1, module.intValue("scrollStep", 5));

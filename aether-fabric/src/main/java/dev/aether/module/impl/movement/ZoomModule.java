@@ -25,7 +25,7 @@ public class ZoomModule extends AbstractModule {
             .description("Zoom in on the game world")
             .build());
 
-        addNumber("zoomPercent", "Zoom Level", 30, 5, 100, 5)
+        addNumber("zoomPercent", "Zoom Level", 55, 5, 100, 5)
             .description("Field of view while zoom is enabled, as a percentage");
         addBool("scrollZoom", "Scroll To Zoom", true)
             .description("Use the mouse wheel to change the zoom level while zoomed");
@@ -39,6 +39,12 @@ public class ZoomModule extends AbstractModule {
             .description("Ease the field of view instead of snapping it");
         addNumber("easeMs", "Ease Time (ms)", 150, 20, 500, 10)
             .description("Time to close most of the field of view change in milliseconds");
-        addKeybind("keybind", "Keybind", Keyboard.KEY_N);
+        addKeybind("keybind", "Keybind", Keyboard.KEY_C);
+    }
+
+    public static boolean isHoldingKey(net.minecraft.client.Minecraft mc, AbstractModule module) {
+        if (mc == null || mc.currentScreen != null || module == null || !module.isEnabled()) return false;
+        int key = module.keybind();
+        return key > Keyboard.KEY_NONE && Keyboard.isCreated() && Keyboard.isKeyDown(key);
     }
 }
