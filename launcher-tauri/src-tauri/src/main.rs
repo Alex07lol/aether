@@ -15,7 +15,8 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use zip::ZipArchive;
 
-const CLIENT_VERSION: &str = "2.2.5";
+mod native;
+const CLIENT_VERSION: &str = "2.2.6";
 const CLIENT_ASSET_NAME: &str = "AetherClient-win64.zip";
 const CLIENT_SHA_FILE: &str = ".aether-client-sha256";
 const DEFAULT_CLIENT_URL: &str =
@@ -637,7 +638,9 @@ fn load_settings(game_dir: &Path) -> LauncherSettings {
         "opengl"
     }
     .into();
-    settings.version_id = "1.8.9-fabric".into();
+    if settings.version_id != native::VERSION || !native::installed() {
+        settings.version_id = "1.8.9-fabric".into();
+    }
     settings
 }
 
@@ -693,7 +696,11 @@ fn get_launcher_state(state: State<'_, AppState>) -> Result<LauncherState, Strin
         .map(|runtime| runtime.label.clone())
         .unwrap_or_default();
     let servers = read_servers(&game_dir.join("servers.dat")).unwrap_or_default();
-    let problems = install_problems(game_dir);
+    let problems = if settings.version_id == native::VERSION {
+        vec![]
+    } else {
+        install_problems(game_dir)
+    };
     let game_running = {
         let mut child_guard = state
             .child
@@ -718,6 +725,10 @@ fn get_launcher_state(state: State<'_, AppState>) -> Result<LauncherState, Strin
             id: "1.8.9-fabric".into(),
             label: "Minecraft 1.8.9 · Fabric".into(),
             installed: true,
+        }, GameVersion {
+            id: native::VERSION.into(),
+            label: "Minecraft 1.8.9 · Rust".into(),
+            installed: native::installed(),
         }],
         servers,
         mod_count: jar_count(&game_dir.join("mods")),
@@ -735,7 +746,9 @@ fn save_settings(state: State<'_, AppState>, mut settings: LauncherSettings) -> 
     settings.width = settings.width.clamp(640, 7680);
     settings.height = settings.height.clamp(480, 4320);
     settings.username = clean_username(&settings.username);
-    settings.version_id = "1.8.9-fabric".into();
+    if settings.version_id != native::VERSION || !native::installed() {
+        settings.version_id = "1.8.9-fabric".into();
+    }
     settings.renderer = if settings.renderer == "vulkan" {
         "vulkan"
     } else {
@@ -753,6 +766,10 @@ fn launch_game(
     version_id: String,
     server_host: Option<String>,
 ) -> Result<(), String> {
+    settings.version_id = version_id.clone();
+    if version_id == native::VERSION {
+        return native::launch(&state, settings, server_host);
+    }
     if version_id != "1.8.9-fabric" {
         return Err("That game version is not installed yet.".into());
     }
@@ -821,11 +838,40 @@ fn launch_game(
     select_renderer(&state.game_dir, &settings.renderer)?;
     save_settings_file(&state.game_dir, &settings)?;
     let game_dir = &state.game_dir;
-    let mut command = Command::new(&runtime.path);
+    let java_bin = {
+        let p = PathBuf::from(&runtime.path);
+        let javaw = p.with_file_name("javaw.exe");
+        if cfg!(windows) && javaw.is_file() {
+            javaw
+        } else {
+            p
+        }
+    };
+    let mut command = Command::new(&java_bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW (0x08000000) | ABOVE_NORMAL_PRIORITY_CLASS (0x00008000)
+        command.creation_flags(0x08000000 | 0x00008000);
+    }
     command
         .current_dir(game_dir)
         .arg(format!("-Xms{}M", settings.heap_mb.min(1024).max(256)))
-        .arg(format!("-Xmx{}M", settings.heap_mb));
+        .arg(format!("-Xmx{}M", settings.heap_mb))
+        .args([
+            "-XX:+UseG1GC",
+            "-XX:+UnlockExperimentalVMOptions",
+            "-XX:MaxGCPauseMillis=10",
+            "-XX:+ParallelRefProcEnabled",
+            "-XX:G1NewSizePercent=20",
+            "-XX:G1ReservePercent=20",
+            "-XX:InitiatingHeapOccupancyPercent=15",
+            "-XX:+DisableExplicitGC",
+            "-XX:+PerfDisableSharedMem",
+            "-XX:+AlwaysPreTouch",
+            "-Dfml.ignoreInvalidMinecraftCertificates=true",
+            "-Dfml.ignorePatchDiscrepancies=true",
+        ]);
     if cfg!(windows) {
         command.arg("--enable-native-access=ALL-UNNAMED");
     }

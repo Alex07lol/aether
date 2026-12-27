@@ -29,6 +29,7 @@ import dev.aether.module.impl.performance.LazyChunkLoadingModule;
 import dev.aether.module.impl.performance.LeafCullingModule;
 import dev.aether.module.impl.performance.ModelMemoryModule;
 import dev.aether.module.impl.performance.ParticleCullModule;
+import dev.aether.module.impl.performance.PriorityBoostModule;
 import dev.aether.module.impl.performance.RenderRegionsModule;
 import dev.aether.module.impl.performance.SmartAnimationsModule;
 import dev.aether.module.impl.performance.SmoothFpsModule;
@@ -61,10 +62,11 @@ public final class GuiAetherVideoSettings extends GuiScreen {
     };
 
     private static final int DONE = 200;
-    private static final int ALL_ON = 2;
-    private static final int ALL_OFF = 3;
-    private static final int OPTIMAL_PRESET = 4;
-    private static final int PAGE_BASE = 100;
+    private static final int ALL_ON = 202;
+    private static final int ALL_OFF = 203;
+    private static final int OPTIMAL_PRESET = 204;
+    private static final int PAGE_BASE = 300;
+    private static final int CELL_BASE = 1000;
 
     private static final int LEFT = 155;
     private static final int COLUMN = 160;
@@ -200,7 +202,7 @@ public final class GuiAetherVideoSettings extends GuiScreen {
             v -> Math.round(v) == 0 ? "OFF" : String.valueOf(Math.round(v)),
             "Smooths distant textures. 0 is sharpest and fastest.");
         AbstractModule quality = AbstractModule.getModule(TextureQualityModule.ID);
-        TipButton aniso = new TipButton(cells.size(), "",
+        TipButton aniso = new TipButton(CELL_BASE + cells.size(), "",
             "Keeps ground textures sharp at shallow angles. Requires Mipmap Levels > 0.", () -> {
             if (quality == null || !AtlasAnisotropy.isSupported()) return;
             int max = Math.min(16, Math.max(1, AtlasAnisotropy.maxSupported()));
@@ -300,6 +302,11 @@ public final class GuiAetherVideoSettings extends GuiScreen {
             "Uses lighter rain and snow rendering.");
         addModuleSetting(FpsOptimizerModule.ID, "unfocusedFpsCap", "Unfocused FPS Cap",
             "Caps FPS while the game window is in the background.");
+        TipButton prio = addModuleToggle(PriorityBoostModule.ID, "Priority Boost",
+            "Raises Windows process and thread priority to Above Normal to reduce background stutter.");
+        if (prio != null && !dev.aether.fabric.performance.WindowsPriorityBoost.isSupported()) {
+            prio.enabled = false;
+        }
     }
 
     private void buildAnimationsPage() {
@@ -312,7 +319,7 @@ public final class GuiAetherVideoSettings extends GuiScreen {
         addModuleSetting(TextureAnimationsModule.ID, "other", "Other Sprites", "Animates other block and item sprites.");
         AbstractModule anims = AbstractModule.getModule(TextureAnimationsModule.ID);
         if (anims != null) {
-            TipButton rateBtn = new TipButton(cells.size(), "",
+            TipButton rateBtn = new TipButton(CELL_BASE + cells.size(), "",
                 "Controls animated texture update rate (20Hz, 10Hz, or 5Hz).", () -> {
                 int cur = anims.intValue("tickInterval", 1);
                 int next = cur <= 1 ? 2 : (cur == 2 ? 4 : 1);
@@ -354,7 +361,7 @@ public final class GuiAetherVideoSettings extends GuiScreen {
     }
 
     private void addToggle(String name, java.util.function.Supplier<String> valFn, Runnable onClick, String tip) {
-        TipButton b = new TipButton(cells.size(), "", tip, onClick);
+        TipButton b = new TipButton(CELL_BASE + cells.size(), "", tip, onClick);
         b.labelFn = () -> name + ": " + valFn.get();
         b.displayString = b.labelFn.get();
         cells.add(b);
@@ -363,7 +370,7 @@ public final class GuiAetherVideoSettings extends GuiScreen {
     private TipButton addModuleToggle(String id, String name, String tip) {
         AbstractModule mod = AbstractModule.getModule(id);
         if (mod == null) return null;
-        TipButton b = new TipButton(cells.size(), "", tip, () -> {
+        TipButton b = new TipButton(CELL_BASE + cells.size(), "", tip, () -> {
             mod.toggle();
             FabricModuleConfig.changed();
         });
@@ -376,7 +383,7 @@ public final class GuiAetherVideoSettings extends GuiScreen {
     private void addModuleSetting(String id, String key, String name, String tip) {
         AbstractModule mod = AbstractModule.getModule(id);
         if (mod == null) return;
-        TipButton b = new TipButton(cells.size(), "", tip, () -> {
+        TipButton b = new TipButton(CELL_BASE + cells.size(), "", tip, () -> {
             mod.setBoolValue(key, !mod.boolValue(key, true));
             FabricModuleConfig.changed();
         });
@@ -388,7 +395,7 @@ public final class GuiAetherVideoSettings extends GuiScreen {
     private void addChoice(String id, String key, String name, String[] choices, String tip) {
         AbstractModule mod = AbstractModule.getModule(id);
         if (mod == null) return;
-        TipButton b = new TipButton(cells.size(), "", tip, () -> {
+        TipButton b = new TipButton(CELL_BASE + cells.size(), "", tip, () -> {
             String cur = mod.stringValue(key, choices[0]);
             int idx = Arrays.asList(choices).indexOf(cur);
             String next = choices[(idx + 1) % choices.length];
@@ -410,7 +417,7 @@ public final class GuiAetherVideoSettings extends GuiScreen {
                            java.util.function.Consumer<Float> setter,
                            java.util.function.Function<Float, String> fmt,
                            String tip) {
-        cells.add(new SliderButton(cells.size(), name, min, max, step, getter, setter, fmt, tip));
+        cells.add(new SliderButton(CELL_BASE + cells.size(), name, min, max, step, getter, setter, fmt, tip));
     }
 
     private int top() { return Math.max(height / 6 - 12, 27); }
@@ -473,10 +480,8 @@ public final class GuiAetherVideoSettings extends GuiScreen {
         }
         if (button instanceof TipButton) {
             final TipButton tb = (TipButton) button;
-            pending = () -> {
-                if (tb.onClick != null) tb.onClick.run();
-                if (tb.labelFn != null) tb.displayString = tb.labelFn.get();
-            };
+            if (tb.onClick != null) tb.onClick.run();
+            if (tb.labelFn != null) tb.displayString = tb.labelFn.get();
         }
     }
 

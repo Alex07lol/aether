@@ -39,6 +39,8 @@ public abstract class MinecraftMixin {
 
     private static boolean tickLogged;
     private static Boolean lastFastRender;
+    private static AbstractModule cachedFastRender;
+    private static AbstractModule cachedSmoothFps;
 
     @ModifyVariable(method = "displayGuiScreen", at = @At("HEAD"), argsOnly = true, require = 0)
     private GuiScreen aether$replaceVideoSettings(GuiScreen screen) {
@@ -68,7 +70,8 @@ public abstract class MinecraftMixin {
     private void aether$recordFrameDiagnostics(CallbackInfo ci) {
         PerfDiagnostics.recordFrame();
         dev.aether.module.impl.hud.TelemetryHudModule.recordFrameSample();
-        AbstractModule fastRender = AbstractModule.getModule(FastRenderModule.ID);
+        AbstractModule fastRender = cachedFastRender;
+        if (fastRender == null) fastRender = cachedFastRender = AbstractModule.getModule(FastRenderModule.ID);
         boolean frOn = fastRender != null && fastRender.isEnabled();
         if (lastFastRender == null || lastFastRender.booleanValue() != frOn) {
             lastFastRender = Boolean.valueOf(frOn);
@@ -76,7 +79,8 @@ public abstract class MinecraftMixin {
             GL11.glHint(GL11.GL_PERSPECTIVE_CORRECTION_HINT, hint);
             GL11.glHint(org.lwjgl.opengl.GL14.GL_GENERATE_MIPMAP_HINT, hint);
         }
-        AbstractModule smooth = AbstractModule.getModule(SmoothFpsModule.ID);
+        AbstractModule smooth = cachedSmoothFps;
+        if (smooth == null) smooth = cachedSmoothFps = AbstractModule.getModule(SmoothFpsModule.ID);
         if (smooth != null && smooth.isEnabled()
             && !dev.aether.fabric.studio.StudioExporter.instance().isExporting()) {
             GL11.glFlush();

@@ -31,25 +31,37 @@ public final class NameTagRenderer {
     private static final float VANILLA_SCALE = 0.016666668F * 1.6F;
     private static final Set<Entity> DRAWN =
         Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+    private static AbstractModule cachedModule;
 
     private NameTagRenderer() {
     }
 
+    private static AbstractModule module() {
+        AbstractModule m = cachedModule;
+        if (m == null) {
+            m = AbstractModule.getModule(NameTagModule.ID);
+            cachedModule = m;
+        }
+        return m;
+    }
+
     /** Called at the start of every world render pass. */
     public static void beginFrame() {
-        DRAWN.clear();
+        if (!DRAWN.isEmpty()) DRAWN.clear();
     }
 
     /** Called by RenderManagerMixin after Entity Culling allowed the entity through. */
     public static void markRendered(Entity entity) {
-        if (entity != null) {
+        if (entity == null) return;
+        AbstractModule m = module();
+        if (m != null && m.isEnabled()) {
             DRAWN.add(entity);
         }
     }
 
     /** True when the module is enabled and replacing vanilla labels with its own style. */
     public static boolean shouldReplace(Entity entity) {
-        AbstractModule module = AbstractModule.getModule(NameTagModule.ID);
+        AbstractModule module = module();
         if (module == null || !module.isEnabled() || !module.boolValue("show", true)) {
             return false;
         }
@@ -65,7 +77,7 @@ public final class NameTagRenderer {
     }
 
     public static void render(Minecraft mc, float partialTicks) {
-        AbstractModule module = AbstractModule.getModule(NameTagModule.ID);
+        AbstractModule module = module();
         if (module == null || !module.isEnabled() || !module.boolValue("show", true)
             || mc == null || mc.theWorld == null || mc.thePlayer == null
             || mc.fontRendererObj == null) {

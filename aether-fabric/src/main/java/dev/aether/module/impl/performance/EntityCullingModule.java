@@ -71,9 +71,14 @@ public class EntityCullingModule extends AbstractModule {
      * @return true when the module or FPS Optimizer culling is on and the entity is outside the
      *     view cone or beyond its category limit
      */
+    private static AbstractModule cachedSelf;
+    private static AbstractModule cachedOptimizer;
+
     public static boolean shouldCull(Entity entity, Entity viewer) {
-        AbstractModule module = AbstractModule.getModule(ID);
-        AbstractModule optimizer = AbstractModule.getModule(FpsOptimizerModule.ID);
+        AbstractModule module = cachedSelf;
+        if (module == null) module = cachedSelf = AbstractModule.getModule(ID);
+        AbstractModule optimizer = cachedOptimizer;
+        if (optimizer == null) optimizer = cachedOptimizer = AbstractModule.getModule(FpsOptimizerModule.ID);
         boolean direct = module != null && module.isEnabled();
         boolean optimized = optimizer != null && optimizer.isEnabled()
             && optimizer.boolValue("entityCulling", true);

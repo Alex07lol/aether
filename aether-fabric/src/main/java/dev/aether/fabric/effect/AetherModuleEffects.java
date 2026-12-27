@@ -49,6 +49,9 @@ public final class AetherModuleEffects {
         syncStudioReplay(mc, allowMovement);
         ReplaySession.instance().tick(mc);
         ReplayPlayer.instance().tick();
+        dev.aether.fabric.service.DiscordIpcClient.instance().tick(mc);
+        dev.aether.fabric.performance.WindowsPriorityBoost.sync(
+            enabled(dev.aether.module.impl.performance.PriorityBoostModule.ID));
     }
 
     private static void syncStudioReplay(Minecraft mc, boolean allowMovement) {

@@ -27,6 +27,8 @@ public final class HitboxRenderer {
     private static final int SRC_ALPHA = 770;
     private static final int ONE_MINUS_SRC_ALPHA = 771;
 
+    private static AbstractModule cachedModule;
+
     private HitboxRenderer() {
     }
 
@@ -34,7 +36,11 @@ public final class HitboxRenderer {
         if (!(entity instanceof EntityLivingBase)) {
             return;
         }
-        AbstractModule module = AbstractModule.getModule(HitboxModule.ID);
+        AbstractModule module = cachedModule;
+        if (module == null) {
+            module = AbstractModule.getModule(HitboxModule.ID);
+            cachedModule = module;
+        }
         if (module == null || !module.isEnabled()) {
             return;
         }

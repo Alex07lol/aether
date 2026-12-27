@@ -47,6 +47,8 @@ public abstract class RenderGlobalMixin {
     @Shadow private int cloudTickCounter;
 
     private static ResourceLocation aether$transparent;
+    private static AbstractModule aether$cachedBudget;
+    private static AbstractModule aether$cachedLazy;
     @Unique private long aether$chunkStartNs;
     @Unique private boolean aether$chunkCapped;
 
@@ -54,8 +56,10 @@ public abstract class RenderGlobalMixin {
     @ModifyVariable(method = "updateChunks(J)V", at = @At("HEAD"), argsOnly = true, require = 0)
     private long aether$capChunkBudget(long finishTimeNano) {
         boolean diagOn = PerfDiagnostics.isEnabled();
-        AbstractModule budget = AbstractModule.getModule(ChunkBudgetModule.ID);
-        AbstractModule lazy = AbstractModule.getModule(dev.aether.module.impl.performance.LazyChunkLoadingModule.ID);
+        AbstractModule budget = aether$cachedBudget;
+        if (budget == null) budget = aether$cachedBudget = AbstractModule.getModule(ChunkBudgetModule.ID);
+        AbstractModule lazy = aether$cachedLazy;
+        if (lazy == null) lazy = aether$cachedLazy = AbstractModule.getModule(dev.aether.module.impl.performance.LazyChunkLoadingModule.ID);
         boolean budgetOn = budget != null && budget.isEnabled();
         boolean lazyOn = lazy != null && lazy.isEnabled();
         if (!diagOn && !budgetOn && !lazyOn) {

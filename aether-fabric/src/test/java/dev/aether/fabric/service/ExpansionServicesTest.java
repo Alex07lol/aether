@@ -7,6 +7,7 @@ public final class ExpansionServicesTest {
         testFrametimeRingPercentilesAndLowFps();
         testNotificationDeduplicationAndDnd();
         testCombatSessionConfirmedHits();
+        testDiscordIpcFramingAndValidation();
         System.out.println("ExpansionServicesTest passed");
     }
 
@@ -45,6 +46,18 @@ public final class ExpansionServicesTest {
         assertEq(2, CombatSessionTracker.comboCount(2000L), "confirmed hits increment combo");
         CombatSessionTracker.recordSelfDamaged();
         assertEq(0, CombatSessionTracker.comboCount(2000L), "self damage resets combo");
+    }
+
+    private static void testDiscordIpcFramingAndValidation() {
+        assertTrue(!DiscordIpcClient.isValidAppId(""), "empty app id rejected");
+        assertTrue(!DiscordIpcClient.isValidAppId("abc123"), "non-numeric app id rejected");
+        assertTrue(DiscordIpcClient.isValidAppId("123456789012345678"), "numeric snowflake accepted");
+        byte[] pkt = DiscordIpcClient.encodePacket(1, "{\"v\":1}");
+        assertEq(15, pkt.length, "8-byte header + 7-byte json");
+        assertEq(1, pkt[0], "little-endian op=1");
+        assertEq(7, pkt[4], "little-endian length=7");
+        com.google.gson.JsonObject root = DiscordIpcClient.buildSetActivityPayload("Aether", "Playing Singleplayer", 1700000000L);
+        assertTrue("SET_ACTIVITY".equals(root.get("cmd").getAsString()), "SET_ACTIVITY cmd");
     }
 
     private static void assertEq(int expected, int actual, String msg) {

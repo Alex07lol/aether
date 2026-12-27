@@ -7,7 +7,7 @@ import net.minecraft.client.renderer.entity.RenderItem;
 import net.minecraft.client.resources.model.IBakedModel;
 import net.minecraft.item.Item;
 
-import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
@@ -21,7 +21,8 @@ import java.util.Map;
 public final class ItemModelCache {
 
     private static final int SIZE = 8;
-    private static final Map<Item, Entry> CACHE = new HashMap<Item, Entry>();
+    private static final Map<Item, Entry> CACHE = new IdentityHashMap<Item, Entry>();
+    private static AbstractModule cachedModule;
     private static int generation = 1;
 
     private static final class Entry {
@@ -38,7 +39,11 @@ public final class ItemModelCache {
     }
 
     public static boolean enabled() {
-        AbstractModule module = AbstractModule.getModule(ItemModelCacheModule.ID);
+        AbstractModule module = cachedModule;
+        if (module == null) {
+            module = AbstractModule.getModule(ItemModelCacheModule.ID);
+            cachedModule = module;
+        }
         return module != null && module.isEnabled();
     }
 

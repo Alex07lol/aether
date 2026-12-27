@@ -72,6 +72,14 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new dev.aether.module.impl.performance.RenderRegionsModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.LazyChunkLoadingModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.SmartAnimationsModule());
+        dev.aether.module.impl.performance.PriorityBoostModule priorityBoost =
+            new dev.aether.module.impl.performance.PriorityBoostModule();
+        if (dev.aether.fabric.performance.WindowsPriorityBoost.isSupported()) {
+            enableDefault(priorityBoost);
+            dev.aether.fabric.performance.WindowsPriorityBoost.sync(true);
+        } else {
+            AbstractModule.registerModule(priorityBoost);
+        }
         AbstractModule.registerModule(new dev.aether.module.impl.graphics.DynamicLightsModule());
         AbstractModule.registerModule(new dev.aether.module.impl.graphics.BetterGrassModule());
         if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
@@ -98,6 +106,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new dev.aether.module.impl.hud.InventoryHudModule());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.HealthDurabilityAlertsModule());
         AbstractModule.registerModule(new dev.aether.module.impl.interface_.AetherStudioModule());
+        enableDefault(new dev.aether.module.impl.interface_.DiscordRpcModule());
         AbstractModule.registerModule(new dev.aether.module.impl.graphics.DamageOverlayModule());
         AbstractModule.registerModule(new HudTextModule(HudTextModule.Kind.FPS,
             "hud_fps", "FPS", 1, 2));
