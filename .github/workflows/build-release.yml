@@ -55,6 +55,14 @@ jobs:
           AETHER_SKIP_LAUNCHER_BUILD: '1'
         run: sh scripts/build-dist.sh
 
+      - name: Build Aether Rust client
+        shell: bash
+        working-directory: aether-rust
+        run: |
+          cargo build --locked --profile release-fast -p mako-client --features dev
+          sha=$(sha256sum target/release-fast/mako-client.exe | awk '{print $1}')
+          echo "AETHER_RUST_SHA256=$sha" >> "$GITHUB_ENV"
+
       - name: Build launcher executable
         shell: bash
         working-directory: launcher-tauri

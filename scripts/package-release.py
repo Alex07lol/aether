@@ -146,6 +146,12 @@ def main() -> int:
             entries.append((path, relative))
     entries.append((FABRIC_JAR, fabric_rel.as_posix()))
 
+    rust_exe = ROOT / "aether-rust" / "target" / "release-fast" / "mako-client.exe"
+    if not rust_exe.is_file():
+        rust_exe = ROOT / "aether-rust" / "target" / "AetherRust" / "aether-client.exe"
+    if rust_exe.is_file():
+        entries.append((rust_exe, "aether-client.exe"))
+
     total_bytes = sum(path.stat().st_size for path, _ in entries)
     print(f"packing {len(entries)} files, {total_bytes / 1048576:.1f} MiB uncompressed...")
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as archive:

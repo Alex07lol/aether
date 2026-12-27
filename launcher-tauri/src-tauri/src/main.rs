@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager, State};
 use zip::ZipArchive;
 
 mod native;
-const CLIENT_VERSION: &str = "2.2.6";
+const CLIENT_VERSION: &str = "2.2.7";
 const CLIENT_ASSET_NAME: &str = "AetherClient-win64.zip";
 const CLIENT_SHA_FILE: &str = ".aether-client-sha256";
 const DEFAULT_CLIENT_URL: &str =
@@ -638,7 +638,7 @@ fn load_settings(game_dir: &Path) -> LauncherSettings {
         "opengl"
     }
     .into();
-    if settings.version_id != native::VERSION || !native::installed() {
+    if settings.version_id != native::VERSION || !native::installed(&game_dir) {
         settings.version_id = "1.8.9-fabric".into();
     }
     settings
@@ -728,7 +728,7 @@ fn get_launcher_state(state: State<'_, AppState>) -> Result<LauncherState, Strin
         }, GameVersion {
             id: native::VERSION.into(),
             label: "Minecraft 1.8.9 · Rust".into(),
-            installed: native::installed(),
+            installed: native::installed(&game_dir),
         }],
         servers,
         mod_count: jar_count(&game_dir.join("mods")),
@@ -746,7 +746,7 @@ fn save_settings(state: State<'_, AppState>, mut settings: LauncherSettings) -> 
     settings.width = settings.width.clamp(640, 7680);
     settings.height = settings.height.clamp(480, 4320);
     settings.username = clean_username(&settings.username);
-    if settings.version_id != native::VERSION || !native::installed() {
+    if settings.version_id != native::VERSION || !native::installed(&state.game_dir) {
         settings.version_id = "1.8.9-fabric".into();
     }
     settings.renderer = if settings.renderer == "vulkan" {
@@ -1529,6 +1529,11 @@ fn install_client_inner(game_dir: &Path, app: &AppHandle, force: bool) -> Result
                 }
                 placed.push(name.to_string());
             }
+        }
+        let staged_rust = staging.join("aether-client.exe");
+        if staged_rust.is_file() {
+            let target_rust = game_dir.join("aether-client.exe");
+            let _ = fs::copy(&staged_rust, &target_rust);
         }
         launcher_log(
             game_dir,

@@ -3,18 +3,30 @@ use super::*;
 pub(super) const VERSION: &str = "1.8.9-rust";
 const HASH: Option<&str> = option_env!("AETHER_RUST_SHA256");
 
-fn binary() -> Result<PathBuf, String> {
+fn binary(game_dir: Option<&Path>) -> Result<PathBuf, String> {
     #[cfg(test)]
     if let Some(file) = env::var_os("AETHER_TEST_CLIENT") {
         return Ok(file.into());
+    }
+    if let Ok(exe) = env::current_exe() {
+        let beside = exe.with_file_name("aether-client.exe");
+        if beside.is_file() {
+            return Ok(beside);
+        }
+    }
+    if let Some(dir) = game_dir {
+        let in_dir = dir.join("aether-client.exe");
+        if in_dir.is_file() {
+            return Ok(in_dir);
+        }
     }
     Ok(env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("aether-client.exe"))
 }
 
-pub(super) fn installed() -> bool {
-    HASH.is_some() && binary().is_ok_and(|path| path.is_file())
+pub(super) fn installed(game_dir: &Path) -> bool {
+    HASH.is_some() && binary(Some(game_dir)).is_ok_and(|path| path.is_file())
 }
 
 fn command(exe: &Path, settings: &LauncherSettings, server: Option<&str>) -> Command {
@@ -58,7 +70,7 @@ pub(super) fn launch(
     if state.installing.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Installation in progress.".into());
     }
-    let exe = binary()?;
+    let exe = binary(Some(&state.game_dir))?;
     let expected = HASH.ok_or("This launcher was built without Aether Rust.")?;
     // Only hand an authenticated session to the client paired at packaging time.
     let mut file = fs::File::open(&exe).map_err(|e| e.to_string())?;
