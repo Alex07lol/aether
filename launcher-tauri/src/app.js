@@ -671,6 +671,13 @@ async function boot() {
   try {
     const data = await loadState();
     if (data && data.installProblems.length && !data.installing) await ensureClient();
+    else if (data && !data.installing) {
+      const updateAvailable = await invoke("check_client_update").catch(() => false);
+      if (updateAvailable) {
+        toast("Updating Aether client to latest release…");
+        await ensureClient(true);
+      }
+    }
   } catch (error) {
     toast("Could not load launcher state: " + error);
   }

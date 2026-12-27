@@ -15,8 +15,9 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use zip::ZipArchive;
 
-const CLIENT_VERSION: &str = "2.2.4";
+const CLIENT_VERSION: &str = "2.2.5";
 const CLIENT_ASSET_NAME: &str = "AetherClient-win64.zip";
+const CLIENT_SHA_FILE: &str = ".aether-client-sha256";
 const DEFAULT_CLIENT_URL: &str =
     "https://github.com/Alex07lol/aether/releases/latest/download/AetherClient-win64.zip";
 const RUNTIME_DIRS: [&str; 6] = [
@@ -98,7 +99,7 @@ fn open_system_browser(app: &AppHandle, url: &str) -> Result<(), String> {
         && !url.starts_with("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?")
         || !url
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b":/?%=&._-".contains(&c))
+            .all(|c| c.is_ascii_alphanumeric() || b":/?%=&._-+".contains(&c))
     {
         return Err("Invalid Microsoft sign-in URL".into());
     }
@@ -545,6 +546,7 @@ fn main() {
             add_server,
             verify_install,
             install_client,
+            check_client_update,
             fetch_skin_head
         ])
         .run(tauri::generate_context!())
@@ -761,7 +763,13 @@ fn launch_game(
         "opengl"
     }
     .into();
-    if !install_problems(&state.game_dir).is_empty() {
+    let needs_install = !install_problems(&state.game_dir).is_empty();
+    let has_update = if !needs_install {
+        remote_client_update_available(&state.game_dir)
+    } else {
+        false
+    };
+    if needs_install || has_update {
         let running = {
             let mut guard = state
                 .child
@@ -778,7 +786,7 @@ fn launch_game(
         {
             return Err("Client download is already in progress.".into());
         }
-        let result = install_client_inner(&state.game_dir, &app, false);
+        let result = install_client_inner(&state.game_dir, &app, has_update);
         state
             .installing
             .store(false, std::sync::atomic::Ordering::Release);
@@ -1332,6 +1340,36 @@ fn extract_client_archive(zip_path: &Path, staging: &Path) -> Result<usize, Stri
     Ok(files)
 }
 
+fn remote_client_update_available(game_dir: &Path) -> bool {
+    if !install_problems(game_dir).is_empty() {
+        return true;
+    }
+    let url = client_download_url();
+    let checksum_url = client_checksum_url(&url);
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(4))
+        .timeout_read(Duration::from_secs(5))
+        .build();
+    let Ok(response) = agent.get(&checksum_url).call() else {
+        return false;
+    };
+    if response.status() != 200 {
+        return false;
+    }
+    let mut text = String::new();
+    if response.into_reader().take(4096).read_to_string(&mut text).is_err() {
+        return false;
+    }
+    let Some(expected) = parse_sha256(&text) else {
+        return false;
+    };
+    let local = fs::read_to_string(game_dir.join(CLIENT_SHA_FILE))
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    local != expected
+}
+
 fn install_client_inner(game_dir: &Path, app: &AppHandle, force: bool) -> Result<(), String> {
     fs::create_dir_all(game_dir).map_err(|e| format!("Cannot create client directory: {e}"))?;
     if !force && install_problems(game_dir).is_empty() {
@@ -1453,6 +1491,7 @@ fn install_client_inner(game_dir: &Path, app: &AppHandle, force: bool) -> Result
                 jar_count(&game_dir.join("mods"))
             ),
         );
+        let _ = fs::write(game_dir.join(CLIENT_SHA_FILE), format!("{expected}\n"));
         Ok(())
     })();
     let _ = fs::remove_dir_all(&temp);
@@ -1482,6 +1521,15 @@ fn install_client_inner(game_dir: &Path, app: &AppHandle, force: bool) -> Result
             Err(error)
         }
     }
+}
+
+#[tauri::command]
+async fn check_client_update(state: State<'_, AppState>) -> Result<bool, String> {
+    let root = state.game_dir.clone();
+    let update = tauri::async_runtime::spawn_blocking(move || remote_client_update_available(&root))
+        .await
+        .map_err(|_| "Update check interrupted.".to_string())?;
+    Ok(update)
 }
 
 #[tauri::command]

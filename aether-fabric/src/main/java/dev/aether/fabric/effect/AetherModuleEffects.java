@@ -46,8 +46,32 @@ public final class AetherModuleEffects {
         FreelookState.sync(mc, allowMovement);
         SnaplookState.sync(mc, allowMovement);
         trackPlayerTelemetry(mc);
+        syncStudioReplay(mc, allowMovement);
         ReplaySession.instance().tick(mc);
         ReplayPlayer.instance().tick();
+    }
+
+    private static void syncStudioReplay(Minecraft mc, boolean allowMovement) {
+        if (mc.thePlayer == null || mc.theWorld == null) return;
+        AbstractModule studio = setting(AetherStudioModule.ID);
+        if (studio == null) return;
+        ReplaySession session = ReplaySession.instance();
+        int modFps = studio.intValue("recordingFps", 60);
+        if (modFps != session.targetFps()) session.setTargetFps(modFps);
+        int modWin = studio.intValue("instantReplaySeconds", 60);
+        if (modWin != session.instantReplaySeconds()) session.setInstantReplaySeconds(modWin);
+        boolean wantBuffer = studio.boolValue("replayBuffer", false);
+        if (wantBuffer && !session.isBuffering() && !session.isRecording()) {
+            session.startBuffer(mc);
+        } else if (!wantBuffer && session.isBuffering()) {
+            session.stopBuffer();
+        }
+        if (allowMovement && mc.currentScreen == null) {
+            int saveKey = studio.intValue("saveClipKey", Keyboard.KEY_F9);
+            if (saveKey != Keyboard.KEY_NONE && dev.aether.fabric.ui.KeyState.pressed(saveKey)) {
+                session.saveInstantClip(mc);
+            }
+        }
     }
 
     private static void trackPlayerTelemetry(Minecraft mc) {

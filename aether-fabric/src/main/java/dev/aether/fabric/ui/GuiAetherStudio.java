@@ -81,6 +81,10 @@ public final class GuiAetherStudio extends GuiScreen {
 
     private boolean hideChrome;
     private boolean scrubbing;
+    private boolean dragFpsSlider;
+    private boolean dragReplaySlider;
+    private int sliderBarX;
+    private int sliderBarW;
     private float timelineZoom = 1.0F;
     private int libraryScroll;
     private boolean ffmpegChecked;
@@ -217,6 +221,8 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + Float.floatToIntBits(timelineZoom);
         h = 31 * h + StudioThumbs.version();
         h = 31 * h + (ReplaySession.instance().isRecording() ? 1 : 0);
+        h = 31 * h + (ReplaySession.instance().isBuffering() ? 1 : 0);
+        h = 31 * h + ReplaySession.instance().instantReplaySeconds();
         h = 31 * h + ReplaySession.instance().targetHeight();
         h = 31 * h + ReplaySession.instance().targetFps();
         h = 31 * h + (StudioExporter.instance().isExporting() ? 1 : 0);
@@ -305,16 +311,33 @@ public final class GuiAetherStudio extends GuiScreen {
         pill(g, rx, 10, 90, 26, 6, rec ? "Stop Rec" : "Start Rec", F_TITLE,
             rec ? C_ERROR : C_ACCENT, rec ? C_ERROR : C_ACCENT, C_TEXT);
 
-        // Status pill to the left of Start Rec
+        boolean buf = session.isBuffering();
+        rx -= 92;
+        boolean bufHov = hitLogical(rx, 10, 84, 26);
+        pill(g, rx, 10, 84, 26, 6, buf ? "Replay ON" : "Replay Off", F_SMALL,
+            buf ? 0xFF1F3B2C : (bufHov ? C_CARD_HOVER : C_CARD),
+            buf ? C_SUCCESS : C_BORDER,
+            buf ? C_SUCCESS : C_TEXT_SEC);
+
+        rx -= 82;
+        boolean saveHov = hitLogical(rx, 10, 74, 26);
+        boolean canSave = buf || rec;
+        pill(g, rx, 10, 74, 26, 6, "Save " + session.instantReplaySeconds() + "s", F_SMALL,
+            canSave ? (saveHov ? C_CARD_HOVER : C_CARD) : C_SIDEBAR,
+            canSave ? (saveHov ? C_ACCENT : C_BORDER) : C_BORDER,
+            canSave ? C_TEXT : C_TEXT_MUTED);
+
+        // Status pill to the left of Save Clip
         String status = rec ? String.format("REC %ds", session.elapsedSeconds())
+            : buf ? ("BUF " + session.instantReplaySeconds() + "s")
             : StudioExporter.instance().isExporting() ? "Exporting..." : encoderSummary;
         g.setFont(F_SMALL);
         FontMetrics fm = g.getFontMetrics();
-        int sw = Math.min(160, fm.stringWidth(status) + 20);
+        int sw = Math.min(150, fm.stringWidth(status) + 20);
         rx -= (sw + 10);
         if (rx > tx + 270) {
             pill(g, rx, 11, sw, 24, 12, ellipsize(fm, status, sw - 14), F_SMALL,
-                C_SIDEBAR, C_BORDER, rec ? C_ERROR : C_TEXT_MUTED);
+                C_SIDEBAR, C_BORDER, rec ? C_ERROR : (buf ? C_SUCCESS : C_TEXT_MUTED));
         }
     }
 
@@ -561,14 +584,40 @@ public final class GuiAetherStudio extends GuiScreen {
             inspectorRow(g, x, y + 34, w, "Desktop Audio", audioMgr.track(AudioTrackManager.SourceType.DESKTOP_AUDIO).enabled ? "Enabled" : "Off (Opt-in)");
             inspectorRow(g, x, y + 68, w, "Microphone", audioMgr.track(AudioTrackManager.SourceType.MICROPHONE).enabled ? "Enabled" : "Off (Opt-in)");
         } else {
+            ReplaySession session = ReplaySession.instance();
             inspectorRow(g, x, y, w, "Preset", selectedPreset.label);
-            inspectorRow(g, x, y + 34, w, "Resolution", ReplaySession.instance().resolutionLabel());
-            inspectorRow(g, x, y + 68, w, "Frame Rate", ReplaySession.instance().targetFps() + " FPS");
-            inspectorRow(g, x, y + 102, w, "Encoder", encoderSummary);
+            inspectorRow(g, x, y + 34, w, "Resolution", session.resolutionLabel());
+            inspectorSliderRow(g, x, y + 68, w, "Frame Rate", session.targetFps() + " FPS",
+                (session.targetFps() - 15.0F) / (240.0F - 15.0F));
+            inspectorSliderRow(g, x, y + 108, w, "Replay Clip", session.instantReplaySeconds() + "s",
+                (session.instantReplaySeconds() - 15.0F) / (300.0F - 15.0F));
+            inspectorRow(g, x, y + 148, w, "Encoder", encoderSummary);
             boolean exp = StudioExporter.instance().isExporting();
-            pill(g, x, y + 142, w, 28, 7, exp ? "Stop Export" : "Export MP4", F_TITLE,
+            pill(g, x, y + 184, w, 28, 7, exp ? "Stop Export" : "Export MP4", F_TITLE,
                 exp ? C_ERROR : C_ACCENT, exp ? C_ERROR : C_ACCENT, C_TEXT);
         }
+    }
+
+    private void inspectorSliderRow(Graphics2D g, int x, int y, int w, String label, String value, float norm) {
+        boolean hov = hitLogical(x, y, w, 34);
+        fillRound(g, x, y, w, 34, 6, hov ? C_CARD_HOVER : C_CARD);
+        drawRound(g, x, y, w, 34, 6, C_BORDER, 1F);
+        g.setFont(F_TINY);
+        g.setColor(new Color(C_TEXT_MUTED, true));
+        g.drawString(label, x + 8, y + 15);
+        g.setFont(F_SMALL);
+        g.setColor(new Color(C_TEXT, true));
+        String v = ellipsize(g.getFontMetrics(), value, w / 2);
+        g.drawString(v, x + w - 8 - g.getFontMetrics().stringWidth(v), y + 15);
+        int barX = x + 8;
+        int barY = y + 23;
+        int barW = w - 16;
+        float clamped = Math.max(0F, Math.min(1F, norm));
+        fillRound(g, barX, barY, barW, 4, 2, C_BORDER);
+        int fillW = Math.max(4, Math.round(barW * clamped));
+        fillRound(g, barX, barY, fillW, 4, 2, C_ACCENT);
+        int knobX = barX + Math.round((barW - 8) * clamped);
+        fillRound(g, knobX, barY - 2, 8, 8, 4, C_TEXT);
     }
 
     private void inspectorRow(Graphics2D g, int x, int y, int w, String label, String value) {
@@ -790,11 +839,28 @@ public final class GuiAetherStudio extends GuiScreen {
             int closeX = W - 44;
             int expX = closeX - 84;
             int recX = expX - 98;
+            int bufX = recX - 92;
+            int saveX = bufX - 82;
             if (inBox(px, py, closeX, 10, 26, 26)) { mc.displayGuiScreen(parent); return; }
             if (inBox(px, py, expX, 10, 76, 26)) { openFolder(StudioExporter.exportsDir(mc != null ? mc.mcDataDir : null)); return; }
             if (inBox(px, py, recX, 10, 90, 26)) {
                 if (ReplaySession.instance().isRecording()) ReplaySession.instance().stop();
                 else ReplaySession.instance().start(mc);
+                dirty();
+                return;
+            }
+            if (inBox(px, py, bufX, 10, 84, 26)) {
+                ReplaySession.instance().toggleBuffer(mc);
+                dev.aether.module.AbstractModule mod = dev.aether.module.AbstractModule.getModule(
+                    dev.aether.module.impl.interface_.AetherStudioModule.ID);
+                if (mod != null) {
+                    mod.setBoolValue("replayBuffer", ReplaySession.instance().isBuffering());
+                }
+                dirty();
+                return;
+            }
+            if (inBox(px, py, saveX, 10, 74, 26)) {
+                ReplaySession.instance().saveInstantClip(mc);
                 dirty();
                 return;
             }
@@ -882,7 +948,7 @@ public final class GuiAetherStudio extends GuiScreen {
                 return;
             }
             if (showRightInspector && px > inspX && py < bodyB) {
-                handleInspectorClick(px, py, inspX + 12, bodyT, rightW - 24);
+                handleInspectorClick(px, py, inspX + 12, bodyT, rightW - 24, mouseButton);
                 return;
             }
             if (inBox(px, py, vpX, vpY, vpW, vpH)) {
@@ -920,7 +986,7 @@ public final class GuiAetherStudio extends GuiScreen {
         dirty();
     }
 
-    private void handleInspectorClick(int px, int py, int x, int bodyT, int w) {
+    private void handleInspectorClick(int px, int py, int x, int bodyT, int w, int mouseButton) {
         int tw = (w - 18) / 4;
         int tx = x + 20;
         InspectorTab[] tabs = InspectorTab.values();
@@ -953,9 +1019,27 @@ public final class GuiAetherStudio extends GuiScreen {
             if (inBox(px, py, x, y, w, 28)) {
                 RenderPreset[] ps = RenderPreset.values();
                 selectedPreset = ps[(selectedPreset.ordinal() + 1) % ps.length];
-            } else if (inBox(px, py, x, y + 34, w, 28)) ReplaySession.instance().cycleResolution();
-            else if (inBox(px, py, x, y + 68, w, 28)) ReplaySession.instance().cycleFps();
-            else if (inBox(px, py, x, y + 142, w, 28)) {
+            } else if (inBox(px, py, x, y + 34, w, 28)) {
+                ReplaySession.instance().cycleResolution();
+            } else if (inBox(px, py, x, y + 68, w, 34)) {
+                if (mouseButton == 1) {
+                    ReplaySession.instance().cycleFps();
+                } else {
+                    sliderBarX = x + 8;
+                    sliderBarW = Math.max(20, w - 16);
+                    dragFpsSlider = true;
+                    updateFpsFromSlider(px);
+                }
+            } else if (inBox(px, py, x, y + 108, w, 34)) {
+                if (mouseButton == 1) {
+                    ReplaySession.instance().cycleInstantReplaySeconds();
+                } else {
+                    sliderBarX = x + 8;
+                    sliderBarW = Math.max(20, w - 16);
+                    dragReplaySlider = true;
+                    updateReplayFromSlider(px);
+                }
+            } else if (inBox(px, py, x, y + 184, w, 28)) {
                 StudioExporter exporter = StudioExporter.instance();
                 File gd = mc != null ? mc.mcDataDir : null;
                 if (exporter.isExporting()) exporter.stop();
@@ -1005,18 +1089,44 @@ public final class GuiAetherStudio extends GuiScreen {
         dirty();
     }
 
+    private void updateFpsFromSlider(int px) {
+        float norm = Math.max(0F, Math.min(1F, (float) (px - sliderBarX) / Math.max(1, sliderBarW)));
+        int fps = Math.round(15.0F + norm * (240.0F - 15.0F));
+        ReplaySession.instance().setTargetFps(fps);
+    }
+
+    private void updateReplayFromSlider(int px) {
+        float norm = Math.max(0F, Math.min(1F, (float) (px - sliderBarX) / Math.max(1, sliderBarW)));
+        int sec = Math.round((15.0F + norm * (300.0F - 15.0F)) / 5.0F) * 5;
+        ReplaySession.instance().setInstantReplaySeconds(sec);
+    }
+
     @Override
     protected void mouseClickMove(int mouseX, int mouseY, int btn, long t) {
-        if (scrubbing && btn == 0) {
+        if (btn == 0) {
             int px = (int) ((mouseX - left) / scale);
-            scrubAt(px, 14 + 72, W - 28 - 72);
-            dirty();
+            if (dragFpsSlider) {
+                updateFpsFromSlider(px);
+                dirty();
+                return;
+            }
+            if (dragReplaySlider) {
+                updateReplayFromSlider(px);
+                dirty();
+                return;
+            }
+            if (scrubbing) {
+                scrubAt(px, 14 + 72, W - 28 - 72);
+                dirty();
+            }
         }
     }
 
     @Override
     protected void mouseReleased(int mouseX, int mouseY, int state) {
         scrubbing = false;
+        dragFpsSlider = false;
+        dragReplaySlider = false;
     }
 
     @Override

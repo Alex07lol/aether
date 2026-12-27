@@ -6,16 +6,23 @@ import dev.aether.fabric.effect.CpsCounter;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.effect.ZoomScroll;
 import dev.aether.fabric.performance.PerfDiagnostics;
+import dev.aether.fabric.ui.GuiAetherVideoSettings;
 import dev.aether.module.AbstractModule;
+import dev.aether.module.impl.performance.FastRenderModule;
 import dev.aether.module.impl.performance.FpsOptimizerModule;
+import dev.aether.module.impl.performance.SmoothFpsModule;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.GuiVideoSettings;
 import net.minecraft.client.multiplayer.PlayerControllerMP;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.Display;
+import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -31,6 +38,15 @@ public abstract class MinecraftMixin {
     @Shadow private int leftClickCounter;
 
     private static boolean tickLogged;
+    private static Boolean lastFastRender;
+
+    @ModifyVariable(method = "displayGuiScreen", at = @At("HEAD"), argsOnly = true, require = 0)
+    private GuiScreen aether$replaceVideoSettings(GuiScreen screen) {
+        if (screen instanceof GuiVideoSettings) {
+            return new GuiAetherVideoSettings(Minecraft.getMinecraft().currentScreen);
+        }
+        return screen;
+    }
 
     @Inject(method = "<init>", at = @At("RETURN"), require = 1)
     private void aether$receiveSession(CallbackInfo ci) {
@@ -52,6 +68,19 @@ public abstract class MinecraftMixin {
     private void aether$recordFrameDiagnostics(CallbackInfo ci) {
         PerfDiagnostics.recordFrame();
         dev.aether.module.impl.hud.TelemetryHudModule.recordFrameSample();
+        AbstractModule fastRender = AbstractModule.getModule(FastRenderModule.ID);
+        boolean frOn = fastRender != null && fastRender.isEnabled();
+        if (lastFastRender == null || lastFastRender.booleanValue() != frOn) {
+            lastFastRender = Boolean.valueOf(frOn);
+            int hint = frOn ? GL11.GL_FASTEST : GL11.GL_DONT_CARE;
+            GL11.glHint(GL11.GL_PERSPECTIVE_CORRECTION_HINT, hint);
+            GL11.glHint(org.lwjgl.opengl.GL14.GL_GENERATE_MIPMAP_HINT, hint);
+        }
+        AbstractModule smooth = AbstractModule.getModule(SmoothFpsModule.ID);
+        if (smooth != null && smooth.isEnabled()
+            && !dev.aether.fabric.studio.StudioExporter.instance().isExporting()) {
+            GL11.glFlush();
+        }
     }
 
     @Inject(method = "getLimitFramerate", at = @At("RETURN"), cancellable = true, require = 0)

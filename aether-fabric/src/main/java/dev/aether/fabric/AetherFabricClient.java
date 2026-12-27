@@ -67,6 +67,13 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new LeafCullingModule());
         enableDefault(new ChunkBudgetModule());
         enableDefault(new dev.aether.module.impl.performance.FastMathModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.performance.FastRenderModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.performance.SmoothFpsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.performance.RenderRegionsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.performance.LazyChunkLoadingModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.performance.SmartAnimationsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.DynamicLightsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.BetterGrassModule());
         if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
 
         AbstractModule.registerModule(new dev.aether.module.impl.hud.HudGlobalStyle());

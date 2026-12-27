@@ -137,6 +137,26 @@ public abstract class AbstractModule implements ClientModule {
         }
     }
 
+    /** Writes a boolean setting and marks the config dirty when the value changes. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void setBoolValue(String id, boolean value) {
+        Setting setting = settingsById.get(id);
+        if (setting != null && setting.value() instanceof Boolean) {
+            setting.setValue(Boolean.valueOf(value));
+            FabricModuleConfig.changed();
+        }
+    }
+
+    /** Writes a string setting and marks the config dirty when the value changes. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void setStringValue(String id, String value) {
+        Setting setting = settingsById.get(id);
+        if (setting != null && setting.value() instanceof String) {
+            setting.setValue(value);
+            FabricModuleConfig.changed();
+        }
+    }
+
     private Object rawValue(String id) {
         Setting<?> setting = id == null ? null : settingsById.get(id);
         return setting == null ? null : setting.value();

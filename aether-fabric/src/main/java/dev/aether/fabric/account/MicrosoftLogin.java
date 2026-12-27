@@ -321,7 +321,9 @@ public final class MicrosoftLogin {
         }
     }
 
-    private static String escape(String value) throws IOException { return URLEncoder.encode(value, "UTF-8"); }
+    private static String escape(String value) throws IOException {
+        return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
+    }
     private static String quote(String value) { return new com.google.gson.JsonPrimitive(value).toString(); }
     private static String encode(byte[] bytes) { return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes); }
     private static String nonce() {

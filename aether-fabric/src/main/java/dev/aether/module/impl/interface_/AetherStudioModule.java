@@ -15,7 +15,10 @@ public final class AetherStudioModule extends AbstractModule {
             .description("Bounded replay recording, instant replay ring, and studio manager")
             .build());
         addBool("autoRecord", "Auto-Record Multiplayer", false);
-        addNumber("instantReplaySeconds", "Instant Replay Window (s)", 60, 15, 300, 15);
+        addBool("replayBuffer", "Replay Buffer Mode", false);
+        addNumber("instantReplaySeconds", "Replay Clip Length (s)", 60, 15, 300, 5);
+        addNumber("recordingFps", "Recording FPS", 60, 15, 240, 5);
+        addKeybind("saveClipKey", "Save Replay Clip Key", org.lwjgl.input.Keyboard.KEY_F9);
         addBool("privacyMaskNames", "Mask Names in Export", false);
     }
 }

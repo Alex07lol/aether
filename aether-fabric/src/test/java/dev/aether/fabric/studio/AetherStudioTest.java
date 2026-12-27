@@ -28,6 +28,7 @@ public final class AetherStudioTest {
         testReplayRoundTrip();
         testFramePacerAndContainerSeeking();
         testFreeCamTimelineTemporalAndQueue();
+        testCustomFpsAndReplayWindowControls();
         System.out.println("AetherStudioTest passed");
     }
 
@@ -170,6 +171,30 @@ public final class AetherStudioTest {
         assertTrue(job.status == RenderQueueManager.Status.CANCELLED, "job cancelled");
         rq.retry(job.id);
         assertTrue(job.status == RenderQueueManager.Status.QUEUED, "job retried");
+    }
+
+    private static void testCustomFpsAndReplayWindowControls() {
+        ReplaySession session = ReplaySession.instance();
+        int origFps = session.targetFps();
+        int origWin = session.instantReplaySeconds();
+        try {
+            session.setTargetFps(5);
+            assertEq(15, session.targetFps(), "fps clamped to min 15");
+            session.setTargetFps(144);
+            assertEq(144, session.targetFps(), "custom fps 144 accepted");
+            session.setTargetFps(500);
+            assertEq(240, session.targetFps(), "fps clamped to max 240");
+
+            session.setInstantReplaySeconds(5);
+            assertEq(15, session.instantReplaySeconds(), "replay window clamped to min 15");
+            session.setInstantReplaySeconds(45);
+            assertEq(45, session.instantReplaySeconds(), "custom replay window 45s accepted");
+            session.setInstantReplaySeconds(999);
+            assertEq(300, session.instantReplaySeconds(), "replay window clamped to max 300");
+        } finally {
+            session.setTargetFps(origFps);
+            session.setInstantReplaySeconds(origWin);
+        }
     }
 
     private static void assertEq(int expected, int actual, String msg) {

@@ -96,7 +96,7 @@ public final class StudioExporter {
             // H.264 yuv420p requires even dimensions
             this.targetWidth = Math.max(2, width & ~1);
             this.targetHeight = Math.max(2, height & ~1);
-            this.targetFps = Math.max(15, Math.min(120, fps));
+            this.targetFps = Math.max(15, Math.min(240, fps));
             this.framesExported = 0L;
             this.lastFrameCaptureNs = 0L;
             this.readBuffer = BufferUtils.createByteBuffer(this.targetWidth * this.targetHeight * 3);

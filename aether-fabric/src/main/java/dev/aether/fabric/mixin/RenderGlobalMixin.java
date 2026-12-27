@@ -55,16 +55,19 @@ public abstract class RenderGlobalMixin {
     private long aether$capChunkBudget(long finishTimeNano) {
         boolean diagOn = PerfDiagnostics.isEnabled();
         AbstractModule budget = AbstractModule.getModule(ChunkBudgetModule.ID);
+        AbstractModule lazy = AbstractModule.getModule(dev.aether.module.impl.performance.LazyChunkLoadingModule.ID);
         boolean budgetOn = budget != null && budget.isEnabled();
-        if (!diagOn && !budgetOn) {
+        boolean lazyOn = lazy != null && lazy.isEnabled();
+        if (!diagOn && !budgetOn && !lazyOn) {
             aether$chunkStartNs = 0L;
             aether$chunkCapped = false;
             return finishTimeNano;
         }
         aether$chunkStartNs = System.nanoTime();
         aether$chunkCapped = false;
-        if (budgetOn) {
-            int ms = Math.max(1, budget.intValue("budgetMs", 4));
+        if (budgetOn || lazyOn) {
+            int ms = budgetOn ? Math.max(1, budget.intValue("budgetMs", 4)) : 2;
+            if (lazyOn && ms > 2) ms = 2;
             long capDeadline = aether$chunkStartNs + ms * 1_000_000L;
             if (finishTimeNano > capDeadline) {
                 aether$chunkCapped = true;

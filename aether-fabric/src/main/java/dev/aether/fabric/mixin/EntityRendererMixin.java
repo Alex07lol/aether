@@ -277,7 +277,7 @@ public abstract class EntityRendererMixin {
     @Inject(method = "updateCameraAndRender(FJ)V", at = @At("RETURN"), require = 0)
     private void aether$studioExportFrame(float partialTicks, long nanoTime, CallbackInfo ci) {
         boolean exporting = dev.aether.fabric.studio.StudioExporter.instance().isExporting();
-        boolean recVideo = dev.aether.fabric.studio.ReplaySession.instance().isRecording();
+        boolean recVideo = dev.aether.fabric.studio.ReplaySession.instance().isCapturingVideo();
         if (!exporting && !recVideo) return;
         Minecraft mc = Minecraft.getMinecraft();
         if (mc == null) return;
