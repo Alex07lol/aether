@@ -14,6 +14,7 @@ import dev.aether.fabric.studio.preview.StudioThumbs;
 import dev.aether.fabric.studio.replay.CastProfile;
 import dev.aether.fabric.studio.replay.DeterministicReplayEngine;
 import dev.aether.fabric.studio.timeline.TimelineProject;
+import dev.aether.fabric.studio.timeline.TimelineFile;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.GlStateManager;
@@ -89,6 +90,7 @@ public final class GuiAetherStudio extends GuiScreen {
     private boolean ffmpegChecked;
     private String encoderSummary = "Probing...";
 
+    private String editMessage;
     private TimelineProject timeline = new TimelineProject("Studio Project");
     private final FreeCamController freeCam = new FreeCamController();
     private final AudioTrackManager audioMgr = new AudioTrackManager();
@@ -719,7 +721,7 @@ public final class GuiAetherStudio extends GuiScreen {
             g.fillRect(x - 1, rulerY, 3, 14);
         }
         g.setFont(F_TINY);
-        g.drawString("I / O: trim    V: clip speed    M: mark    [ / ]: jump", 510, ty + 15);
+        g.drawString(editMessage != null ? editMessage : "I/O trim   V speed   M mark   [ ] jump   Ctrl+S save", 510, ty + 15);
     }
 
     private void drawQueue(Graphics2D g) {
@@ -979,7 +981,7 @@ public final class GuiAetherStudio extends GuiScreen {
         if (mp4 != null && mp4.isFile()) mp4.delete();
         if (vid != null && vid.isFile()) vid.delete();
         if (thumb != null && thumb.isFile()) thumb.delete();
-        f.delete();
+        if (f.delete()) TimelineFile.sidecar(f).delete();
         dirty();
     }
 
@@ -987,7 +989,22 @@ public final class GuiAetherStudio extends GuiScreen {
         ReplayPlayer replay = ReplayPlayer.instance();
         if (!f.equals(replay.loadedFile()) || timeline.clips().isEmpty()) {
             if (!replay.load(f)) { timeline = new TimelineProject("Studio Project"); dirty(); return; }
-            timeline = new TimelineProject(f.getName());
+            editMessage = null;
+            try {
+                timeline = TimelineFile.load(f, Math.max(100L, replay.durationMs()));
+            } catch (java.io.IOException invalid) {
+                timeline = null;
+                editMessage = "Could not restore edits. Opened original recording.";
+            }
+            if (timeline == null) timeline = initialTimeline(f, replay);
+        }
+        replay.previewTimeline(timeline);
+        activeView = View.EDITOR;
+        dirty();
+    }
+
+    private TimelineProject initialTimeline(File f, ReplayPlayer replay) {
+            TimelineProject timeline = new TimelineProject(f.getName());
             timeline.addClip(TimelineProject.TrackType.VIDEO, f.getAbsolutePath(),
                 0L, 0L, Math.max(100L, replay.durationMs()));
             ReplayPlayer.Frame prev = null;
@@ -1001,10 +1018,8 @@ public final class GuiAetherStudio extends GuiScreen {
                 }
                 prev = frame;
             }
-        }
-        replay.previewTimeline(timeline);
-        activeView = View.EDITOR;
-        dirty();
+            timeline.clearHistory();
+            return timeline;
     }
 
     private void handleInspectorClick(int px, int py, int x, int bodyT, int w, int mouseButton) {
@@ -1178,7 +1193,16 @@ public final class GuiAetherStudio extends GuiScreen {
         if (activeView == View.EDITOR) {
             ReplayPlayer player = ReplayPlayer.instance();
             long at = player.playheadMs();
-            if (keyCode == Keyboard.KEY_M) timeline.addMarker(at);
+            editMessage = null;
+            if (isCtrlKeyDown() && keyCode == Keyboard.KEY_S) {
+                try {
+                    TimelineFile.save(player.loadedFile(), timeline);
+                    editMessage = "Edits saved";
+                } catch (java.io.IOException error) {
+                    editMessage = "Save failed. Edits remain in memory.";
+                }
+            } else if (isCtrlKeyDown() && keyCode == Keyboard.KEY_Y) timeline.redo();
+            else if (keyCode == Keyboard.KEY_M) timeline.addMarker(at);
             else if (keyCode == Keyboard.KEY_I) timeline.editAt(at, 'I');
             else if (keyCode == Keyboard.KEY_O) timeline.editAt(at, 'O');
             else if (keyCode == Keyboard.KEY_V) timeline.editAt(at, 'V');

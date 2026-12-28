@@ -63,6 +63,19 @@ public final class TimelineProject {
         this.name = name == null ? "Untitled Project" : name;
     }
 
+    /** A recording opened from disk is the baseline for undo. */
+    public void clearHistory() {
+        undoStack.clear();
+        redoStack.clear();
+    }
+
+    Clip appendSavedClip(String source, long start, long from, long to, float speed) {
+        Clip c = new Clip("clip-" + (++idSeq), TrackType.VIDEO, source, start, from, to);
+        c.speed = speed;
+        clips.add(c);
+        return c;
+    }
+
     public Clip addClip(TrackType track, String sourcePath, long startMs, long inMs, long outMs) {
         pushUndo();
         Clip c = new Clip("clip-" + (++idSeq), track, sourcePath, startMs, inMs, outMs);
