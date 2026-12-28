@@ -10,10 +10,10 @@ public final class WorldShaderModule extends AbstractModule {
     public WorldShaderModule() {
         super(ModuleMetadata.builder("world_shader", "World Shader")
                 .category(ModuleCategory.GRAPHICS)
-                .description("OpenGL color and sharpening pass before HUD rendering. Shares the dynamic resolution target.").build());
+                .description("OpenGL world effects and local pack selection for OpenGL or compatible Astatine builds.").build());
         addBool("external", "Use Local Shader Pack", false);
         addText("pack", "Pack Folder or ZIP Name", "Aether Sample")
-                .description("Select a trusted pack in shaderpacks containing shaders/final.fsh. F3+T reloads edits.");
+                .description("Trusted shaderpacks folder or ZIP. OpenGL reads final.fsh. Vulkan uses Astatine's saved pack selection.");
         addNumber("saturation", "Saturation (%)", 110, 0, 200, 5);
         addNumber("contrast", "Contrast (%)", 100, 50, 150, 5);
         addNumber("contact", "Sun Contact Shadows (%)", 0, 0, 70, 5)

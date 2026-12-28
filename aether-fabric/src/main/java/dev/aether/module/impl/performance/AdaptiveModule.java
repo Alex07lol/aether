@@ -29,8 +29,8 @@ public final class AdaptiveModule extends AbstractModule {
         addBool("particles", "Adaptive Ambient Particles", true);
         addBool("tiles", "Distant Block Entity Culling", false);
         addNumber("range", "Block Entity Range", 64, 24, 128, 8);
-        addBool("scaleWorld", "Dynamic World Resolution (GL)", false)
-            .description("Reduce world resolution under sustained frame pressure. Keeps menus and HUD native.");
+        addBool("scaleWorld", "Dynamic World Resolution", false)
+            .description("Scale the world under sustained load on OpenGL or supported Luka Vulkan builds.");
         addNumber("scaleFloor", "Minimum World Scale (%)", 80, 70, 95, 5);
         addBool("overlay", "Frame Budget HUD", false);
         instance = this;
