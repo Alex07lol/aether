@@ -446,6 +446,12 @@ mod tests {
             mako_mods::GLINT_COLOR,
             mako_mods::PARTICLE_CHANGER,
             mako_mods::MENU_BLUR,
+            mako_mods::CLEAR_GLASS,
+            mako_mods::CLEAR_WATER,
+            mako_mods::DYNAMIC_LIGHTS,
+            mako_mods::BETTER_GRASS,
+            mako_mods::EDGE_SMOOTHING,
+            mako_mods::SOUND_TWEAKS,
         ];
         for id in ids {
             assert!(!mods.active(id));
@@ -454,7 +460,7 @@ mod tests {
         }
         mods.receive(
             control::CHANNEL,
-            br#"{"v":1,"type":"disable","mods":["ping","direction","item_counter","playtime","day_counter","stopwatch","combo_counter","clock","server_address","memory","health_indicator","tnt_countdown","environment","block_info","chunk_borders","hitbox","nametag","items_2d","item_physics","action_bar","kill_sounds","scroll_tooltips","glint_color","particle_changer","menu_blur"]}"#,
+            br#"{"v":1,"type":"disable","mods":["ping","direction","item_counter","playtime","day_counter","stopwatch","combo_counter","clock","server_address","memory","health_indicator","tnt_countdown","environment","block_info","chunk_borders","hitbox","nametag","items_2d","item_physics","action_bar","kill_sounds","scroll_tooltips","glint_color","particle_changer","menu_blur","clear_glass","clear_water","dynamic_lights","better_grass","edge_smoothing","sound_tweaks"]}"#,
         );
         assert!(ids.iter().all(|id| !mods.active(id)));
         assert_eq!(mods.chunk_borders, None);

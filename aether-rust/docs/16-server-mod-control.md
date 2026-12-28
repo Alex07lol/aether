@@ -129,6 +129,12 @@ Sent once, right after the client's `REGISTER`:
 | `waypoints` | Waypoints | No. It draws markers the player saved by hand (name, color, distance, beacon line), stored per server and per world on the player's computer. It never creates waypoints from deaths or other players and reads no server state beyond the dimension. Turning it off hides the markers and closes the waypoint list. |
 | `smooth_swap` | Smooth item swap | No. It only changes how the item in your own hand dips and rises in first person when you switch items (speed, depth and an eased curve). The selected slot, the item and when it can be used stay vanilla. Turning it off brings back the vanilla swap. |
 | `pack_display` | Pack display | No. It lists the active resource packs in the HUD and opens the existing resource pack screen with a key. |
+| `clear_glass` | Clear Glass | No. It changes the alpha of stained glass vertices while meshing. |
+| `clear_water` | Clear Water | No. It changes the alpha of water vertices while meshing. |
+| `dynamic_lights` | Dynamic Lights | No. It adds client-side light around held and dropped light items and, in Fancy mode, burning entities. |
+| `better_grass` | Better Grass | No. It changes the side texture of grass blocks that sit above lower grass blocks while meshing. |
+| `edge_smoothing` | Edge Smoothing | No. It filters the rendered world image for hard edges before the HUD is drawn. |
+| `sound_tweaks` | Sound Tweaks | No. It scales the volume of selected client sound groups; packets and gameplay are unchanged. |
 
 `cosmetics` controls Aether cape rendering and optional registry lookups.
 

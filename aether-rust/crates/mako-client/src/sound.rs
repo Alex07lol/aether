@@ -46,6 +46,8 @@ pub struct Sounds {
     rng: Rng,
     start: TickStart,
     cues: Vec<Cue>,
+    tweaks: Option<mako_mods::SoundTweaks>,
+    own: [f64; 3],
 }
 
 impl Sounds {
@@ -70,14 +72,30 @@ impl Sounds {
             rng: Rng::new(seed),
             start: TickStart::default(),
             cues: Vec::new(),
+            tweaks: None,
+            own: [0.0; 3],
         }
+    }
+
+    pub fn set_tweaks(&mut self, tweaks: Option<mako_mods::SoundTweaks>) {
+        self.tweaks = tweaks;
+    }
+
+    fn tweaked(&self, name: &str, at: Option<[f64; 3]>, volume: f32) -> f32 {
+        self.tweaks
+            .map_or(volume, |tweaks| tweaks.adjust(name, at, self.own, volume))
     }
 
     pub fn volumes(&self) -> &Arc<Volumes> {
         self.audio.volumes()
     }
 
-    pub fn set_listener(&self, position: Vec3, mc_yaw_degrees: f32) {
+    pub fn set_listener(&mut self, position: Vec3, mc_yaw_degrees: f32) {
+        self.own = [
+            f64::from(position.x),
+            f64::from(position.y),
+            f64::from(position.z),
+        ];
         self.audio.set_listener(Listener {
             x: f64::from(position.x),
             y: f64::from(position.y),
@@ -99,16 +117,21 @@ impl Sounds {
         self.audio.stop_all_records();
     }
 
+    fn play_local(&self, name: &str, volume: f32, pitch: f32) {
+        let volume = self.tweaked(name, None, volume);
+        self.audio.play(name, None, volume, pitch);
+    }
+
     pub fn local(&self, name: &str, volume: f32) {
-        self.audio.play(name, None, volume, 1.0);
+        self.play_local(name, volume, 1.0);
     }
 
     pub fn ui_click(&self) {
-        self.audio
-            .play("gui.button.press", None, UI_CLICK_VOLUME, 1.0);
+        self.play_local("gui.button.press", UI_CLICK_VOLUME, 1.0);
     }
 
     pub fn named(&mut self, name: &str, at: [f64; 3], volume: f32, pitch: f32) {
+        let volume = self.tweaked(name, Some(at), volume);
         self.audio.play(name, Some(at), volume, pitch);
     }
 
@@ -127,8 +150,8 @@ impl Sounds {
     }
 
     fn cue(&self, cue: Cue) {
-        self.audio
-            .play(cue.event, Some(cue.at), cue.volume, cue.pitch);
+        let volume = self.tweaked(cue.event, Some(cue.at), cue.volume);
+        self.audio.play(cue.event, Some(cue.at), volume, cue.pitch);
     }
 
     pub fn net(&mut self, sound: &NetSound, own: [f64; 3]) {
@@ -148,18 +171,15 @@ impl Sounds {
                 let pitch = 1.0 + self.rng.spread(0.2);
                 self.named("game.player.hurt", own, 1.0, pitch);
             }
-            NetSound::GuardianCurse => self.audio.play("mob.guardian.curse", None, 1.0, 1.0),
+            NetSound::GuardianCurse => self.play_local("mob.guardian.curse", 1.0, 1.0),
             NetSound::ZombieRemedy { at } => {
                 let volume = 1.0 + self.rng.next_f32();
                 let pitch = 0.3 + self.rng.next_f32() * 0.7;
                 self.named("mob.zombie.remedy", *at, volume, pitch);
             }
-            NetSound::HitDing => self.audio.play(
-                "random.successful_hit",
-                None,
-                HIT_DING_VOLUME,
-                HIT_DING_PITCH,
-            ),
+            NetSound::HitDing => {
+                self.play_local("random.successful_hit", HIT_DING_VOLUME, HIT_DING_PITCH)
+            }
             NetSound::Effect {
                 id,
                 at,

@@ -17,6 +17,12 @@ pub struct TerrainSettings {
     pub fancy: bool,
     pub mipmap_levels: u8,
     pub alternate_blocks: bool,
+    /// Alpha of stained glass vertices: 255 is vanilla.
+    pub glass_alpha: u8,
+    /// Alpha of water vertices: 255 is vanilla.
+    pub water_alpha: u8,
+    /// Better Grass mode: 0 off, 1 fast (grass), 2 fancy (also mycelium and podzol).
+    pub better_grass: u8,
 }
 
 impl Default for TerrainSettings {
@@ -26,6 +32,9 @@ impl Default for TerrainSettings {
             fancy: true,
             mipmap_levels: 4,
             alternate_blocks: true,
+            glass_alpha: 255,
+            water_alpha: 255,
+            better_grass: 0,
         }
     }
 }
@@ -897,6 +906,13 @@ impl Mesher {
                         RenderKind::Air | RenderKind::Unsupported => continue,
                     };
                     let origin = [x as u32, y as u32, z as u32];
+                    let alpha = if state.id() == 95 {
+                        u32::from(settings.glass_alpha)
+                    } else if matches!(state.id(), 8 | 9) {
+                        u32::from(settings.water_alpha)
+                    } else {
+                        255
+                    };
                     let lists = &mut lists[pass];
                     if info.kind == RenderKind::Cross {
                         let (tile, kind) = cross_look(tables, padded, i, info);
@@ -982,14 +998,35 @@ impl Mesher {
                         } else {
                             face_slot(face, &tops)
                         };
+                        let mut face_info = *info;
+                        if settings.better_grass > 0 && (2..=5).contains(&face) {
+                            let below = padded[n.wrapping_sub_signed(PAD_LAYER as isize)];
+                            let applies = match state.id() {
+                                2 => below.id() == 2,
+                                110 => settings.better_grass >= 2 && below.id() == 110,
+                                3 => {
+                                    settings.better_grass >= 2
+                                        && state.meta() == 2
+                                        && below.id() == 3
+                                        && below.meta() == 2
+                                }
+                                _ => false,
+                            };
+                            if applies {
+                                face_info.tex[face] = info.tex[0];
+                                face_info.overlay[face] = 0;
+                                face_info.tint[face] = info.tint[0];
+                            }
+                        }
                         emit_face(
                             &mut lists[slot],
-                            info,
+                            &face_info,
                             face,
                             origin,
                             &tops,
                             &lights,
                             (rotation, tint),
+                            alpha,
                         );
                     }
                 }
@@ -1077,6 +1114,7 @@ fn emit_face(
     tops: &[[u32; 2]; 2],
     lights: &[VertexLight; 4],
     (rotation, tint): (u32, u32),
+    alpha: u32,
 ) {
     let tile = u32::from(info.tex[face]);
     let overlay = u32::from(info.overlay[face]);
@@ -1095,6 +1133,7 @@ fn emit_face(
             sky: light.sky,
             block: light.block,
             ao: light.ao,
+            alpha,
         }));
     }
 }
@@ -1365,6 +1404,7 @@ fn emit_cross(
                 sky: light.sky,
                 block: light.block,
                 ao: light.ao,
+                alpha: 255,
             }));
         }
     }

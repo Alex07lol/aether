@@ -31,11 +31,14 @@ enum Job {
     Stop,
 }
 
-fn meshing_part(settings: TerrainSettings) -> (u8, bool, bool) {
+fn meshing_part(settings: TerrainSettings) -> (u8, bool, bool, u8, u8, u8) {
     (
         settings.smooth_lighting,
         settings.fancy,
         settings.alternate_blocks,
+        settings.glass_alpha,
+        settings.water_alpha,
+        settings.better_grass,
     )
 }
 

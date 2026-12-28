@@ -276,6 +276,7 @@ pub struct WorldRenderer {
     layout: wgpu::BindGroupLayout,
     frame_buffer: wgpu::Buffer,
     fog_buffer: wgpu::Buffer,
+    dyn_lights_buffer: wgpu::Buffer,
     statics_buffer: wgpu::Buffer,
     origin_buffer: wgpu::Buffer,
     palette_buffer: wgpu::Buffer,
@@ -506,9 +507,9 @@ fn world_bind_group(
     view: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
     frame: wgpu::BindingResource<'_>,
-    buffers: [&wgpu::Buffer; 4],
+    buffers: [&wgpu::Buffer; 5],
 ) -> wgpu::BindGroup {
-    let [statics, origins, fog, palettes] = buffers;
+    let [statics, origins, fog, palettes, dyn_lights] = buffers;
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("world"),
         layout,
@@ -540,6 +541,10 @@ fn world_bind_group(
             wgpu::BindGroupEntry {
                 binding: 6,
                 resource: palettes.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: dyn_lights.as_entire_binding(),
             },
         ],
     })
@@ -577,6 +582,11 @@ impl WorldRenderer {
         let fog_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fog"),
             contents: bytemuck::bytes_of(&FogUniform::disabled()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let dyn_lights_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("dynamic lights"),
+            contents: bytemuck::cast_slice(&[[0.0f32; 4]; 4]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let statics = StaticsUniform {
@@ -675,6 +685,7 @@ impl WorldRenderer {
                     },
                     count: None,
                 },
+                uniform_entry(7),
             ],
         });
         let frame_buffer = uniforms.buffer().clone();
@@ -693,6 +704,7 @@ impl WorldRenderer {
                 &origin_buffer,
                 &fog_buffer,
                 &palette_buffer,
+                &dyn_lights_buffer,
             ],
         );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -770,6 +782,7 @@ impl WorldRenderer {
             layout,
             frame_buffer,
             fog_buffer,
+            dyn_lights_buffer,
             statics_buffer,
             origin_buffer,
             palette_buffer,
@@ -1015,6 +1028,12 @@ impl WorldRenderer {
             .write_buffer(&self.fog_buffer, 0, bytemuck::bytes_of(fog));
     }
 
+    /// Up to four client-side point lights: xyz relative to the render origin, w is the level.
+    pub fn set_dynamic_lights(&self, lights: &[[f32; 4]; 4]) {
+        self.queue
+            .write_buffer(&self.dyn_lights_buffer, 0, bytemuck::cast_slice(lights));
+    }
+
     pub fn set_relative_view(&mut self, relative: Option<RelativeView>) {
         self.relative = relative;
     }
@@ -1136,6 +1155,7 @@ impl WorldRenderer {
                 &self.origin_buffer,
                 &self.fog_buffer,
                 &self.palette_buffer,
+                &self.dyn_lights_buffer,
             ],
         );
         self.atlas_texture = texture;
@@ -2317,6 +2337,7 @@ mod tests {
             mipmap_levels: 9,
             fancy: false,
             alternate_blocks: false,
+            ..TerrainSettings::default()
         });
         let s = r.terrain_settings();
         assert_eq!(s.smooth_lighting, 2);

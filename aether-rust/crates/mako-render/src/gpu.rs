@@ -16,6 +16,7 @@ use crate::daylight::{
     weathered_sun_brightness,
 };
 use crate::deferred::Deferred;
+use crate::edge_smoothing::EdgeSmoothing;
 use crate::entities::{
     EntityMesh, EntityRenderer, HD_CAPE_FRONT, SKIN_SIZE, SKULL_SKIN_ROWS, skull_gui_origin,
 };
@@ -41,6 +42,7 @@ pub const POST_PANORAMA: u8 = 2;
 pub const POST_MENU_BLUR: u8 = 4;
 pub const POST_HUD_BLUR: u8 = 8;
 pub const POST_RENDER_SCALE: u8 = 16;
+pub const POST_EDGE_SMOOTHING: u8 = 32;
 use crate::screen_overlay::{OverlayView, ScreenOverlay};
 use crate::shadows::{ShadowRenderer, Shadows};
 use crate::sky::SkyRenderer;
@@ -158,6 +160,8 @@ pub struct Renderer {
     blur_pipelines: Deferred<BlurPipelines>,
     motion_weight: Option<f32>,
     motion_blur: Option<MotionBlur>,
+    edge_smoothing: bool,
+    edge_post: Option<EdgeSmoothing>,
     boxes: Boxes,
     box_renderer: BoxRenderer,
     entities: EntityMesh,
@@ -1097,6 +1101,8 @@ impl Renderer {
             blur_pipelines,
             motion_weight: None,
             motion_blur: None,
+            edge_smoothing: false,
+            edge_post: None,
             boxes: Boxes::default(),
             box_renderer,
             entities: EntityMesh::with_box_instances(),
@@ -1423,6 +1429,10 @@ impl Renderer {
         self.motion_weight = weight;
     }
 
+    pub fn set_edge_smoothing(&mut self, enabled: bool) {
+        self.edge_smoothing = enabled;
+    }
+
     pub fn set_background_blur(&mut self, enabled: bool) {
         self.blur_background = enabled;
     }
@@ -1456,6 +1466,10 @@ impl Renderer {
 
     pub fn set_fullbright(&mut self, strength: f32) {
         self.world.set_fullbright(strength);
+    }
+
+    pub fn set_dynamic_lights(&mut self, lights: &[[f32; 4]; 4]) {
+        self.world.set_dynamic_lights(lights);
     }
 
     pub fn set_sky_state(&mut self, state: SkyState) {
@@ -1997,6 +2011,14 @@ impl Renderer {
         if self.render_scale < render_scale::FULL_PERCENT {
             parts |= POST_RENDER_SCALE;
         }
+        if self.edge_smoothing
+            && self.motion_weight.is_none()
+            && !self.blur_background
+            && !self.panorama_active
+            && self.render_scale >= render_scale::FULL_PERCENT
+        {
+            parts |= POST_EDGE_SMOOTHING;
+        }
         parts
     }
 
@@ -2096,10 +2118,31 @@ impl Renderer {
             }
             None => self.motion_blur = None,
         }
-        let scene_view = match (&self.motion_blur, blur) {
-            (Some(motion), _) => motion.scene.as_ref().unwrap_or(view),
-            (None, Some(blur)) => &blur.scene,
-            (None, None) => view,
+        let edge_active = self.edge_smoothing
+            && blur.is_none()
+            && motion.is_none()
+            && !self.panorama_active
+            && self.scaled.is_none();
+        if edge_active {
+            let size = self.size();
+            if self
+                .edge_post
+                .as_ref()
+                .is_none_or(|edge| edge.size() != size)
+            {
+                self.edge_post = Some(EdgeSmoothing::new(&self.device, self.config.format, size));
+            }
+        } else {
+            self.edge_post = None;
+        }
+        let scene_view = if edge_active {
+            self.edge_post.as_ref().unwrap().scene()
+        } else {
+            match (&self.motion_blur, blur) {
+                (Some(motion), _) => motion.scene.as_ref().unwrap_or(view),
+                (None, Some(blur)) => &blur.scene,
+                (None, None) => view,
+            }
         };
         let scaled = self.scaled.as_ref();
         let scene_size = scaled.map_or((self.config.width, self.config.height), ScaledScene::size);
@@ -2337,6 +2380,7 @@ impl Renderer {
         let merge_overlay = blur.is_none()
             && motion.is_none()
             && scaled.is_none()
+            && !edge_active
             // The panorama is a post pass: without one it was never drawn.
             && !self.panorama_active;
         self.ui_renderer.prepare(
@@ -2557,7 +2601,11 @@ impl Renderer {
             });
             self.ui_renderer.draw_under_blur(&mut pass);
         }
-        let post = motion.is_some() || self.panorama_active || blur.is_some() || scaled.is_some();
+        let post = motion.is_some()
+            || self.panorama_active
+            || blur.is_some()
+            || scaled.is_some()
+            || edge_active;
         if let (Some(motion), Some(weight)) = (&mut self.motion_blur, motion) {
             motion.draw(&mut encoder, &self.queue, view, weight);
         }
@@ -2582,6 +2630,9 @@ impl Renderer {
                 full_blur,
                 self.blur_regions && self.ui.has_blur(),
             );
+        }
+        if edge_active && let Some(edge) = &self.edge_post {
+            edge.draw(&mut encoder, view);
         }
         let timer = &self.gpu_timer;
         if post {
