@@ -34,8 +34,13 @@ public abstract class BlockModelRendererMixin {
         at = @At("HEAD"), cancellable = true, require = 1
     )
     private void aether$skipEnclosedLeaves(IBlockAccess world, IBakedModel model, IBlockState state, BlockPos pos,
-                                      WorldRenderer renderer, boolean ambientOcclusion,
+                                      WorldRenderer renderer, boolean checkSides,
                                       CallbackInfoReturnable<Boolean> cir) {
+        int result = dev.aether.fabric.performance.TerrainMesher.emit(world, model, state, pos, renderer, checkSides);
+        if (result >= 0) {
+            cir.setReturnValue(result == 1);
+            return;
+        }
         if (world != null && pos != null && state != null && state.getBlock() instanceof BlockLeavesBase
             && LeafCulling.mode() == LeafCulling.ENCLOSED && LeafCulling.isEnclosed(world, pos)) {
             if (UiProbe.HOOKS) UiProbe.hit("enclosed block skipped");

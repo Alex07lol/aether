@@ -67,6 +67,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         enableDefault(new FastWeatherModule());
         AbstractModule.registerModule(new LeafCullingModule());
         enableDefault(new ChunkBudgetModule());
+        AbstractModule.registerModule(new TerrainMesherModule());
         enableDefault(new dev.aether.module.impl.performance.FastMathModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.FastRenderModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.SmoothFpsModule());
