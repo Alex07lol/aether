@@ -119,8 +119,14 @@ public abstract class EntityRendererMixin {
         dev.aether.fabric.graphics.WorldScaleRenderer.begin(pass);
     }
 
+    @Inject(method = "renderWorldPass", at = @At(value = "CONSTANT", args = "intValue=256"), require = 0)
+    private void aether$beforeHandDepthClear(int pass, float partialTicks, long deadline, CallbackInfo ci) {
+        dev.aether.fabric.graphics.WorldScaleRenderer.beforeHand(partialTicks);
+    }
+
     @Inject(method = "renderWorldPass", at = @At("RETURN"), require = 1)
     private void aether$finishScaledWorld(int pass, float partialTicks, long deadline, CallbackInfo ci) {
+        dev.aether.fabric.graphics.WorldScaleRenderer.beforeHand(partialTicks);
         dev.aether.fabric.graphics.WorldScaleRenderer.end();
     }
 

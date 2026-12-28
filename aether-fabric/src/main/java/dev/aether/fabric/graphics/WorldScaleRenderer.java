@@ -13,14 +13,15 @@ import org.lwjgl.opengl.GLContext;
 /** One reusable color/depth target for the mono world pass. No HUD or menu scaling. */
 public final class WorldScaleRenderer {
     private static int fbo, color, depth, width, height, destination, displayW, displayH;
-    private static boolean active, failed, shade;
+    private static boolean active, failed, shade, shadows;
     private WorldScaleRenderer() {}
 
     public static void begin(int pass) {
         if (active || failed || pass != 2 || !AetherFabricClient.isGlRendering()) return;
         int requested = AdaptiveModule.worldPercent();
         shade = WorldShader.requested();
-        if (requested >= 100 && !shade) {
+        shadows = ContactShadows.requested();
+        if (requested >= 100 && !shade && !shadows) {
             if (fbo != 0) release();
             return;
         }
@@ -31,7 +32,7 @@ public final class WorldScaleRenderer {
         displayW = mc.displayWidth;
         displayH = mc.displayHeight;
         int scale = WorldScale.safePercent(displayW, displayH, requested);
-        if ((scale >= 100 && !shade) || displayW <= 0 || displayH <= 0) return;
+        if ((scale >= 100 && !shade && !shadows) || displayW <= 0 || displayH <= 0) return;
         try {
             if (!GLContext.getCapabilities().OpenGL30) { failed = true; return; }
             destination = mc.getFramebuffer().framebufferObject;
@@ -77,6 +78,14 @@ public final class WorldScaleRenderer {
         }
     }
 
+    public static void beforeHand(float partial) {
+        if (active && shadows && GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING) == fbo
+                && GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING) == fbo) {
+            shadows = false;
+            ContactShadows.draw(width, height, partial);
+        }
+    }
+
     public static void end() {
         if (!active) return;
         active = false;
@@ -100,6 +109,7 @@ public final class WorldScaleRenderer {
 
     public static void shutdown() {
         release();
+        ContactShadows.release();
         WorldShader.shutdown();
     }
 

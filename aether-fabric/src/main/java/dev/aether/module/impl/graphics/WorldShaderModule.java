@@ -16,6 +16,8 @@ public final class WorldShaderModule extends AbstractModule {
                 .description("Select a trusted pack in shaderpacks containing shaders/final.fsh. F3+T reloads edits.");
         addNumber("saturation", "Saturation (%)", 110, 0, 200, 5);
         addNumber("contrast", "Contrast (%)", 100, 50, 150, 5);
+        addNumber("contact", "Sun Contact Shadows (%)", 0, 0, 70, 5)
+                .description("Trace nearby daylight shadows in screen space. Adds a depth pass on OpenGL.");
         addNumber("sharpness", "Sharpness (%)", 0, 0, 100, 5);
         instance = this;
     }
