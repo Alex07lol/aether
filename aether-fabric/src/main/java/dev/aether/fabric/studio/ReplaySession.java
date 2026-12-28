@@ -59,6 +59,14 @@ public final class ReplaySession {
     private volatile Thread finalizer;
     private volatile boolean writeFailed;
     private boolean startAfterBuffer;
+    private String pendingDesktop, pendingMic;
+    private volatile dev.aether.fabric.studio.audio.RecordingAudio audio;
+    private long encodedFrames;
+
+    public String audioStatus() {
+        dev.aether.fabric.studio.audio.RecordingAudio current = audio;
+        return current == null ? "" : current.status();
+    }
     private boolean shuttingDown;
     private long startMs;
     private long framesRecorded;
@@ -272,14 +280,22 @@ public final class ReplaySession {
     }
 
     public void start(Minecraft mc) {
+        start(mc, null, null);
+    }
+
+    public void start(Minecraft mc, String desktop, String microphone) {
         synchronized (lock) {
             if (recording || shuttingDown || state == LifecycleState.FINALIZING) return;
             if (buffering) {
+                pendingDesktop = desktop;
+                pendingMic = microphone;
                 startAfterBuffer = true;
                 stopBuffer();
                 return;
             }
             startAfterBuffer = false;
+            pendingDesktop = pendingMic = null;
+            encodedFrames = 0;
             writeFailed = false;
             File gameDir = mc != null ? mc.mcDataDir : new File(".");
             activeGameDir = gameDir;
@@ -349,6 +365,14 @@ public final class ReplaySession {
                 }
 
                 StudioRecovery.writeManifest(manifestFile, "RECORDING", 0L, false);
+                startMs = System.currentTimeMillis();
+                framePacer.reset(System.nanoTime());
+                if (desktop != null || microphone != null) {
+                    if (usingFfmpeg) audio = new dev.aether.fabric.studio.audio.RecordingAudio(
+                            ffmpeg, activeMp4File, desktop, microphone);
+                    else NotificationService.push(NotificationService.Level.WARNING, "Studio Audio",
+                            "FFmpeg unavailable. Recording without audio.", 4000L);
+                }
                 recording = true;
                 state = LifecycleState.RECORDING;
                 writerThread = new Thread(this::drainLoop, "Aether-Studio-Writer");
@@ -592,9 +616,10 @@ public final class ReplaySession {
     public void tick(Minecraft mc) {
         if (mc == null || mc.thePlayer == null || mc.theWorld == null) {
             startAfterBuffer = false;
+            pendingDesktop = pendingMic = null;
         } else if (startAfterBuffer && state != LifecycleState.FINALIZING) {
             startAfterBuffer = false;
-            start(mc);
+            start(mc, pendingDesktop, pendingMic);
         }
         if (writeFailed && isCapturingVideo()) {
             finish(isBuffering(), true);
@@ -745,6 +770,7 @@ public final class ReplaySession {
         synchronized (lock) {
             if (buffer ? !buffering : !recording) return;
             recording = buffering = false;
+            if (audio != null) audio.stop();
             state = LifecycleState.FINALIZING;
             long elapsed = Math.max(0L, System.currentTimeMillis() - startMs);
             // Drop GL objects here. The encoder owns only CPU arrays and can finish independently.
@@ -793,6 +819,10 @@ public final class ReplaySession {
             return;
         }
         closeQuietly();
+        if (audio != null) {
+            audio.finish(!writeFailed, encodedFrames, activeFps);
+            audio = null;
+        }
         framePool.clearBuffers();
         if (buffer) {
             cleanBufferDir(bufferDir);
@@ -868,6 +898,7 @@ public final class ReplaySession {
                 if (out != null) {
                     try {
                         out.write(raw.rgb);
+                        encodedFrames++;
                         synchronized (lock) { bytesWritten += raw.rgb.length; }
                     } catch (IOException ignored) {
                         writeFailed = true;

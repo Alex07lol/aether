@@ -93,6 +93,22 @@ public final class GuiAetherStudio extends GuiScreen {
     private TimelineProject timeline = new TimelineProject("Studio Project");
     private final FreeCamController freeCam = new FreeCamController();
     private int exportTracks = 1;
+    private String nextDesktop, nextMic;
+    private volatile java.util.List<String> inputs;
+
+    private void scanInputs() {
+        java.util.concurrent.CompletableFuture.supplyAsync(
+                dev.aether.fabric.studio.audio.AudioTrackManager::listCaptureDevices)
+                .thenAccept(names -> inputs = names);
+    }
+
+    private String nextInput(String current, String other) {
+        java.util.List<String> names = inputs;
+        if (names == null) return null;
+        for (int i = current == null ? 0 : names.indexOf(current) + 1; i < names.size(); i++)
+            if (!names.get(i).equals(other)) return names.get(i);
+        return null;
+    }
 
     private BufferedImage canvasImage;
     private int chromeTex = -1;
@@ -221,7 +237,13 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + libraryScroll;
         h = 31 * h + Float.floatToIntBits(timelineZoom);
         h = 31 * h + StudioThumbs.version();
-        h = 31 * h + ReplaySession.instance().state().ordinal();
+        ReplaySession capture = ReplaySession.instance();
+        h = 31 * h + capture.state().ordinal();
+        h = 31 * h + (inputs == null ? -1 : inputs.size());
+        if (capture.isRecording()) {
+            h = 31 * h + (int)capture.elapsedSeconds();
+            h = 31 * h + capture.audioStatus().hashCode();
+        }
         h = 31 * h + (ReplaySession.instance().isBuffering() ? 1 : 0);
         h = 31 * h + ReplaySession.instance().instantReplaySeconds();
         h = 31 * h + ReplaySession.instance().targetHeight();
@@ -329,7 +351,7 @@ public final class GuiAetherStudio extends GuiScreen {
             canSave ? C_TEXT : C_TEXT_MUTED);
 
         // Status pill to the left of Save Clip
-        String status = rec ? String.format("REC %ds", session.elapsedSeconds())
+        String status = rec ? String.format("REC %ds", session.elapsedSeconds()) + session.audioStatus()
             : buf ? ("BUF " + session.instantReplaySeconds() + "s")
             : StudioExporter.instance().isExporting() ? "Exporting..." : encoderSummary;
         g.setFont(F_SMALL);
@@ -588,6 +610,14 @@ public final class GuiAetherStudio extends GuiScreen {
             g.setFont(F_TINY);
             g.setColor(new Color(C_TEXT_SEC, true));
             g.drawString("Only existing tracks are exported.", x + 4, y + 122);
+            g.drawString("Next manual recording", x + 4, y + 150);
+            inspectorRow(g, x, y + 160, w, "Desktop", nextDesktop == null ? "Off" : nextDesktop);
+            inspectorRow(g, x, y + 194, w, "Microphone", nextMic == null ? "Off" : nextMic);
+            g.setColor(new Color(C_TEXT_SEC, true));
+            g.setFont(F_TINY);
+            g.drawString(inputs == null ? "Scanning inputs..." : inputs.isEmpty()
+                    ? "No capture inputs found" : "Select a monitor for desktop audio.", x + 4, y + 240);
+            g.drawString("Right-click a row to turn it off.", x + 4, y + 256);
         } else {
             ReplaySession session = ReplaySession.instance();
             inspectorRow(g, x, y, w, "Preset", selectedPreset.label);
@@ -856,7 +886,10 @@ public final class GuiAetherStudio extends GuiScreen {
             if (inBox(px, py, expX, 10, 76, 26)) { openFolder(StudioExporter.exportsDir(mc != null ? mc.mcDataDir : null)); return; }
             if (inBox(px, py, recX, 10, 90, 26)) {
                 if (ReplaySession.instance().isRecording()) ReplaySession.instance().stop();
-                else ReplaySession.instance().start(mc);
+                else if (ReplaySession.instance().state() != ReplaySession.LifecycleState.FINALIZING) {
+                    ReplaySession.instance().start(mc, nextDesktop, nextMic);
+                    nextDesktop = nextMic = null;
+                }
                 dirty();
                 return;
             }
@@ -1035,7 +1068,9 @@ public final class GuiAetherStudio extends GuiScreen {
         int tx = x + 20;
         InspectorTab[] tabs = InspectorTab.values();
         for (int i = 0; i < 4; i++) {
-            if (inBox(px, py, tx + i * (tw + 3), bodyT + 7, tw, 20)) { inspectorTab = tabs[i]; dirty(); return; }
+            if (inBox(px, py, tx + i * (tw + 3), bodyT + 7, tw, 20)) { inspectorTab = tabs[i];
+                if (inspectorTab == InspectorTab.AUDIO) scanInputs();
+                dirty(); return; }
         }
         int y = bodyT + 38;
         if (inspectorTab == InspectorTab.CAMERA) {
@@ -1056,6 +1091,10 @@ public final class GuiAetherStudio extends GuiScreen {
             } else if (inBox(px, py, x, y + 68, w, 28)) cp.hideMobs = !cp.hideMobs;
             else if (inBox(px, py, x, y + 102, w, 28)) cp.verticalSafeArea9x16 = !cp.verticalSafeArea9x16;
         } else if (inspectorTab == InspectorTab.AUDIO) {
+            if (inBox(px, py, x, y + 160, w, 28))
+                nextDesktop = mouseButton == 1 ? null : nextInput(nextDesktop, nextMic);
+            if (inBox(px, py, x, y + 194, w, 28))
+                nextMic = mouseButton == 1 ? null : nextInput(nextMic, nextDesktop);
             for (int track = 0; track < 3; track++) {
                 if (inBox(px, py, x, y + track * 34, w, 28)) exportTracks ^= 1 << track;
             }
