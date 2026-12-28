@@ -39,6 +39,13 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            aether-rust
+            launcher-tauri/src-tauri
+
       - name: Build Fabric client mod
         shell: bash
         working-directory: aether-fabric
