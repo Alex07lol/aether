@@ -69,7 +69,7 @@ public abstract class MinecraftMixin {
     @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"), require = 0)
     private void aether$releaseScaledWorld(CallbackInfo ci) {
         dev.aether.fabric.performance.ItemOcclusion.release();
-        dev.aether.fabric.graphics.WorldScaleRenderer.release();
+        dev.aether.fabric.graphics.WorldScaleRenderer.shutdown();
     }
 
     @Inject(method = "runGameLoop", at = @At("HEAD"), require = 0)

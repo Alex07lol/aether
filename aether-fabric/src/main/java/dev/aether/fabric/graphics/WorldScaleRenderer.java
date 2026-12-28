@@ -13,13 +13,14 @@ import org.lwjgl.opengl.GLContext;
 /** One reusable color/depth target for the mono world pass. No HUD or menu scaling. */
 public final class WorldScaleRenderer {
     private static int fbo, color, depth, width, height, destination, displayW, displayH;
-    private static boolean active, failed;
+    private static boolean active, failed, shade;
     private WorldScaleRenderer() {}
 
     public static void begin(int pass) {
         if (active || failed || pass != 2 || !AetherFabricClient.isGlRendering()) return;
         int requested = AdaptiveModule.worldPercent();
-        if (requested >= 100) {
+        shade = WorldShader.requested();
+        if (requested >= 100 && !shade) {
             if (fbo != 0) release();
             return;
         }
@@ -30,7 +31,7 @@ public final class WorldScaleRenderer {
         displayW = mc.displayWidth;
         displayH = mc.displayHeight;
         int scale = WorldScale.safePercent(displayW, displayH, requested);
-        if (scale >= 100) return;
+        if ((scale >= 100 && !shade) || displayW <= 0 || displayH <= 0) return;
         try {
             if (!GLContext.getCapabilities().OpenGL30) { failed = true; return; }
             destination = mc.getFramebuffer().framebufferObject;
@@ -51,13 +52,13 @@ public final class WorldScaleRenderer {
     private static void allocate(int w, int h) {
         release();
         int previous = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
+        int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
             fbo = GL30.glGenFramebuffers();
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbo);
-            color = GL30.glGenRenderbuffers();
-            GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, color);
-            GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL11.GL_RGBA8, w, h);
-            GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL30.GL_RENDERBUFFER, color);
+            color = UiBlurRenderer.makeTexture(w, h);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                    GL11.GL_TEXTURE_2D, color, 0);
             depth = GL30.glGenRenderbuffers();
             GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, depth);
             GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, GL14.GL_DEPTH_COMPONENT24, w, h);
@@ -70,6 +71,7 @@ public final class WorldScaleRenderer {
             release();
             throw error;
         } finally {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
             GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, previous);
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, destination);
         }
@@ -86,6 +88,7 @@ public final class WorldScaleRenderer {
             }
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, destination);
+            if (shade && WorldShader.composite(color, width, height, displayW, displayH)) return;
             GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, displayW, displayH,
                     GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
         } finally {
@@ -95,8 +98,13 @@ public final class WorldScaleRenderer {
         }
     }
 
-    public static void release() {
-        if (color != 0) GL30.glDeleteRenderbuffers(color);
+    public static void shutdown() {
+        release();
+        WorldShader.shutdown();
+    }
+
+    private static void release() {
+        if (color != 0) GL11.glDeleteTextures(color);
         if (depth != 0) GL30.glDeleteRenderbuffers(depth);
         if (fbo != 0) GL30.glDeleteFramebuffers(fbo);
         fbo = color = depth = width = height = 0;
