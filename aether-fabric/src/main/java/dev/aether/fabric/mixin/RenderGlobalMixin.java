@@ -230,8 +230,11 @@ public abstract class RenderGlobalMixin {
             ordinal = 0),
         require = 0
     )
-    private void aether$sun(TextureManager manager, ResourceLocation location) {
+    private void aether$sun(TextureManager manager, ResourceLocation location, float partial, int pass) {
         AbstractModule module = AbstractModule.getModule(SkyCustomizationModule.ID);
+        if (module != null && module.isEnabled() && module.boolValue("packSky", false)) {
+            dev.aether.fabric.graphics.PackSky.draw(manager, partial);
+        }
         if (module != null && module.isEnabled() && !module.boolValue("sun", true)) {
             manager.bindTexture(aether$transparent());
         } else {
