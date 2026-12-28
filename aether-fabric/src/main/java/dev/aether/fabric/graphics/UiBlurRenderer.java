@@ -84,7 +84,8 @@ public final class UiBlurRenderer {
         int width = mc.displayWidth;
         int height = mc.displayHeight;
         if (width <= 0 || height <= 0 || radius == 0) return;
-        int scale = module.boolValue("half_resolution", false) ? 2 : 1;
+        int scale = module.boolValue("quarter_resolution", false) ? 4
+                : module.boolValue("half_resolution", false) ? 2 : 1;
         int previousFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         float spread = radius * (amount / 100.0F);

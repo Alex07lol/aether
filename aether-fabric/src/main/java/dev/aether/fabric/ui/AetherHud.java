@@ -601,20 +601,28 @@ public final class AetherHud {
         if (crosshair.boolValue("hideThirdPerson", true) && mc.gameSettings.thirdPersonView != 0) return;
         int cx = resolution.getScaledWidth() / 2;
         int cy = resolution.getScaledHeight() / 2;
+        cx += crosshair.intValue("offsetX", 0);
+        cy += crosshair.intValue("offsetY", 0);
         int size = crosshair.intValue("size", 8);
         int gap = crosshair.intValue("gap", 4);
         int thickness = crosshair.intValue("thickness", 1);
         int color = crosshair.intValue("color", 0xFFFFFFFF);
         boolean outline = crosshair.boolValue("outline", false);
         int outlineColor = crosshair.intValue("outlineColor", 0xFF000000);
+        int dot = crosshair.intValue("dotSize", 0);
+        if (dot <= 0) dot = thickness;
         String shape = crosshair.stringValue("shape", "Cross");
         int half = thickness / 2;
         int remainder = thickness % 2;
         if ("Dot".equalsIgnoreCase(shape)) {
-            drawCrosshairDot(cx, cy, thickness, color, outline, outlineColor);
+            drawCrosshairDot(cx, cy, dot, color, outline, outlineColor);
             return;
         }
         if ("Circle".equalsIgnoreCase(shape)) {
+            int radius = Math.max(1, Math.min(24, size));
+            if (outline) drawRing(cx, cy, radius + 1, thickness + 2, outlineColor);
+            drawRing(cx, cy, radius, thickness, color);
+        } else if ("Square".equalsIgnoreCase(shape)) {
             drawCrosshairRect(cx - size, cy - size, cx + size + 1, cy - size + thickness, color, outline, outlineColor);
             drawCrosshairRect(cx - size, cy + size - thickness + 1, cx + size + 1, cy + size + 1, color, outline, outlineColor);
             drawCrosshairRect(cx - size, cy - size, cx - size + thickness, cy + size + 1, color, outline, outlineColor);
@@ -622,12 +630,44 @@ public final class AetherHud {
         } else {
             drawCrosshairRect(cx - size - gap, cy - half, cx - gap, cy + half + remainder, color, outline, outlineColor);
             drawCrosshairRect(cx + gap, cy - half, cx + size + gap, cy + half + remainder, color, outline, outlineColor);
-            drawCrosshairRect(cx - half, cy - size - gap, cx + half + remainder, cy - gap, color, outline, outlineColor);
+            if (!"T".equalsIgnoreCase(shape)) drawCrosshairRect(cx - half, cy - size - gap, cx + half + remainder, cy - gap, color, outline, outlineColor);
             drawCrosshairRect(cx - half, cy + gap, cx + half + remainder, cy + size + gap, color, outline, outlineColor);
         }
         if (crosshair.boolValue("showDot", false)) {
-            drawCrosshairDot(cx, cy, thickness, color, outline, outlineColor);
+            drawCrosshairDot(cx, cy, dot, color, outline, outlineColor);
         }
+    }
+
+    private static void drawRing(int cx, int cy, int radius, int thickness, int color) {
+        int inner = Math.max(0, radius - thickness + 1);
+        Tessellator tess = Tessellator.getInstance();
+        WorldRenderer v = tess.getWorldRenderer();
+        GlStateManager.enableBlend();
+        GlStateManager.disableTexture2D();
+        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.color(((color >>> 16) & 255) / 255F, ((color >>> 8) & 255) / 255F,
+                (color & 255) / 255F, (color >>> 24) / 255F);
+        v.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION);
+        for (int y = -radius; y <= radius; y++) {
+            int x = (int) Math.sqrt(radius * radius - y * y);
+            int hole = Math.abs(y) < inner ? (int) Math.sqrt(inner * inner - y * y) : 0;
+            if (hole == 0) span(v, cx - x, cx + x + 1, cy + y);
+            else {
+                span(v, cx - x, cx - hole + 1, cy + y);
+                span(v, cx + hole, cx + x + 1, cy + y);
+            }
+        }
+        tess.draw();
+        GlStateManager.enableTexture2D();
+        GlStateManager.disableBlend();
+        GlStateManager.color(1, 1, 1, 1);
+    }
+
+    private static void span(WorldRenderer v, int left, int right, int y) {
+        v.pos(right, y, 0).endVertex();
+        v.pos(left, y, 0).endVertex();
+        v.pos(left, y + 1, 0).endVertex();
+        v.pos(right, y + 1, 0).endVertex();
     }
 
     private static void drawCrosshairDot(int cx, int cy, int thickness, int color,

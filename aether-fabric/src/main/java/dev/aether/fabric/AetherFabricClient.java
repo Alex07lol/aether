@@ -85,6 +85,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new dev.aether.module.impl.graphics.BetterGrassModule());
         if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
 
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.ServerProfilesModule());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.HudGlobalStyle());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.MouseMovementModule());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.PvpAlertsModule());
@@ -215,6 +216,8 @@ public final class AetherFabricClient implements ClientModInitializer {
     public static void onClientTick(Minecraft mc) {
         dev.aether.fabric.cosmetic.SharedCapes.tick(mc);
         dev.aether.fabric.cosmetic.AetherPresence.tick(mc);
+        dev.aether.fabric.config.FabricModuleConfig.switchServer(mc != null && mc.theWorld != null
+                && mc.getCurrentServerData() != null ? mc.getCurrentServerData().serverIP : null);
         dev.aether.fabric.config.FabricModuleConfig.tick();
         syncSettings();
         // Recover Aether's title screen after a vanilla screen transition.
