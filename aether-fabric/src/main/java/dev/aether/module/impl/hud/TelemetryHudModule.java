@@ -41,6 +41,10 @@ public final class TelemetryHudModule extends AbstractModule {
     private static volatile int activeSampleConsumers;
     private static long lastFrameNs;
 
+    private static final class GcBeans {
+        static final List<GarbageCollectorMXBean> ALL = ManagementFactory.getGarbageCollectorMXBeans();
+    }
+
     private final Mode mode;
 
     public TelemetryHudModule(Mode mode) {
@@ -60,14 +64,15 @@ public final class TelemetryHudModule extends AbstractModule {
 
     @Override
     protected void onEnable() {
-        if (mode == Mode.FPS_GRAPH || mode == Mode.FRAMETIME_GRAPH || mode == Mode.SYSTEM_MONITOR) {
+        if (mode == Mode.FPS_GRAPH || mode == Mode.FRAMETIME_GRAPH) {
             activeSampleConsumers++;
         }
     }
 
     @Override
     protected void onDisable() {
-        if (mode == Mode.FPS_GRAPH || mode == Mode.FRAMETIME_GRAPH || mode == Mode.SYSTEM_MONITOR) {
+        if (mode == Mode.PING_GRAPH) PING_RING.clear();
+        if (mode == Mode.FPS_GRAPH || mode == Mode.FRAMETIME_GRAPH) {
             activeSampleConsumers = Math.max(0, activeSampleConsumers - 1);
         }
     }
@@ -118,7 +123,7 @@ public final class TelemetryHudModule extends AbstractModule {
                 long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L);
                 long maxMb = rt.maxMemory() / (1024L * 1024L);
                 long gcCount = 0L;
-                List<GarbageCollectorMXBean> gcs = ManagementFactory.getGarbageCollectorMXBeans();
+                List<GarbageCollectorMXBean> gcs = GcBeans.ALL;
                 for (int i = 0; i < gcs.size(); i++) {
                     long c = gcs.get(i).getCollectionCount();
                     if (c > 0) gcCount += c;

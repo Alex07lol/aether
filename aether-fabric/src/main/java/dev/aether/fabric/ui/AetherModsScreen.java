@@ -14,7 +14,6 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -86,9 +85,9 @@ public final class AetherModsScreen extends GuiScreen {
     private static final Font F_TINY;
 
     static {
-        Font reg = loadFont("/assets/aether/fonts/Inter-Regular.ttf", 13F);
-        Font med = loadFont("/assets/aether/fonts/Inter-Medium.ttf", 14F);
-        Font semi = loadFont("/assets/aether/fonts/Inter-SemiBold.ttf", 14F);
+        Font reg = MenuArt.font("Regular");
+        Font med = MenuArt.font("Medium");
+        Font semi = MenuArt.font("SemiBold");
         F_BRAND = semi.deriveFont(17F);
         F_HEADING = semi.deriveFont(22F);
         F_SUBHEAD = semi.deriveFont(12F);
@@ -96,16 +95,6 @@ public final class AetherModsScreen extends GuiScreen {
         F_BODY = reg.deriveFont(13F);
         F_SMALL = reg.deriveFont(11.5F);
         F_TINY = med.deriveFont(10.5F);
-    }
-
-    private static Font loadFont(String path, float size) {
-        try (InputStream in = AetherModsScreen.class.getResourceAsStream(path)) {
-            if (in != null) {
-                return Font.createFont(Font.TRUETYPE_FONT, in).deriveFont(size);
-            }
-        } catch (Exception ignored) {
-        }
-        return new Font("SansSerif", Font.PLAIN, Math.round(size));
     }
 
     private enum SortMode {

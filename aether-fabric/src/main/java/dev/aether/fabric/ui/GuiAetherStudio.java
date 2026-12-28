@@ -220,7 +220,7 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + libraryScroll;
         h = 31 * h + Float.floatToIntBits(timelineZoom);
         h = 31 * h + StudioThumbs.version();
-        h = 31 * h + (ReplaySession.instance().isRecording() ? 1 : 0);
+        h = 31 * h + ReplaySession.instance().state().ordinal();
         h = 31 * h + (ReplaySession.instance().isBuffering() ? 1 : 0);
         h = 31 * h + ReplaySession.instance().instantReplaySeconds();
         h = 31 * h + ReplaySession.instance().targetHeight();
@@ -308,7 +308,7 @@ public final class GuiAetherStudio extends GuiScreen {
         ReplaySession session = ReplaySession.instance();
         rx -= 98;
         boolean rec = session.isRecording();
-        pill(g, rx, 10, 90, 26, 6, rec ? "Stop Rec" : "Start Rec", F_TITLE,
+        pill(g, rx, 10, 90, 26, 6, session.state() == ReplaySession.LifecycleState.FINALIZING ? "Saving..." : rec ? "Stop Rec" : "Start Rec", F_TITLE,
             rec ? C_ERROR : C_ACCENT, rec ? C_ERROR : C_ACCENT, C_TEXT);
 
         boolean buf = session.isBuffering();
@@ -850,7 +850,8 @@ public final class GuiAetherStudio extends GuiScreen {
                 return;
             }
             if (inBox(px, py, bufX, 10, 84, 26)) {
-                ReplaySession.instance().toggleBuffer(mc);
+                if (ReplaySession.instance().state() == ReplaySession.LifecycleState.FINALIZING) return;
+            ReplaySession.instance().toggleBuffer(mc);
                 dev.aether.module.AbstractModule mod = dev.aether.module.AbstractModule.getModule(
                     dev.aether.module.impl.interface_.AetherStudioModule.ID);
                 if (mod != null) {

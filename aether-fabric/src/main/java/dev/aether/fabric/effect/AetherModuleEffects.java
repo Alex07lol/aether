@@ -119,10 +119,11 @@ public final class AetherModuleEffects {
 
         if (++pingSampleTicks >= 10) {
             pingSampleTicks = 0;
-            if (mc.getNetHandler() != null && mc.thePlayer.getUniqueID() != null) {
+            if (enabled(TelemetryHudModule.Mode.PING_GRAPH.id)
+                    && mc.getNetHandler() != null && mc.thePlayer.getUniqueID() != null) {
                 NetworkPlayerInfo info = mc.getNetHandler().getPlayerInfo(mc.thePlayer.getUniqueID());
-                if (info != null && info.getResponseTime() >= 0) {
-                    TelemetryHudModule.pingRing().record(info.getResponseTime());
+                if (info != null) {
+                    TelemetryHudModule.recordPingSample(info.getResponseTime());
                 }
             }
         }
@@ -216,7 +217,6 @@ public final class AetherModuleEffects {
     }
 
     private static boolean enabled(String id) {
-        AbstractModule module = AbstractModule.getModule(id);
-        return module != null && module.isEnabled();
+        return setting(id) != null;
     }
 }

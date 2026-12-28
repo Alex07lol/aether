@@ -6,7 +6,6 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.geom.RoundRectangle2D;
-import java.io.InputStream;
 
 /**
  * Shared Aether Graphite UI tokens, Inter typography, and antialiased Java2D primitives
@@ -34,9 +33,9 @@ final class StudioArt {
     static final Font F_TINY;
 
     static {
-        Font reg = loadFont("/assets/aether/fonts/Inter-Regular.ttf", 12F);
-        Font med = loadFont("/assets/aether/fonts/Inter-Medium.ttf", 12F);
-        Font semi = loadFont("/assets/aether/fonts/Inter-SemiBold.ttf", 14F);
+        Font reg = MenuArt.font("Regular");
+        Font med = MenuArt.font("Medium");
+        Font semi = MenuArt.font("SemiBold");
         F_BRAND = semi.deriveFont(16F);
         F_HEADING = semi.deriveFont(18F);
         F_TITLE = med.deriveFont(13F);
@@ -46,14 +45,6 @@ final class StudioArt {
     }
 
     private StudioArt() {}
-
-    private static Font loadFont(String path, float size) {
-        try (InputStream in = StudioArt.class.getResourceAsStream(path)) {
-            if (in != null) return Font.createFont(Font.TRUETYPE_FONT, in).deriveFont(size);
-        } catch (Exception ignored) {
-        }
-        return new Font("SansSerif", Font.PLAIN, Math.round(size));
-    }
 
     static void fillRound(Graphics2D g, float x, float y, float w, float h, float r, int argb) {
         g.setColor(new Color(argb, true));

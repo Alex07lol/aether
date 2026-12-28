@@ -25,6 +25,10 @@ import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.gui.inventory.GuiInventory;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.client.renderer.Tessellator;
+import net.minecraft.client.renderer.WorldRenderer;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import org.lwjgl.opengl.GL11;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.ItemStack;
 import org.lwjgl.input.Mouse;
@@ -46,7 +50,7 @@ public final class AetherHud {
     private static List<HudTextModule> enabledHudModules = Collections.emptyList();
     private static AbstractModule cachedCrosshair, cachedDamageOverlay, cachedMouseMove, cachedPvpAlerts;
     private static AbstractModule cachedTeamHud, cachedInventoryHud, cachedPaperDoll;
-    private static boolean anyTelemetryEnabled;
+    private static final List<TelemetryHudModule> telemetry = new ArrayList<TelemetryHudModule>();
     private static boolean drawingPaperDoll;
 
     private static ScaledResolution cachedRes;
@@ -71,7 +75,7 @@ public final class AetherHud {
         if (mc.thePlayer == null || mc.fontRendererObj == null || mc.currentScreen != null) {
             return;
         }
-        enabledHudModules(); // refreshes cached module refs when stateVersion changes
+        List<HudTextModule> enabled = enabledHudModules();
         ScaledResolution resolution = resolution(mc);
         FontRenderer font = mc.fontRendererObj;
 
@@ -79,7 +83,9 @@ public final class AetherHud {
         drawDamageOverlay(resolution);
 
         drawToggleStatus(mc, resolution, font);
-        drawInfo(mc, resolution, font);
+        for (HudTextModule hud : enabled) {
+            measureAndDraw(mc, hud, resolution, font, false, true);
+        }
         drawMouseMovement(mc, resolution, font);
         drawPvpAlerts(mc, resolution, font);
         drawTeamHud(mc, resolution, font);
@@ -106,12 +112,11 @@ public final class AetherHud {
             cachedTeamHud = AbstractModule.getModule(TeamHudModule.ID);
             cachedInventoryHud = AbstractModule.getModule(InventoryHudModule.ID);
             cachedPaperDoll = AbstractModule.getModule(PaperDollModule.ID);
-            boolean tel = false;
+            telemetry.clear();
             for (TelemetryHudModule.Mode m : TelemetryHudModule.Mode.values()) {
                 AbstractModule raw = AbstractModule.getModule(m.id);
-                if (raw instanceof TelemetryHudModule && raw.isEnabled()) { tel = true; break; }
+                if (raw instanceof TelemetryHudModule && raw.isEnabled()) telemetry.add((TelemetryHudModule) raw);
             }
-            anyTelemetryEnabled = tel;
             hudListVersion = version;
         }
         return enabledHudModules;
@@ -133,12 +138,6 @@ public final class AetherHud {
 
         public boolean contains(int px, int py) {
             return px >= x && px <= x + width && py >= y && py <= y + height;
-        }
-    }
-
-    private static void drawInfo(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
-        for (HudTextModule hud : enabledHudModules()) {
-            measureAndDraw(mc, hud, resolution, font, false, true);
         }
     }
 
@@ -426,11 +425,9 @@ public final class AetherHud {
     }
 
     private static void drawTelemetryHuds(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
-        if (!anyTelemetryEnabled) return;
-        for (TelemetryHudModule.Mode mode : TelemetryHudModule.Mode.values()) {
-            AbstractModule raw = AbstractModule.getModule(mode.id);
-            if (!(raw instanceof TelemetryHudModule) || !raw.isEnabled()) continue;
-            TelemetryHudModule mod = (TelemetryHudModule) raw;
+        for (int i = 0; i < telemetry.size(); i++) {
+            TelemetryHudModule mod = telemetry.get(i);
+            TelemetryHudModule.Mode mode = mod.mode();
             String text = mod.summaryLine();
             int tw = font.getStringWidth(text);
             boolean hasGraph = mode == TelemetryHudModule.Mode.FPS_GRAPH
@@ -452,12 +449,28 @@ public final class AetherHud {
                 int bars = Math.min(w - 8, ring.count());
                 int accent = mod.intValue("color", 0xFF6495ED);
                 double maxVal = mode == TelemetryHudModule.Mode.PING_GRAPH ? 150.0D : 33.3D;
+                if (bars == 0) continue;
+                Tessellator tess = Tessellator.getInstance();
+                WorldRenderer vertices = tess.getWorldRenderer();
+                GlStateManager.enableBlend();
+                GlStateManager.disableTexture2D();
+                GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+                GlStateManager.color(((accent >> 16) & 255) / 255F, ((accent >> 8) & 255) / 255F,
+                        (accent & 255) / 255F, (accent >>> 24) / 255F);
+                vertices.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION);
                 for (int b = 0; b < bars; b++) {
                     double v = ring.sampleAtAge(bars - 1 - b);
                     int bh = Math.max(1, Math.min(16, (int) Math.round((v / maxVal) * 16.0D)));
                     int bx = x + 4 + b;
-                    Gui.drawRect(bx, y + h - 3 - bh, bx + 1, y + h - 3, accent);
+                    int bottom = y + h - 3;
+                    vertices.pos(bx + 1, bottom - bh, 0).endVertex();
+                    vertices.pos(bx, bottom - bh, 0).endVertex();
+                    vertices.pos(bx, bottom, 0).endVertex();
+                    vertices.pos(bx + 1, bottom, 0).endVertex();
                 }
+                tess.draw();
+                GlStateManager.enableTexture2D();
+                GlStateManager.disableBlend();
             }
         }
     }
