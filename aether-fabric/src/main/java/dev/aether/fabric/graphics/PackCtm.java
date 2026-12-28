@@ -28,8 +28,11 @@ public final class PackCtm {
     private final CtmRule rule;
     private final Block block;
     private final TextureAtlasSprite[] tiles;
+    private final String match;
+    private TextureAtlasSprite source;
 
-    private PackCtm(CtmRule rule, Block block, TextureAtlasSprite[] tiles) {
+    private PackCtm(CtmRule rule, Block block, TextureAtlasSprite[] tiles, String match) {
+        this.match = match;
         this.rule = rule;
         this.block = block;
         this.tiles = tiles;
@@ -59,7 +62,13 @@ public final class PackCtm {
         for (String file : files) {
             try (InputStream in = manager.getResource(new ResourceLocation(file)).getInputStream()) {
                 Properties p = CtmFiles.read(in);
-                if (p.containsKey("matchTiles") || !p.containsKey("matchBlocks")) continue;
+                String match = null;
+                if (p.containsKey("matchTiles")) {
+                    match = CtmRule.sprite(p.getProperty("matchTiles"));
+                    if (!p.containsKey("matchBlocks")) p.setProperty("matchBlocks", CtmRule.owner(match));
+                    if ("tile".equals(p.getProperty("connect"))) p.setProperty("connect", "state");
+                }
+                if (!p.containsKey("matchBlocks")) continue;
                 CtmRule rule = new CtmRule(p, file);
                 if (rule.paths.length > remaining) continue;
                 Set<Block> blocks = new LinkedHashSet<>();
@@ -75,7 +84,7 @@ public final class PackCtm {
                 for (int i = 0; i < sprites.length; i++)
                     sprites[i] = atlas.registerSprite(new ResourceLocation("aether_ctm/" + rule.paths[i]));
                 remaining -= sprites.length;
-                for (Block b : blocks) pending.add(new PackCtm(rule,b,sprites));
+                for (Block b : blocks) pending.add(new PackCtm(rule,b,sprites,match));
             } catch (IOException | IllegalArgumentException ignored) { }
         }
     }
@@ -86,6 +95,11 @@ public final class PackCtm {
         rules: for (PackCtm entry : pending) {
             for (TextureAtlasSprite sprite : entry.tiles)
                 if (atlas.getAtlasSprite(sprite.getIconName()) != sprite) continue rules;
+            if (entry.match != null) {
+                String key = "minecraft:blocks/" + entry.match;
+                entry.source = atlas.getAtlasSprite(key);
+                if (!key.equals(entry.source.getIconName())) continue;
+            }
             grouped.computeIfAbsent(entry.block, b -> new ArrayList<>()).add(entry);
         }
         Map<Block,PackCtm[]> ready = new IdentityHashMap<>();
@@ -105,6 +119,9 @@ public final class PackCtm {
         int face = (normal == 1 ? 0 : normal == 2 ? 2 : 4) + (Float.intBitsToFloat(data[normal]) == 1 ? 1 : 0);
         for (PackCtm entry : rules) {
             if ((entry.rule.faces & (1 << face)) == 0) continue;
+            TextureAtlasSprite source = entry.source;
+            if (source != null && !CtmUv.inside(data, source.getMinU(), source.getMaxU(), source.getMinV(), source.getMaxV()))
+                continue;
             int tile = entry.choose(world, pos, face);
             if (tile < 0) continue;
             TextureAtlasSprite s = entry.tiles[tile];
@@ -114,7 +131,7 @@ public final class PackCtm {
     }
 
     private boolean joins(IBlockState own, IBlockState other) {
-        return own == other || (!rule.exact && other.getBlock() == block && block != net.minecraft.init.Blocks.stained_glass);
+        return own == other || (source == null && !rule.exact && other.getBlock() == block && block != net.minecraft.init.Blocks.stained_glass);
     }
 
     private int choose(IBlockAccess world, BlockPos pos, int face) {

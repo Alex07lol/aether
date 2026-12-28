@@ -80,6 +80,21 @@ public final class CtmRule {
         paths = names.toArray(new String[0]);
     }
 
+    /** Safe shorthand for single full-cube vanilla sprites with a known owning block. */
+    public static String sprite(String name) {
+        String key = name.trim().replaceFirst("^(minecraft:)?(textures/)?(blocks/)?", "")
+                .replaceFirst("\\.png$", "");
+        if (!key.matches("[a-z0-9_]+")) throw new IllegalArgumentException("Unsupported tile");
+        return key;
+    }
+
+    public static String owner(String sprite) {
+        if (sprite.startsWith("glass_")) return "stained_glass";
+        if (sprite.startsWith("wool_colored_")) return "wool";
+        if (sprite.startsWith("planks_")) return "planks";
+        return sprite;
+    }
+
     public int select(int edges, int corners) {
         if ("fixed".equals(method)) return 0;
         if ("top".equals(method)) return (edges & 8) != 0 ? 0 : -1;

@@ -64,6 +64,10 @@ public final class CtmFilesTest {
                 || Float.intBitsToFloat(result[4]) != .25F || Float.intBitsToFloat(result[5]) != .375F
                 || Float.intBitsToFloat(result[25]) != .5F || Float.intBitsToFloat(result[26]) != .125F)
             throw new AssertionError("UV orientation or source mutation");
+        if (!CtmUv.inside(result,.25F,.5F,.125F,.375F) || CtmUv.inside(original,.25F,.5F,.125F,.375F))
+            throw new AssertionError("source tile filter");
+        if (!"stained_glass".equals(CtmRule.owner(CtmRule.sprite("minecraft:blocks/glass_red.png")))
+                || !"bookshelf".equals(CtmRule.sprite("bookshelf"))) throw new AssertionError("tile owner");
         original[4] = Float.floatToIntBits(.4F);
         if (CtmUv.map(original,0,1,0,1) != original) throw new AssertionError("custom face");
     }

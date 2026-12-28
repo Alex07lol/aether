@@ -3,6 +3,14 @@ package dev.aether.fabric.graphics;
 public final class CtmUv {
     private CtmUv() {}
 
+    public static boolean inside(int[] data, float left, float right, float top, float bottom) {
+        for (int i = 4; i < 28; i += 7) {
+            float u = Float.intBitsToFloat(data[i]), v = Float.intBitsToFloat(data[i+1]);
+            if (!(u >= left && u <= right && v >= top && v <= bottom)) return false;
+        }
+        return true;
+    }
+
     public static int[] map(int[] data, float left, float right, float top, float bottom) {
         float u0 = Float.POSITIVE_INFINITY, u1 = Float.NEGATIVE_INFINITY;
         float v0 = u0, v1 = u1;
