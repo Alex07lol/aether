@@ -7,6 +7,8 @@ import java.util.concurrent.TimeUnit;
 /** Simulate an encoder finishing slowly without a game, GPU or FFmpeg installation. */
 public final class StudioShutdownTest {
     public static void main(String[] args) throws Exception {
+        if (ReplaySession.queueCapacity(3840, 2160) != 5 || ReplaySession.queueCapacity(1920, 1080) != 16)
+            throw new AssertionError("Expected a bounded 4K queue and the original 1080p depth");
         ReplaySession session = ReplaySession.instance();
         CountDownLatch release = new CountDownLatch(1);
         Thread encoder = new Thread(() -> {

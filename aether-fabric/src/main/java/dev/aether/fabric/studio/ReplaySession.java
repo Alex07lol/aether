@@ -86,16 +86,15 @@ public final class ReplaySession {
     private int captureFboH;
     private int targetHeight = 1080; // 0 = Native, 720, 1080, 1440, 2160
     private int targetFps = 60;      // 15..240
-    private int instantReplaySeconds = 60; // 15..300
+    private volatile int instantReplaySeconds = 60; // 15..300
     private boolean buffering;
     private File bufferDir;
     private File activeGameDir;
-    private InstantReplayRing instantRing = new InstantReplayRing(60, 64L * 1024L * 1024L);
     private final Deque<TelemetryEntry> telemetryRing = new ArrayDeque<TelemetryEntry>();
     private final Deque<BufferedJpegFrame> fallbackVideoRing = new ArrayDeque<BufferedJpegFrame>();
     private long fallbackVideoBytes;
     private static final long FALLBACK_RING_BUDGET_BYTES = 96L * 1024L * 1024L;
-    private int segmentCounter;
+    private final List<Thread> clipWriters = new ArrayList<Thread>();
 
     private static final class TelemetryEntry {
         final long timeMs;
@@ -129,6 +128,11 @@ public final class ReplaySession {
     }
 
     private ReplaySession() {}
+
+    static int queueCapacity(int width, int height) {
+        long rgbBytes = 3L * Math.max(1, width) * Math.max(1, height);
+        return (int) Math.max(1L, Math.min(16L, VIDEO_POOL_BUDGET_BYTES / rgbBytes));
+    }
 
     public static ReplaySession instance() {
         return INSTANCE;
@@ -207,9 +211,6 @@ public final class ReplaySession {
 
     public void setInstantReplaySeconds(int seconds) {
         this.instantReplaySeconds = Math.max(15, Math.min(300, seconds));
-        synchronized (lock) {
-            this.instantRing = new InstantReplayRing(this.instantReplaySeconds, 64L * 1024L * 1024L);
-        }
         syncStudioSetting("instantReplaySeconds", this.instantReplaySeconds);
     }
 
@@ -283,14 +284,13 @@ public final class ReplaySession {
             File gameDir = mc != null ? mc.mcDataDir : new File(".");
             activeGameDir = gameDir;
             File dir = replaysDir(gameDir);
-            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
             state = LifecycleState.STARTING;
             activeFile = new File(dir, "replay-" + stamp + ".aetherrec");
             activeVideoFile = new File(dir, "replay-" + stamp + ".aethervid");
             activeMp4File = new File(dir, "replay-" + stamp + ".mp4");
             manifestFile = new File(dir, "session-" + stamp);
             queue = new BoundedRecordQueue(MEMORY_BUDGET_BYTES);
-            videoQueue = new ArrayBlockingQueue<RawVideoFrame>(16);
             framesRecorded = 0L;
             bytesWritten = 0L;
             activeCapW = 0;
@@ -354,6 +354,7 @@ public final class ReplaySession {
                 writerThread = new Thread(this::drainLoop, "Aether-Studio-Writer");
                 writerThread.setDaemon(true);
                 writerThread.start();
+                videoQueue = new ArrayBlockingQueue<RawVideoFrame>(usingFfmpeg ? queueCapacity(activeCapW, activeCapH) : 16);
                 videoThread = new Thread(this::videoDrainLoop, "Aether-Studio-Video");
                 videoThread.setDaemon(true);
                 videoThread.start();
@@ -382,7 +383,6 @@ public final class ReplaySession {
             telemetryRing.clear();
             fallbackVideoRing.clear();
             fallbackVideoBytes = 0L;
-            videoQueue = new ArrayBlockingQueue<RawVideoFrame>(16);
             framesRecorded = 0L;
             bytesWritten = 0L;
             activeFps = targetFps;
@@ -437,6 +437,7 @@ public final class ReplaySession {
                 }
                 buffering = true;
                 state = LifecycleState.RECORDING;
+                videoQueue = new ArrayBlockingQueue<RawVideoFrame>(usingFfmpeg ? queueCapacity(activeCapW, activeCapH) : 16);
                 videoThread = new Thread(this::videoDrainLoop, "Aether-Studio-BufferVideo");
                 videoThread.setDaemon(true);
                 videoThread.start();
@@ -468,7 +469,7 @@ public final class ReplaySession {
         final File gameDir = mc != null && mc.mcDataDir != null ? mc.mcDataDir
             : (activeGameDir != null ? activeGameDir : new File("."));
         final File dir = replaysDir(gameDir);
-        final String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date(now));
+        final String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date(now));
 
         final List<TelemetryEntry> telemetrySnapshot;
         final List<BufferedJpegFrame> fallbackSnapshot;
@@ -540,8 +541,11 @@ public final class ReplaySession {
                             pb.redirectErrorStream(true);
                             Process p = pb.start();
                             StudioExporter.drainAsync(p);
-                            p.waitFor(30, TimeUnit.SECONDS);
-                            videoSaved = outMp4.isFile() && outMp4.length() > 0L;
+                            if (!p.waitFor(30, TimeUnit.SECONDS)) {
+                                p.destroyForcibly();
+                            } else {
+                                videoSaved = p.exitValue() == 0 && outMp4.isFile() && outMp4.length() > 0L;
+                            }
                         } catch (Exception ignored) {
                         } finally {
                             listFile.delete();
@@ -568,7 +572,12 @@ public final class ReplaySession {
                 "Saved " + windowSec + "s clip: " + savedName, 3000L);
         }, "Aether-Clip-Saver");
         saver.setDaemon(true);
-        saver.start();
+        synchronized (lock) {
+            if (wasBuffering && !buffering) return;
+            clipWriters.removeIf(thread -> !thread.isAlive());
+            clipWriters.add(saver);
+            saver.start();
+        }
     }
 
     private static void cleanBufferDir(File dir) {
@@ -630,8 +639,7 @@ public final class ReplaySession {
                     while (!telemetryRing.isEmpty() && telemetryRing.peekFirst().timeMs < telCutoff) {
                         telemetryRing.pollFirst();
                     }
-                    instantRing.addSegment(new InstantReplayRing.Segment(++segmentCounter, now - 50L, now, payload.length), now);
-                }
+                    }
                 if (recording && queue != null) {
                     if (queue.offer(new BoundedRecordQueue.Record(BoundedRecordQueue.Priority.ESSENTIAL, now, payload))) {
                         framesRecorded++;
@@ -761,6 +769,7 @@ public final class ReplaySession {
         // Never hold lock while joining or waiting on a pipe.
         try {
             if (writerThread != null) writerThread.join();
+            // A clip may still be reading segments in .buffer when the user stops.
             if (videoThread != null) {
                 videoThread.join(5000L);
                 if (videoThread.isAlive() && ffmpegProcess != null) {
@@ -768,6 +777,11 @@ public final class ReplaySession {
                     ffmpegProcess.destroyForcibly();
                 }
                 videoThread.join();
+            }
+            if (buffer) {
+                Thread[] pending;
+                synchronized (lock) { pending = clipWriters.toArray(new Thread[0]); }
+                for (Thread saver : pending) saver.join();
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -792,6 +806,7 @@ public final class ReplaySession {
         }
         synchronized (lock) {
             writerThread = videoThread = null;
+            clipWriters.removeIf(thread -> !thread.isAlive());
             queue = null;
             videoQueue = null;
             telemetryRing.clear();
@@ -944,7 +959,7 @@ public final class ReplaySession {
                 Thread.currentThread().interrupt();
             }
             if (ffmpegProcess.isAlive()) {
-                ffmpegProcess.destroy();
+                ffmpegProcess.destroyForcibly();
             }
             ffmpegProcess = null;
         }

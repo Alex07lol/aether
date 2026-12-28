@@ -98,7 +98,7 @@ public final class HudTextModule extends AbstractModule {
             && mc.objectMouseOver.typeOfHit == MovingObjectPosition.MovingObjectType.ENTITY
             && mc.objectMouseOver.hitVec != null && mc.getRenderViewEntity() != null) {
             AbstractModule reach = AbstractModule.getModule("hud_reach");
-            if (reach instanceof HudTextModule) {
+            if (reach instanceof HudTextModule && reach.isEnabled()) {
                 double distance = mc.objectMouseOver.hitVec.distanceTo(
                     mc.getRenderViewEntity().getPositionEyes(1.0F));
                 ((HudTextModule) reach).lastReach = distance;
