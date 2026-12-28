@@ -167,6 +167,8 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new OldAnimationsModule());
         AbstractModule.registerModule(new GlintColorModule());
         AbstractModule.registerModule(new HitEffectsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.ProjectileTrailModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.SlotHighlightModule());
         AbstractModule.registerModule(new LowFireModule());
         AbstractModule.registerModule(new HitboxModule());
         AbstractModule.registerModule(new ViewModelModule());
