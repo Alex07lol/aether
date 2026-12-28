@@ -30,7 +30,7 @@ use crate::lod_layout::{FarDetail, LodConfig, lod_cull_projection, lod_projectio
 use crate::lod_mesh::{LodPalette, SurfaceSource};
 use crate::motion_blur::MotionBlur;
 use crate::outline::{OutlineRenderer, OutlineStyle};
-use crate::pacing::{InFlight, PresentPacer, frames_in_flight};
+use crate::pacing::{InFlight, PresentPacer, PresentationProfile, frames_in_flight};
 use crate::panorama::{self, PanoramaRenderer};
 use crate::particles::{ParticleBatch, ParticleRenderer};
 use crate::queue_gate::{Gate, GatedQueue, SPIN, Writes};
@@ -221,6 +221,7 @@ pub struct Renderer {
     refresh_millihertz: Option<u32>,
     vsync: bool,
     low_latency: bool,
+    presentation_profile: PresentationProfile,
     latency: Arc<AtomicBool>,
     fullscreen: bool,
     last_fog: Option<FogUniform>,
@@ -589,16 +590,17 @@ fn create_pacing(
     refresh_millihertz: Option<u32>,
     fullscreen: bool,
     low_latency: bool,
+    profile: PresentationProfile,
 ) -> Option<Pacing> {
     let paced = matches!(
         config.present_mode,
         wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate
     );
     (!vsync && paced).then(|| {
-        let pacer = PresentPacer::new(refresh_millihertz, fullscreen);
+        let pacer = PresentPacer::with_profile(refresh_millihertz, fullscreen, profile);
         log::info!(
-            "no tearing mode: presenting at most every {:?}, the frames in between are drawn but not shown",
-            pacer.interval()
+            "presentation profile {}: interval {:?}, hidden frames {}",
+            profile.label(), pacer.interval(), profile.renders_hidden()
         );
         Pacing {
             pacer,
@@ -776,6 +778,7 @@ impl FoundGpu {
             refresh_millihertz,
             false,
             false,
+            PresentationProfile::Competitive,
         );
         Ok(OpenedGpu {
             surface,
@@ -1170,6 +1173,7 @@ impl Renderer {
             refresh_millihertz: None,
             vsync: true,
             low_latency: false,
+            presentation_profile: PresentationProfile::Competitive,
             latency: Arc::new(AtomicBool::new(false)),
             fullscreen: false,
         }
@@ -1196,6 +1200,7 @@ impl Renderer {
             self.refresh_millihertz,
             self.fullscreen,
             self.low_latency,
+            self.presentation_profile,
         );
         self.reconfigure();
     }
@@ -1223,13 +1228,27 @@ impl Renderer {
         }
     }
 
+    pub fn set_presentation_profile(&mut self, profile: PresentationProfile) {
+        if self.presentation_profile == profile {
+            return;
+        }
+        self.presentation_profile = profile;
+        if let Some(pacing) = &mut self.pacing {
+            pacing.pacer = PresentPacer::with_profile(
+                self.refresh_millihertz, self.fullscreen, profile,
+            );
+        }
+    }
+
     pub fn set_fullscreen(&mut self, fullscreen: bool) {
         if self.fullscreen == fullscreen {
             return;
         }
         self.fullscreen = fullscreen;
         if let Some(pacing) = &mut self.pacing {
-            pacing.pacer = PresentPacer::new(self.refresh_millihertz, fullscreen);
+            pacing.pacer = PresentPacer::with_profile(
+                self.refresh_millihertz, fullscreen, self.presentation_profile,
+            );
         }
     }
 
@@ -2050,15 +2069,23 @@ impl Renderer {
         let full_blur = self.blur_background;
         let blur = if full_blur || (self.blur_regions && self.ui.has_blur()) {
             let size = self.size();
+            let divisor = if full_blur { 1 } else {
+                match self.presentation_profile {
+                    PresentationProfile::Performance => 4,
+                    PresentationProfile::Balanced => 2,
+                    PresentationProfile::Competitive => 1,
+                }
+            };
             if self
                 .background_blur
                 .as_ref()
-                .is_none_or(|blur| blur.size() != size)
+                .is_none_or(|blur| blur.size() != size || blur.result_divisor() != divisor)
             {
                 let blur = BackgroundBlur::new(
                     &self.device,
                     self.config.format,
                     size,
+                    divisor,
                     self.blur_pipelines.clone(),
                 );
                 self.ui_renderer.set_backdrop(&self.device, blur.blurred());
@@ -2581,6 +2608,7 @@ impl Renderer {
                 view,
                 full_blur,
                 self.blur_regions && self.ui.has_blur(),
+                self.ui.blur_bounds(),
             );
         }
         let timer = &self.gpu_timer;
@@ -2681,10 +2709,11 @@ impl Renderer {
                 now = Instant::now();
             }
         }
-        let skip_present = self
-            .pacing
-            .as_ref()
-            .is_some_and(|pacing| !pacing.pacer.due(now));
+        // Efficient modes wait in the application event loop and always
+        // present the prepared frame. If prediction was early, present now
+        // instead of wasting the CPU preparation or missing a capped frame.
+        let skip_present = self.presentation_profile.renders_hidden()
+            && self.pacing.as_ref().is_some_and(|pacing| !pacing.pacer.due(now));
         let t0 = Instant::now();
         let (frame, suboptimal) = if skip_present {
             (None, false)

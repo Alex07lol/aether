@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use mako_render::FarDetail;
+use mako_render::{FarDetail, pacing::PresentationProfile};
 
 use crate::keybinds::{Action, KeyBinds};
 use crate::limiter::InactivityFps;
@@ -403,6 +403,7 @@ pub struct GameOptions {
     pub chunk_cache_mib: u32,
     pub vsync: bool,
     pub low_latency: bool,
+    pub presentation_profile: PresentationProfile,
     pub perf_record: bool,
     pub render_scale: u8,
     pub inactivity_fps: InactivityFps,
@@ -467,6 +468,7 @@ impl Default for GameOptions {
             chunk_cache_mib: crate::chunk_ram::DEFAULT_CAP_MIB,
             vsync: true,
             low_latency: true,
+            presentation_profile: PresentationProfile::default(),
             perf_record: false,
             render_scale: 100,
             inactivity_fps: InactivityFps::default(),
@@ -611,6 +613,7 @@ impl GameOptions {
         self.chunk_cache_mib = defaults.chunk_cache_mib;
         self.vsync = defaults.vsync;
         self.low_latency = defaults.low_latency;
+        self.presentation_profile = defaults.presentation_profile;
         self.render_scale = defaults.render_scale;
         self.inactivity_fps = defaults.inactivity_fps;
         self.fullscreen = defaults.fullscreen;
@@ -770,6 +773,14 @@ impl GameOptions {
 
     pub fn low_latency_label(&self) -> String {
         format!("Low Latency Mode: {}", on_off(self.low_latency))
+    }
+
+    pub fn presentation_profile_label(&self) -> String {
+        format!("Presentation: {}", self.presentation_profile.label())
+    }
+
+    pub fn cycle_presentation_profile(&mut self) {
+        self.presentation_profile = self.presentation_profile.next();
     }
 
     pub fn inactivity_fps_label(&self) -> String {
@@ -1122,6 +1133,11 @@ impl GameOptions {
                     self.render_scale = clamp_render_scale(v);
                 }
             }
+            "aetherPresentationProfile" => {
+                if let Some(profile) = PresentationProfile::parse(value) {
+                    self.presentation_profile = profile;
+                }
+            }
             "makoLowLatency" => {
                 if let Some(v) = parse_bool(value) {
                     self.low_latency = v;
@@ -1353,6 +1369,7 @@ impl GameOptions {
         line("makoChunkCacheMiB", self.chunk_cache_mib.to_string());
         line("enableVsync", self.vsync.to_string());
         line("makoLowLatency", self.low_latency.to_string());
+        line("aetherPresentationProfile", self.presentation_profile.as_str().to_string());
         line("makoRenderScale", self.render_scale.to_string());
         line("makoPerfRecord", self.perf_record.to_string());
         line(
@@ -1526,6 +1543,18 @@ mod tests {
         };
         assert_eq!(options, expected);
         assert_eq!(options.keys.get(Action::Jump), Bind::Key(KeyCode::KeyX));
+    }
+
+    #[test]
+    fn presentation_profiles_round_trip_and_unknown_values_are_safe() {
+        let mut options = GameOptions::default();
+        for profile in [PresentationProfile::Balanced, PresentationProfile::Competitive, PresentationProfile::Performance] {
+            assert_eq!(options.presentation_profile, profile);
+            assert_eq!(GameOptions::parse(&options.to_text()).presentation_profile, profile);
+            options.cycle_presentation_profile();
+        }
+        assert_eq!(GameOptions::parse("aetherPresentationProfile:unknown").presentation_profile,
+            PresentationProfile::Balanced);
     }
 
     #[test]

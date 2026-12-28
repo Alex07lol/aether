@@ -42,6 +42,7 @@ enum Id {
     GuiScale,
     Vsync,
     LowLatency,
+    PresentationProfile,
     PerfRecord,
     RenderScale,
     InactivityFps,
@@ -88,6 +89,7 @@ enum VideoItem {
     GuiScale,
     Vsync,
     LowLatency,
+    PresentationProfile,
     PerfRecord,
     RenderScale,
     InactivityFps,
@@ -105,7 +107,7 @@ enum VideoItem {
     Fixed(&'static str),
 }
 
-const VIDEO: [VideoItem; 23] = [
+const VIDEO: [VideoItem; 24] = [
     VideoItem::Graphics,
     VideoItem::Slider(Slider::RenderDistance),
     VideoItem::SmoothLighting,
@@ -129,6 +131,7 @@ const VIDEO: [VideoItem; 23] = [
     VideoItem::InactivityFps,
     VideoItem::PerfRecord,
     VideoItem::RenderScale,
+    VideoItem::PresentationProfile,
 ];
 
 type Cell = (Id, &'static str);
@@ -438,6 +441,9 @@ impl OptionsMenu {
                         VideoItem::Vsync => (Id::Vsync, options.vsync_label(), true),
                         VideoItem::LowLatency => {
                             (Id::LowLatency, options.low_latency_label(), true)
+                        }
+                        VideoItem::PresentationProfile => {
+                            (Id::PresentationProfile, options.presentation_profile_label(), true)
                         }
                         VideoItem::PerfRecord => {
                             (Id::PerfRecord, options.perf_record_label(), true)
@@ -789,6 +795,10 @@ impl OptionsMenu {
             }
             Id::LowLatency => {
                 options.low_latency = !options.low_latency;
+                outcome.video = true;
+            }
+            Id::PresentationProfile => {
+                options.cycle_presentation_profile();
                 outcome.video = true;
             }
             Id::RenderScale => {

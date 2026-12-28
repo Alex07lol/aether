@@ -306,6 +306,10 @@ pub struct Entities {
     riders: FxHashMap<i32, i32>,
     driven: Option<i32>,
     spawns: u32,
+    // Membership, render-list metadata and server motion change independently.
+    topology_revision: u64,
+    render_revision: u64,
+    motion_revision: u64,
 }
 
 impl Entities {
@@ -332,6 +336,7 @@ impl Entities {
         self.trails.remove(&id);
         self.names.remove(&id);
         let replaced = self.by_id.insert(id, entity);
+        self.topology_revision = self.topology_revision.wrapping_add(1);
         if let Some(old) = replaced {
             self.clear_rider_link(id, old.vehicle);
         }
@@ -345,6 +350,7 @@ impl Entities {
         self.trails.remove(&id);
         self.names.remove(&id);
         let removed = self.by_id.remove(&id)?;
+        self.topology_revision = self.topology_revision.wrapping_add(1);
         self.clear_rider_link(id, removed.vehicle);
         Some(removed)
     }
@@ -355,6 +361,23 @@ impl Entities {
         self.riders.clear();
         self.by_id.clear();
         self.driven = None;
+        self.topology_revision = self.topology_revision.wrapping_add(1);
+    }
+
+    /// Changed on spawn, removal and clear, including replacement of an ID.
+    pub fn topology_revision(&self) -> u64 {
+        self.topology_revision
+    }
+
+    /// Changed when metadata affecting render lists (fire, leashes, held
+    /// items, animations) changes. Membership changes are tracked separately.
+    pub fn render_revision(&self) -> u64 {
+        self.render_revision
+    }
+
+    /// Changed on authoritative movement, look, teleport or velocity updates.
+    pub fn motion_revision(&self) -> u64 {
+        self.motion_revision
     }
 
     pub fn get(&self, id: i32) -> Option<&Entity> {
@@ -392,6 +415,7 @@ impl Entities {
             e.pos.z = e.pos.z.wrapping_add(i32::from(delta[2]));
             e.on_ground = on_ground;
             e.moves = e.moves.wrapping_add(1);
+            self.motion_revision = self.motion_revision.wrapping_add(1);
             e.server_move(None);
         }
     }
@@ -402,6 +426,7 @@ impl Entities {
             e.pitch = pitch;
             e.on_ground = on_ground;
             e.looks = e.looks.wrapping_add(1);
+            self.motion_revision = self.motion_revision.wrapping_add(1);
             e.server_move(Some([yaw, pitch]));
         }
     }
@@ -413,6 +438,7 @@ impl Entities {
             e.pitch = pitch;
             e.on_ground = on_ground;
             e.teleports = e.teleports.wrapping_add(1);
+            self.motion_revision = self.motion_revision.wrapping_add(1);
             e.server_teleport([yaw, pitch]);
         }
     }
@@ -472,7 +498,10 @@ impl Entities {
 
     pub fn set_flags(&mut self, id: i32, flags: u8) {
         if let Some(e) = self.by_id.get_mut(&id) {
-            e.flags = flags;
+            if e.flags != flags {
+                self.render_revision = self.render_revision.wrapping_add(1);
+                e.flags = flags;
+            }
         }
     }
 
@@ -503,6 +532,7 @@ impl Entities {
         let Some(e) = self.by_id.get_mut(&id) else {
             return;
         };
+        self.render_revision = self.render_revision.wrapping_add(1);
         let index = usize::from(index);
         match value {
             MetaValue::Int(v) => {
@@ -577,7 +607,11 @@ impl Entities {
 
     pub fn attach(&mut self, id: i32, holder: i32, leash: bool) {
         if let Some(e) = self.by_id.get_mut(&id) {
-            e.leash = (leash && holder != NO_ENTITY).then_some(holder);
+            let next = (leash && holder != NO_ENTITY).then_some(holder);
+            if e.leash != next {
+                self.render_revision = self.render_revision.wrapping_add(1);
+                e.leash = next;
+            }
         }
     }
 
@@ -607,6 +641,7 @@ impl Entities {
         if let Some(e) = self.by_id.get_mut(&id) {
             e.velocity = velocity;
             e.velocity_updates = e.velocity_updates.wrapping_add(1);
+            self.motion_revision = self.motion_revision.wrapping_add(1);
             e.server_velocity(velocity);
         }
     }
@@ -622,6 +657,7 @@ impl Entities {
         {
             Some(place) => {
                 *place = worn;
+                self.render_revision = self.render_revision.wrapping_add(1);
                 true
             }
             None => false,

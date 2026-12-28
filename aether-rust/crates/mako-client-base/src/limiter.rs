@@ -195,6 +195,12 @@ impl FrameLimiter {
         self.next = None;
     }
 
+    /// A ready application frame may be deferred to the renderer's presentation
+    /// deadline. Do not consume another full cap interval in that case.
+    pub fn defer_until(&mut self, wake: Instant) {
+        self.next = Some(wake);
+    }
+
     pub fn wait_until(&mut self, now: Instant, fps: Option<u32>) -> Option<Instant> {
         let Some(fps) = fps.filter(|f| *f > 0) else {
             self.next = None;
@@ -218,6 +224,17 @@ impl FrameLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delaying_a_ready_frame_does_not_consume_an_extra_cap_interval() {
+        let start = Instant::now();
+        let wake = start + Duration::from_millis(3);
+        let mut limiter = FrameLimiter::default();
+        assert_eq!(limiter.wait_until(start, Some(120)), None);
+        limiter.defer_until(wake);
+        assert_eq!(limiter.wait_until(start, Some(120)), Some(wake));
+        assert_eq!(limiter.wait_until(wake, Some(120)), None);
+    }
 
     #[test]
     fn vanilla_inactivity_caps_follow_the_wiki() {

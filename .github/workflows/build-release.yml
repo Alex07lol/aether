@@ -59,8 +59,8 @@ jobs:
         shell: bash
         working-directory: aether-rust
         run: |
-          cargo build --locked --profile release-fast -p mako-client --features dev
-          sha=$(sha256sum target/release-fast/mako-client.exe | awk '{print $1}')
+          cargo build --locked --release -p mako-client --features dev
+          sha=$(sha256sum target/release/mako-client.exe | awk '{print $1}')
           echo "AETHER_RUST_SHA256=$sha" >> "$GITHUB_ENV"
 
       - name: Build launcher executable

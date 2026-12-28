@@ -165,6 +165,7 @@ impl BlurPipelines {
 pub(crate) struct BackgroundBlur {
     pub scene: wgpu::TextureView,
     size: (u32, u32),
+    result_divisor: u32,
     horizontal_view: wgpu::TextureView,
     blurred: wgpu::TextureView,
     scene_input: wgpu::BindGroup,
@@ -180,6 +181,7 @@ impl BackgroundBlur {
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         size: (u32, u32),
+        result_divisor: u32,
         pipelines: Deferred<BlurPipelines>,
     ) -> Self {
         let texture = |label, (width, height)| {
@@ -202,7 +204,8 @@ impl BackgroundBlur {
                 .create_view(&Default::default())
         };
         let scene = texture("menu background", size);
-        let blurred = texture("menu blur result", size);
+        let result_divisor = result_divisor.max(1);
+        let blurred = texture("menu blur result", downsample(size, result_divisor));
         let horizontal_view = texture(
             "menu blur intermediate",
             (size.0.div_ceil(2), size.1.div_ceil(2)),
@@ -242,6 +245,7 @@ impl BackgroundBlur {
             blurred_input: input(&blurred),
             scene,
             size,
+            result_divisor,
             horizontal_view,
             blurred,
             pipelines,
@@ -252,6 +256,10 @@ impl BackgroundBlur {
 
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    pub fn result_divisor(&self) -> u32 {
+        self.result_divisor
     }
 
     pub fn set_look(&mut self, queue: &GatedQueue, look: BlurLook) {
@@ -272,8 +280,12 @@ impl BackgroundBlur {
         output: &wgpu::TextureView,
         full: bool,
         keep_backdrop: bool,
+        bounds: Option<[f32; 4]>,
     ) {
-        let mut run_pass = |view, pipeline, input| {
+        let region = if full { None } else { bounds };
+        let horizontal_clip = region.map(|r| blur_scissor(self.size, downsample(self.size, 2), r));
+        let vertical_clip = region.map(|r| blur_scissor(self.size, downsample(self.size, self.result_divisor), r));
+        let mut run_pass = |view, pipeline, input, scissor: Option<[u32; 4]>| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("menu blur"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -289,34 +301,64 @@ impl BackgroundBlur {
             });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, input, &[]);
+            if let Some([x, y, w, h]) = scissor {
+                if w == 0 || h == 0 { return; }
+                pass.set_scissor_rect(x, y, w, h);
+            }
             pass.draw(0..3, 0..1);
         };
         run_pass(
             &self.horizontal_view,
             &self.pipelines.horizontal,
             &self.scene_input,
+            horizontal_clip,
         );
         if full && !keep_backdrop {
-            run_pass(output, &self.pipelines.vertical, &self.vertical_input);
+            run_pass(output, &self.pipelines.vertical, &self.vertical_input, None);
             return;
         }
         run_pass(
             &self.blurred,
             &self.pipelines.vertical,
             &self.vertical_input,
+            vertical_clip,
         );
         let shown = if full {
             &self.blurred_input
         } else {
             &self.scene_input
         };
-        run_pass(output, &self.pipelines.copy, shown);
+        run_pass(output, &self.pipelines.copy, shown, None);
     }
+}
+
+fn downsample(size: (u32, u32), divisor: u32) -> (u32, u32) {
+    (size.0.div_ceil(divisor), size.1.div_ceil(divisor))
+}
+
+/// Conservative padding covers both blur taps and linear filtering at the region edges.
+fn blur_scissor(full: (u32, u32), target: (u32, u32), r: [f32; 4]) -> [u32; 4] {
+    let axis = |lo: f32, hi: f32, source: u32, dest: u32| {
+        let scale = dest as f32 / source.max(1) as f32;
+        let start = ((lo - 32.0) * scale).floor().clamp(0.0, dest as f32) as u32;
+        let end = ((hi + 32.0) * scale).ceil().clamp(0.0, dest as f32) as u32;
+        (start, end.saturating_sub(start))
+    };
+    let (x, w) = axis(r[0], r[2], full.0, target.0);
+    let (y, h) = axis(r[1], r[3], full.1, target.1);
+    [x, y, w, h]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hud_regions_are_padded_and_clamped_at_target_resolution() {
+        assert_eq!(downsample((101, 99), 4), (26, 25));
+        assert_eq!(blur_scissor((100, 100), (50, 50), [0.0, 0.0, 10.0, 10.0]), [0, 0, 21, 21]);
+        assert_eq!(blur_scissor((100, 100), (25, 25), [90.0, 90.0, 100.0, 100.0]), [14, 14, 11, 11]);
+    }
 
     #[test]
     fn the_menu_blur_follows_the_blurriness() {

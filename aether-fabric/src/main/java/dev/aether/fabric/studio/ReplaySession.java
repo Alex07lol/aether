@@ -659,7 +659,7 @@ public final class ReplaySession {
         int due = framePacer.framesDue(System.nanoTime());
         if (due <= 0) return;
         if (videoQueue == null || videoQueue.remainingCapacity() == 0) {
-            framePacer.recordDrop();
+            for (int i = 0; i < due; i++) framePacer.recordDrop();
             return;
         }
 
@@ -693,15 +693,29 @@ public final class ReplaySession {
             main.bindFramebuffer(false);
             return;
         }
-        if (rgb == null) return;
+        if (rgb == null) {
+            if (framePool.captureDropped()) {
+                for (int i = 0; i < due; i++) framePacer.recordDrop();
+            }
+            return;
+        }
         long ts = System.currentTimeMillis() - startMs;
-        for (int i = 0; i < due; i++) {
-            if (!videoQueue.offer(new RawVideoFrame(ts, capW, capH, i == 0 ? rgb : rgb.clone()))) {
+        int count = Math.min(due, videoQueue.remainingCapacity());
+        // Keep the original readback private until all duplicates have been copied.
+        // The encoder can release any published buffer immediately.
+        for (int i = 1; i < count; i++) {
+            byte[] duplicate = framePool.acquire(rgb.length);
+            System.arraycopy(rgb, 0, duplicate, 0, rgb.length);
+            if (!videoQueue.offer(new RawVideoFrame(ts, capW, capH, duplicate))) {
+                framePool.release(duplicate);
                 framePacer.recordDrop();
-                if (i == 0) framePool.release(rgb);
-                break;
             }
         }
+        if (count == 0 || !videoQueue.offer(new RawVideoFrame(ts, capW, capH, rgb))) {
+            framePool.release(rgb);
+            if (count > 0) framePacer.recordDrop();
+        }
+        for (int i = count; i < due; i++) framePacer.recordDrop();
     }
 
     public LifecycleState state() { return state; }

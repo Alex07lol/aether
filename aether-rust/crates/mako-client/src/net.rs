@@ -408,8 +408,22 @@ impl NetSession {
     }
 
     pub fn poll(&mut self, world: &mut World) -> Result<Changes> {
+        self.poll_inner(world, None)
+    }
+
+    /// The live renderer uses a soft wall-clock budget. Preserve the existing
+    /// count ceiling and process at least one complete FIFO event per call.
+    /// A single expensive packet or dirty-column expansion may exceed it.
+    pub fn poll_budgeted(&mut self, world: &mut World, budget: Duration) -> Result<Changes> {
+        self.poll_inner(world, Instant::now().checked_add(budget))
+    }
+
+    fn poll_inner(&mut self, world: &mut World, deadline: Option<Instant>) -> Result<Changes> {
         let mut changes = Changes::default();
-        for _ in 0..MAX_EVENTS_PER_POLL {
+        for processed in 0..MAX_EVENTS_PER_POLL {
+            if processed > 0 && deadline.is_some_and(|at| Instant::now() >= at) {
+                break;
+            }
             let event = match self.connection.try_recv() {
                 Ok(event) => event,
                 Err(TryRecvError::Empty) => break,

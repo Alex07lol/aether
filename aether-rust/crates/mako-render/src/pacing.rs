@@ -11,6 +11,74 @@ const FULLSCREEN_MIN_INTERVAL: Duration = Duration::from_micros(500);
 const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
 const PRESENT_SPIN: Duration = Duration::from_micros(300);
 
+/// Controls how aggressively the native client spends work between presents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PresentationProfile {
+    Performance,
+    #[default]
+    Balanced,
+    Competitive,
+}
+
+impl PresentationProfile {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Performance => Self::Balanced,
+            Self::Balanced => Self::Competitive,
+            Self::Competitive => Self::Performance,
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "performance" => Some(Self::Performance),
+            "balanced" => Some(Self::Balanced),
+            "competitive" => Some(Self::Competitive),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Performance => "performance",
+            Self::Balanced => "balanced",
+            Self::Competitive => "competitive",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Performance => "Performance",
+            Self::Balanced => "Balanced",
+            Self::Competitive => "Competitive",
+        }
+    }
+
+    pub fn renders_hidden(self) -> bool {
+        self == Self::Competitive
+    }
+
+    /// Maximum final polling window, scaled down for short frame intervals.
+    /// Performance never deliberately burns CPU waiting for a deadline.
+    pub fn limiter_spin(self, interval: Duration) -> Duration {
+        match self {
+            Self::Performance => Duration::ZERO,
+            Self::Balanced => Duration::from_micros(250).min(interval / 20),
+            Self::Competitive => Duration::from_micros(1500).min(interval / 2),
+        }
+    }
+
+    fn interval(self, refresh: Option<u32>, fullscreen: bool) -> Duration {
+        let rate = refresh.filter(|&rate| rate > 0).unwrap_or(DEFAULT_REFRESH_MILLIHERTZ);
+        let refresh_period = Duration::from_secs_f64(1000.0 / f64::from(rate));
+        match self {
+            Self::Performance => refresh_period,
+            Self::Balanced => refresh_period / 2,
+            Self::Competitive => present_interval(refresh, fullscreen),
+        }
+    }
+}
+
 pub const MAX_FRAMES_IN_FLIGHT: usize = 3;
 pub const LOW_LATENCY_FRAMES_IN_FLIGHT: usize = 1;
 
@@ -41,6 +109,7 @@ pub struct PresentPacer {
     began: Option<Instant>,
     work: Option<Duration>,
     prep: Option<Duration>,
+    profile: PresentationProfile,
 }
 
 fn average(old: Option<Duration>, sample: Duration) -> Duration {
@@ -49,7 +118,17 @@ fn average(old: Option<Duration>, sample: Duration) -> Duration {
 
 impl PresentPacer {
     pub fn new(refresh_millihertz: Option<u32>, fullscreen: bool) -> Self {
-        Self::with_interval(present_interval(refresh_millihertz, fullscreen))
+        Self::with_profile(refresh_millihertz, fullscreen, PresentationProfile::Competitive)
+    }
+
+    pub fn with_profile(
+        refresh: Option<u32>,
+        fullscreen: bool,
+        profile: PresentationProfile,
+    ) -> Self {
+        let mut pacer = Self::with_interval(profile.interval(refresh, fullscreen));
+        pacer.profile = profile;
+        pacer
     }
 
     fn with_interval(interval: Duration) -> Self {
@@ -59,6 +138,7 @@ impl PresentPacer {
             began: None,
             work: None,
             prep: None,
+            profile: PresentationProfile::Competitive,
         }
     }
 
@@ -84,20 +164,34 @@ impl PresentPacer {
     pub fn spin_until(&self, now: Instant) -> Option<Instant> {
         let due = self.last? + self.interval;
         let wait = due.checked_duration_since(now)?;
-        (!wait.is_zero() && wait <= PRESENT_SPIN.min(self.interval / 2)).then_some(due)
+        let spin = match self.profile {
+            PresentationProfile::Performance => Duration::ZERO,
+            PresentationProfile::Balanced => Duration::from_micros(150),
+            PresentationProfile::Competitive => PRESENT_SPIN,
+        };
+        (!wait.is_zero() && wait <= spin.min(self.interval / 2)).then_some(due)
     }
 
     pub fn hold(&mut self, now: Instant) -> Option<Instant> {
         if let Some(began) = self.began.take() {
             self.work = Some(average(self.work, now.saturating_duration_since(began)));
         }
-        let prep = self.prep.unwrap_or_default();
+        // Performance starts only when a present is due. Balanced predicts
+        // CPU preparation time, but never deliberately draws a hidden frame.
+        let prep = if self.profile == PresentationProfile::Performance {
+            Duration::ZERO
+        } else {
+            self.prep.unwrap_or_default()
+        };
         let start = self
             .last
             .map(|last| last + self.interval)
             .map(|due| due.checked_sub(prep).unwrap_or(due));
         let slack = start.and_then(|start| start.checked_duration_since(now));
         match (start, slack, self.work) {
+            (Some(start), Some(slack), _) if !slack.is_zero() && !self.profile.renders_hidden() => {
+                Some(start)
+            }
             (Some(start), Some(slack), Some(work)) if !slack.is_zero() && slack < work => {
                 Some(start)
             }
@@ -253,6 +347,22 @@ mod tests {
         assert_eq!(pacer.hold(start + us(1_600)), None);
         pacer.presented(start + us(1_600));
         assert_eq!(pacer.hold(start + us(3_200)), None);
+    }
+
+    #[test]
+    fn efficient_profiles_wait_for_a_present_and_do_not_render_hidden_frames() {
+        let start = Instant::now();
+        for profile in [PresentationProfile::Performance, PresentationProfile::Balanced] {
+            let mut pacer = PresentPacer::with_profile(Some(60_000), false, profile);
+            assert!(!profile.renders_hidden());
+            assert_eq!(pacer.hold(start), None);
+            pacer.presented(start);
+            assert_eq!(pacer.hold(start + us(100)), Some(start + pacer.interval()));
+            assert_eq!(pacer.hold(start + pacer.interval()), None);
+        }
+        assert!(PresentationProfile::Competitive.renders_hidden());
+        assert_eq!(PresentationProfile::Performance.limiter_spin(us(4000)), Duration::ZERO);
+        assert_eq!(PresentationProfile::Balanced.limiter_spin(us(4000)), us(200));
     }
 
     #[test]

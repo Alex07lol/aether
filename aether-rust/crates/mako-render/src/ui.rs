@@ -137,7 +137,7 @@ pub struct Ui {
     cells: HashMap<u64, u32>,
     cells_full: bool,
     cell_uploads: Vec<(u32, Box<[u8; mako_assets::GLYPH_CELL_BYTES]>)>,
-    blurs: bool,
+    blur_bounds: Option<[f32; 4]>,
     mc: Option<mc_text::McState>,
     /// The game font while it is set aside, see `swap_mc_font`.
     parked_mc: Option<mc_text::McState>,
@@ -179,7 +179,7 @@ impl Ui {
             cells: HashMap::new(),
             cells_full: false,
             cell_uploads: Vec::new(),
-            blurs: false,
+            blur_bounds: None,
             mc: None,
             parked_mc: None,
             particles: [[None; 2]; PARTICLE_SHAPES],
@@ -206,7 +206,7 @@ impl Ui {
 
     pub fn begin(&mut self, width_px: u32, height_px: u32, scale: f32) {
         self.vertices.clear();
-        self.blurs = false;
+        self.blur_bounds = None;
         self.model_split = None;
         self.blur_split = None;
         self.invert = 0..0;
@@ -226,7 +226,12 @@ impl Ui {
     }
 
     pub fn has_blur(&self) -> bool {
-        self.blurs
+        self.blur_bounds.is_some()
+    }
+
+    /// Union of visible backdrop rectangles in physical framebuffer pixels.
+    pub(crate) fn blur_bounds(&self) -> Option<[f32; 4]> {
+        self.blur_bounds
     }
 
     pub fn size(&self) -> (f32, f32) {
@@ -350,7 +355,7 @@ impl Ui {
     /// Drops everything drawn so far this frame, for a screen that replaces what is under it.
     pub fn discard(&mut self) {
         self.vertices.clear();
-        self.blurs = false;
+        self.blur_bounds = None;
         self.model_split = None;
         self.blur_split = None;
         self.invert = 0..0;
@@ -545,9 +550,22 @@ impl Ui {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
-        self.blurs = true;
         let s = self.scale;
         let (x, y, w, h) = (x * s, y * s, w * s, h * s);
+        let bounds = [
+            (x - 1.0).max(self.clip[0]).max(0.0),
+            (y - 1.0).max(self.clip[1]).max(0.0),
+            (x + w + 1.0).min(self.clip[2]).min(self.width),
+            (y + h + 1.0).min(self.clip[3]).min(self.height),
+        ];
+        if !bounds.iter().all(|v| v.is_finite()) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+            return;
+        }
+        self.blur_bounds = Some(match self.blur_bounds {
+            Some(old) => [old[0].min(bounds[0]), old[1].min(bounds[1]),
+                          old[2].max(bounds[2]), old[3].max(bounds[3])],
+            None => bounds,
+        });
         let half = [w / 2.0, h / 2.0];
         let radius = (radius * s).clamp(0.0, half[0].min(half[1]));
         let pad = 1.0;
@@ -2508,6 +2526,11 @@ mod tests {
         assert!(!ui.has_blur());
         ui.blur_rect(0.0, 0.0, 10.0, 10.0, rgb(0), 2.0);
         assert!(ui.has_blur());
+        ui.blur_rect(80.0, 80.0, 30.0, 30.0, rgb(0), 2.0);
+        assert_eq!(ui.blur_bounds(), Some([0.0, 0.0, 100.0, 100.0]));
+        ui.discard();
+        ui.blur_rect(110.0, 110.0, 10.0, 10.0, rgb(0), 2.0);
+        assert!(!ui.has_blur());
         ui.begin(100, 100, 1.0);
         assert!(!ui.has_blur());
     }

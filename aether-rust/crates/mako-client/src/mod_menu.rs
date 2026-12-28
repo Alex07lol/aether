@@ -397,6 +397,7 @@ enum Cycle {
     EntityDistance,
     MeshThreads,
     InactivityFps,
+    PresentationProfile,
 }
 
 impl Cycle {
@@ -413,6 +414,7 @@ impl Cycle {
             Self::EntityDistance => options.cycle_entity_distance(),
             Self::MeshThreads => options.cycle_mesh_threads(),
             Self::InactivityFps => options.cycle_inactivity_fps(),
+            Self::PresentationProfile => options.cycle_presentation_profile(),
         }
     }
 
@@ -442,6 +444,7 @@ impl Cycle {
             Self::EntityDistance => options.entity_distance_label(),
             Self::MeshThreads => options.mesh_threads_label(),
             Self::InactivityFps => options.inactivity_fps_label(),
+            Self::PresentationProfile => options.presentation_profile_label(),
         };
         label_value(label)
     }
@@ -577,6 +580,9 @@ impl Row {
                 Cycle::InactivityFps => {
                     "Slows the game to 30 FPS when the window is not in focus. Saves CPU and battery."
                 }
+                Cycle::PresentationProfile => {
+                    "Performance targets refresh rate; Balanced twice refresh rate; Competitive preserves extra low-latency renders when VSync is off."
+                }
             },
         }
     }
@@ -640,6 +646,7 @@ impl Row {
                 Cycle::EntityDistance => ("Entity distance", "How far mobs and items are drawn"),
                 Cycle::MeshThreads => ("Chunk builder threads", "CPU threads that build chunks"),
                 Cycle::InactivityFps => ("Inactivity FPS", "Slow the game when out of focus"),
+                Cycle::PresentationProfile => ("Presentation", "Balance latency and GPU work"),
             },
         }
     }
@@ -664,6 +671,7 @@ fn section_rows(section: Section) -> &'static [Row] {
             Row::Slider(Slider::MaxFps),
             Row::Flag(Flag::Vsync),
             Row::Flag(Flag::LowLatency),
+            Row::Cycle(Cycle::PresentationProfile),
             Row::Cycle(Cycle::Graphics),
             Row::Cycle(Cycle::SmoothLighting),
             Row::Cycle(Cycle::Clouds),

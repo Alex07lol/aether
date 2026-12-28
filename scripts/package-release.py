@@ -146,11 +146,20 @@ def main() -> int:
             entries.append((path, relative))
     entries.append((FABRIC_JAR, fabric_rel.as_posix()))
 
-    rust_exe = ROOT / "aether-rust" / "target" / "release-fast" / "mako-client.exe"
+    # Never silently package a faster-to-build development executable. The
+    # launcher embeds the hash of this exact optimized binary.
+    rust_exe = ROOT / "aether-rust" / "target" / "release" / "mako-client.exe"
     if not rust_exe.is_file():
-        rust_exe = ROOT / "aether-rust" / "target" / "AetherRust" / "aether-client.exe"
-    if rust_exe.is_file():
-        entries.append((rust_exe, "aether-client.exe"))
+        print(f"missing optimized Rust client: {rust_exe}", file=sys.stderr)
+        return 1
+    expected_rust_hash = os.environ.get("AETHER_RUST_SHA256")
+    if expected_rust_hash:
+        with rust_exe.open("rb") as source:
+            actual_rust_hash = hashlib.file_digest(source, "sha256").hexdigest()
+        if actual_rust_hash.lower() != expected_rust_hash.lower():
+            print("Rust client hash differs from the launcher's embedded hash", file=sys.stderr)
+            return 1
+    entries.append((rust_exe, "aether-client.exe"))
 
     total_bytes = sum(path.stat().st_size for path, _ in entries)
     print(f"packing {len(entries)} files, {total_bytes / 1048576:.1f} MiB uncompressed...")

@@ -277,9 +277,24 @@ fn window_size_override() -> Option<(u32, u32)> {
     ((1..=8192).contains(&w) && (1..=8192).contains(&h)).then_some((w, h))
 }
 
-const MESH_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
+const MESH_BUDGET: Duration = Duration::from_millis(2);
+
+/// Keep foreground background-work budgets proportional to the requested
+/// frame time, shrinking them if the last frame missed its target. During
+/// world startup allow the original budget so progress does not starve.
+fn mesh_budget(elapsed: f32, limit: Option<u32>, loading: bool) -> Duration {
+    if loading {
+        return MESH_BUDGET;
+    }
+    let observed = f64::from(elapsed).clamp(0.001, 0.1);
+    let target = limit.filter(|&fps| fps > 0)
+        .map_or(observed, |fps| 1.0 / f64::from(fps))
+        .clamp(0.001, 1.0 / 30.0);
+    let pressure = if observed > target * 1.25 { 0.5 } else { 1.0 };
+    let seconds = (target * 0.18 * pressure).clamp(0.00025, MESH_BUDGET.as_secs_f64());
+    Duration::from_secs_f64(seconds)
+}
 const DRAW_IN_ABOUT_TO_WAIT: bool = cfg!(windows);
-const LIMITER_SPIN: Duration = Duration::from_micros(1500);
 const PLAYER_LIGHT_HEIGHT: f32 = 1.62;
 const PLAYER_EYE_HEIGHT: f32 = 1.62;
 const SLEEPING_EYE_HEIGHT: f32 = 0.2;
@@ -377,6 +392,7 @@ pub struct App {
     entity_view: FxHashMap<i32, DVec3>,
     use_draw: FxHashMap<i32, f32>,
     entity_buckets: EntityBuckets,
+    shadow_cache: ShadowSurfaceCache,
     custom_labels: CustomLabelCache,
     label_scratch: LabelLayout,
     mob_crowd: MobCrowd,
@@ -1216,6 +1232,11 @@ fn rel(at: DVec3, origin: IVec3) -> Vec3 {
 
 #[derive(Default)]
 struct EntityBuckets {
+    topology: Option<u64>,
+    render_revision: Option<(u64, bool)>,
+    charging: Vec<i32>,
+    map_frames: Vec<i32>,
+    fallback: Vec<i32>,
     players: Vec<i32>,
     mobs: Vec<i32>,
     objects: Vec<i32>,
@@ -1227,13 +1248,79 @@ struct EntityBuckets {
 
 impl EntityBuckets {
     fn clear(&mut self) {
+        self.topology = None;
+        self.render_revision = None;
         self.players.clear();
         self.mobs.clear();
         self.objects.clear();
         self.leashed.clear();
         self.burning.clear();
         self.bobber_owners.clear();
+        self.charging.clear();
+        self.map_frames.clear();
+        self.fallback.clear();
         self.frame_maps.clear();
+    }
+
+    fn sync(&mut self, entities: &mako_world::Entities, mobs_loaded: bool) -> (bool, bool) {
+        let topology = entities.topology_revision();
+        let render = (entities.render_revision(), mobs_loaded);
+        let changed = self.topology != Some(topology);
+        let render_changed = changed || self.render_revision != Some(render);
+        self.frame_maps.clear();
+        if !render_changed {
+            return (false, false);
+        }
+        if changed {
+            self.players.clear();
+            self.mobs.clear();
+            self.objects.clear();
+            self.bobber_owners.clear();
+        }
+        self.leashed.clear();
+        self.burning.clear();
+        self.charging.clear();
+        self.map_frames.clear();
+        self.fallback.clear();
+        for (&id, entity) in entities.iter() {
+            if changed {
+                match entity.kind {
+                    EntityKind::Player { .. } => self.players.push(id),
+                    EntityKind::Mob { .. } => self.mobs.push(id),
+                    EntityKind::Object { kind, data } => {
+                        self.objects.push(id);
+                        if kind == OBJECT_BOBBER {
+                            self.bobber_owners.push(data);
+                        }
+                    }
+                    EntityKind::Painting { .. } | EntityKind::XpOrb { .. } => self.objects.push(id),
+                }
+            }
+            if entity.leash.is_some() {
+                self.leashed.push(id);
+            }
+            if entity.is_burning() {
+                self.burning.push(id);
+            }
+            if charging(entity) {
+                self.charging.push(id);
+            }
+            if mobs_loaded
+                && matches!(entity.kind, EntityKind::Object { kind: OBJECT_ITEM_FRAME, .. })
+                && entity.equipment[SLOT_HELD].as_ref().is_some_and(|worn| worn.item == ITEM_FILLED_MAP)
+            {
+                self.map_frames.push(id);
+            }
+            if !matches!(entity.kind, EntityKind::Player { .. })
+                && !(mobs_loaded && ((matches!(entity.kind, EntityKind::Mob { .. })
+                    && MobLook::from_entity(entity).is_some()) || object_drawn(entity.kind)))
+            {
+                self.fallback.push(id);
+            }
+        }
+        self.topology = Some(topology);
+        self.render_revision = Some(render);
+        (changed, render_changed)
     }
 }
 
@@ -1680,6 +1767,7 @@ impl App {
             entity_view: FxHashMap::default(),
             use_draw: FxHashMap::default(),
             entity_buckets: EntityBuckets::default(),
+            shadow_cache: ShadowSurfaceCache::default(),
             custom_labels: CustomLabelCache::default(),
             label_scratch: LabelLayout::default(),
             mob_crowd: MobCrowd::default(),
@@ -2242,6 +2330,14 @@ impl App {
         let options = &self.game_options;
         gfx.renderer.set_vsync(self.options.vsync && options.vsync);
         gfx.renderer.set_low_latency(options.low_latency);
+        // The throughput benchmark must stay uncapped by the efficient profiles.
+        // Gameplay profiling still uses the selected profile.
+        let profile = if self.options.benchmark.is_some() {
+            mako_render::pacing::PresentationProfile::Competitive
+        } else {
+            options.presentation_profile
+        };
+        gfx.renderer.set_presentation_profile(profile);
         gfx.renderer
             .set_render_distance(Some(u32::from(self.view_chunks())));
         gfx.renderer.set_brightness(options.gamma);
@@ -2852,6 +2948,7 @@ impl App {
         self.entity_view.clear();
         self.use_draw.clear();
         self.entity_buckets.clear();
+        self.shadow_cache = ShadowSurfaceCache::default();
         self.custom_labels.clear();
         self.animator.clear();
         self.projectiles.clear();
@@ -3075,7 +3172,17 @@ impl App {
             return Ok(());
         };
         net.set_pose(&self.sim.player);
-        let mut changes = net.poll(&mut self.world)?;
+        // FIFO ordering is essential; budget only between complete events.
+        // Joining may need larger batches than steady-state gameplay.
+        let budget = if self.waiting_for_spawn.is_some() {
+            Duration::from_millis(4)
+        } else {
+            let interval = self.game_options.fps_limit().map_or(1.0 / 120.0, |fps| {
+                1.0 / f64::from(fps.max(1))
+            });
+            Duration::from_secs_f64((interval * 0.2).clamp(0.0005, 0.002))
+        };
+        let mut changes = net.poll_budgeted(&mut self.world, budget)?;
         let now = Instant::now();
         for entries in std::mem::take(&mut changes.statistics) {
             self.hud.stats.apply(entries, now);
@@ -6749,73 +6856,38 @@ impl App {
         eye: Vec3,
     ) {
         boxes.clear();
-        self.entity_buckets.clear();
         self.custom_labels.prune(&self.world);
         let k = 1.0 - (-dt * ENTITY_SMOOTHING).exp();
         let entities = &self.world.entities;
-        if !self.entity_view.is_empty() {
+        let (topology_changed, render_changed) = self.entity_buckets.sync(entities, self.mobs_loaded);
+        if topology_changed && !self.entity_view.is_empty() {
             self.entity_view.retain(|id, _| entities.get(*id).is_some());
         }
-        if !self.use_draw.is_empty() {
-            self.use_draw
-                .retain(|id, _| entities.get(*id).is_some_and(charging));
+        if render_changed && !self.use_draw.is_empty() {
+            self.use_draw.retain(|id, _| entities.get(*id).is_some_and(charging));
         }
-        for (id, entity) in entities.iter() {
-            if charging(entity) {
-                *self.use_draw.entry(*id).or_insert(0.0) += dt * 20.0;
+        for &id in &self.entity_buckets.charging {
+            *self.use_draw.entry(id).or_insert(0.0) += dt * 20.0;
+        }
+        // Item-frame visibility still depends on this frame's camera.
+        for &id in &self.entity_buckets.map_frames {
+            let Some(entity) = entities.get(id) else { continue };
+            let Some(worn) = entity.equipment[SLOT_HELD].as_ref() else { continue };
+            let (x, y, z) = entity.smoothed_position();
+            let at = Vec3::new(x as f32, y as f32, z as f32);
+            if frustum.intersects_around(
+                DVec3::new(x, y, z),
+                Vec3::splat(-OBJECT_CULL),
+                Vec3::splat(OBJECT_CULL),
+            ) {
+                self.entity_buckets.frame_maps.push((at.distance_squared(eye), id, i32::from(worn.damage)));
             }
-            if entity.leash.is_some() {
-                self.entity_buckets.leashed.push(*id);
-            }
-            if entity.is_burning() {
-                self.entity_buckets.burning.push(*id);
-            }
-            match entity.kind {
-                EntityKind::Player { .. } => {
-                    self.entity_buckets.players.push(*id);
-                    continue;
-                }
-                EntityKind::Mob { .. } => self.entity_buckets.mobs.push(*id),
-                EntityKind::Object { kind, data } => {
-                    self.entity_buckets.objects.push(*id);
-                    if kind == OBJECT_BOBBER {
-                        self.entity_buckets.bobber_owners.push(data);
-                    } else if self.mobs_loaded
-                        && kind == OBJECT_ITEM_FRAME
-                        && entity.equipment[SLOT_HELD]
-                            .as_ref()
-                            .is_some_and(|worn| worn.item == ITEM_FILLED_MAP)
-                        && let Some(worn) = entity.equipment[SLOT_HELD].as_ref()
-                    {
-                        let (x, y, z) = entity.smoothed_position();
-                        let at = Vec3::new(x as f32, y as f32, z as f32);
-                        if frustum.intersects_around(
-                            DVec3::new(x, y, z),
-                            Vec3::splat(-OBJECT_CULL),
-                            Vec3::splat(OBJECT_CULL),
-                        ) {
-                            self.entity_buckets.frame_maps.push((
-                                at.distance_squared(eye),
-                                *id,
-                                i32::from(worn.damage),
-                            ));
-                        }
-                    }
-                }
-                EntityKind::Painting { .. } | EntityKind::XpOrb { .. } => {
-                    self.entity_buckets.objects.push(*id);
-                }
-            }
-            if self.mobs_loaded
-                && ((matches!(entity.kind, EntityKind::Mob { .. })
-                    && MobLook::from_entity(entity).is_some())
-                    || object_drawn(entity.kind))
-            {
-                continue;
-            }
+        }
+        for &id in &self.entity_buckets.fallback {
+            let Some(entity) = entities.get(id) else { continue };
             let (x, y, z) = entity.pos.to_blocks();
             let target = DVec3::new(x, y, z);
-            let view = self.entity_view.entry(*id).or_insert(target);
+            let view = self.entity_view.entry(id).or_insert(target);
             if view.distance(target) > f64::from(ENTITY_SNAP_DISTANCE) {
                 *view = target;
             } else {
@@ -8015,13 +8087,15 @@ impl App {
         }
     }
 
-    fn push_shadows(&self, shadows: &mut Shadows, viewer: Vec3) {
+    fn push_shadows(&mut self, shadows: &mut Shadows, viewer: Vec3) {
         shadows.clear();
         let options = &self.game_options;
         if !self.in_game || !options.entity_shadows {
             return;
         }
         let light = self.shadow_light();
+        let mut cache = std::mem::take(&mut self.shadow_cache);
+        cache.lights.clear();
         let t = self.animator.partial();
         let own_id = self.net.as_ref().map(NetSession::entity_id);
         let board = &self.world.scoreboard;
@@ -8081,14 +8155,18 @@ impl App {
                 continue;
             }
             let fade = distance_strength(position.distance_squared(viewer));
-            push_shadow(shadows, &self.world, light, exact, radius, strength * fade);
+            if fade <= 0.0 || radius <= 0.0 {
+                continue;
+            }
+            push_shadow(shadows, &self.world, &mut cache, light, exact, radius, strength * fade);
         }
         if self.view_perspective().is_third() && self.sim.is_active() {
             let (x, y, z) = self.sim.player.interpolated_position(self.sim.alpha());
             let at = DVec3::new(x, y, z);
             // The real client does not fade the player's own shadow with the camera's distance.
-            push_shadow(shadows, &self.world, light, at, SHADOW_RADIUS, 1.0);
+            push_shadow(shadows, &self.world, &mut cache, light, at, SHADOW_RADIUS, 1.0);
         }
+        self.shadow_cache = cache;
     }
 
     fn own_look(&self) -> Look {
@@ -9923,7 +10001,7 @@ impl App {
             &self.world,
             gfx.renderer.world_mut(),
             self.camera.position,
-            MESH_BUDGET,
+            mesh_budget(elapsed, self.game_options.fps_limit(), self.waiting_for_spawn.is_some()),
         );
         let mesh_time = pump_started.elapsed();
         let pumped = sent.map_or(Duration::ZERO, |sent| sent.elapsed());
@@ -10685,19 +10763,35 @@ impl ApplicationHandler for App {
             self.logic_limiter.reset();
         }
         match self.limiter.wait_until(now, limit) {
-            Some(wake) => match wake.checked_sub(LIMITER_SPIN).filter(|&at| at > now) {
+            Some(wake) => match wake.checked_sub(
+                self.game_options.presentation_profile.limiter_spin(
+                    Duration::from_secs_f64(1.0 / f64::from(limit.unwrap_or(60).max(1))),
+                )
+            ).filter(|&at| at > now) {
                 Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
                 None => event_loop.set_control_flow(ControlFlow::Poll),
             },
             None => {
                 event_loop.set_control_flow(ControlFlow::Poll);
-                if limit.is_none()
-                    && self
-                        .gfx
-                        .as_mut()
-                        .and_then(|gfx| gfx.renderer.present_hold(now))
-                        .is_some()
+                let profile = if self.options.benchmark.is_some() {
+                    mako_render::pacing::PresentationProfile::Competitive
+                } else {
+                    self.game_options.presentation_profile
+                };
+                if (limit.is_none() || !profile.renders_hidden())
+                    && let Some(wake) = self.gfx.as_mut().and_then(|gfx| gfx.renderer.present_hold(now))
                 {
+                    if limit.is_some() {
+                        self.limiter.defer_until(wake);
+                    }
+                    // Leave the event loop available for raw input while waiting,
+                    // instead of polling repeatedly during a long presentation gap.
+                    let spin = profile.limiter_spin(wake.saturating_duration_since(now));
+                    if !profile.renders_hidden()
+                        && let Some(at) = wake.checked_sub(spin).filter(|&at| at > now)
+                    {
+                        event_loop.set_control_flow(ControlFlow::WaitUntil(at));
+                    }
                     return;
                 }
                 if DRAW_IN_ABOUT_TO_WAIT {
@@ -10708,6 +10802,17 @@ impl ApplicationHandler for App {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn mesh_work_respects_the_frame_rate_and_preserves_loading_progress() {
+    let low = mesh_budget(1.0 / 60.0, Some(60), false);
+    let high = mesh_budget(1.0 / 240.0, Some(240), false);
+    assert!(high < low);
+    assert!(mesh_budget(0.025, Some(240), false) < high);
+    assert_eq!(mesh_budget(0.025, Some(240), true), MESH_BUDGET);
+    assert!(high >= Duration::from_micros(250));
 }
 
 fn benchmark_start(terrain: &Terrain, view: crate::benchmark::View) -> [f64; 3] {
@@ -10858,23 +10963,57 @@ struct ShadowLight {
 
 /// Adds the shadow of something standing at `exact`, relative to the
 /// shadows' origin, darker where the ground is lit and absent in the dark.
+#[derive(Default)]
+struct ShadowSurfaceCache {
+    ground: FxHashMap<[i32; 3], (u32, Option<f32>)>,
+    lights: FxHashMap<[i32; 3], (u8, u8)>,
+}
+
+impl ShadowSurfaceCache {
+    fn ground(&mut self, world: &World, at: Vec3) -> Option<f32> {
+        let key = [at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32];
+        let revision = world.column_revision(ColumnPos { x: key[0] >> 4, z: key[2] >> 4 });
+        if let Some(&(known, value)) = self.ground.get(&key) {
+            if known == revision {
+                return value;
+            }
+        }
+        let value = shadow_ground(world, at);
+        if self.ground.len() >= 4096 {
+            self.ground.clear();
+        }
+        self.ground.insert(key, (revision, value));
+        value
+    }
+
+    fn light(&mut self, world: &World, key: [i32; 3]) -> (u8, u8) {
+        // Light propagation may change without a block revision; only reuse
+        // light samples inside the same render frame.
+        if self.lights.len() >= 4096 {
+            return world.entity_light(key[0], key[1], key[2]);
+        }
+        *self.lights.entry(key).or_insert_with(|| world.entity_light(key[0], key[1], key[2]))
+    }
+}
+
 fn push_shadow(
     shadows: &mut Shadows,
     world: &World,
+    cache: &mut ShadowSurfaceCache,
     light: ShadowLight,
     exact: DVec3,
     radius: f32,
     strength: f32,
 ) {
     let origin = shadows.origin();
-    let Some(ground_y) = shadow_ground(world, exact.as_vec3()) else {
+    let Some(ground_y) = cache.ground(world, exact.as_vec3()) else {
         return;
     };
-    let (sky, block) = world.entity_light(
+    let (sky, block) = cache.light(world, [
         exact.x.floor() as i32,
         ground_y as i32,
         exact.z.floor() as i32,
-    );
+    ]);
     let Some(lit) = shadow_lighting((sky, block), light) else {
         return;
     };
