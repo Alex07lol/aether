@@ -31,9 +31,13 @@ public final class RenderQueueManager {
 
         public static final class TimelineRequest {
             public final List<TimelineProject.Clip> clips;
-            public final int height, fps, tracks;
+            public final int height, fps, tracks, blend;
             public final long sourceDuration;
             public TimelineRequest(List<TimelineProject.Clip> frozen, int height, int fps, int tracks, long duration) {
+                this(frozen,height,fps,tracks,duration,1);
+            }
+            public TimelineRequest(List<TimelineProject.Clip> frozen, int height, int fps, int tracks, long duration, int blend) {
+                this.blend = Math.max(1,Math.min(4,blend));
                 this.clips = Collections.unmodifiableList(frozen);
                 this.height = height;
                 this.fps = fps;
@@ -49,6 +53,13 @@ public final class RenderQueueManager {
             this.sourceReplay = sourceReplay;
             this.outputFile = outputFile;
             this.preset = preset == null ? RenderPreset.INSTANT_CLIP : preset;
+        }
+
+        public boolean attach(Process process) {
+            activeProcess = process;
+            if (status != Status.CANCELLED) return true;
+            process.destroyForcibly();
+            return false;
         }
 
         public long etaSeconds() {

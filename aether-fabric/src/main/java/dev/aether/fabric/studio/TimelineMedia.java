@@ -30,6 +30,20 @@ final class TimelineMedia {
         cmd.add("-i"); cmd.add(source.getAbsolutePath());
     }
 
+    /** Mix adjacent source frames within this cut only, before changing cadence. */
+    static String blend(int samples) {
+        if (samples <= 1) return "";
+        int n = Math.min(4,samples);
+        double[] weights = dev.aether.fabric.studio.render.TemporalAccumulator.computeWeights(n,
+                dev.aether.fabric.studio.render.TemporalAccumulator.WeightCurve.GAUSSIAN);
+        StringBuilder result = new StringBuilder(",tmix=frames=").append(n).append(":weights='");
+        for (int i=0; i<n; i++) {
+            if (i>0) result.append(' ');
+            result.append(String.format(Locale.ROOT, "%.8f", weights[i]));
+        }
+        return result.append("'").toString();
+    }
+
     static void appendTracks(StringBuilder filter, StringBuilder concat, int mask,
                              int index, float speed, long duration) {
         for (int track = 0; track < 3; track++) {

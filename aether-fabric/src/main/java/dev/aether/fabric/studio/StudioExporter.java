@@ -30,6 +30,7 @@ public final class StudioExporter {
 
     private final Object lock = new Object();
     private volatile boolean exporting;
+    private volatile RenderQueueManager.Job activeJob;
     private volatile boolean usingFfmpeg;
     private int targetWidth;
     private int targetHeight;
@@ -181,6 +182,11 @@ public final class StudioExporter {
     }
 
     public void stop() {
+        RenderQueueManager.Job job = activeJob;
+        if (job != null) {
+            RenderQueueManager.instance().cancel(job.id);
+            return;
+        }
         Thread joinTarget;
         synchronized (lock) {
             if (!exporting) return;
@@ -261,6 +267,7 @@ public final class StudioExporter {
         outputTarget = outMp4;
         lastStatus = "Exporting " + outMp4.getName() + "...";
         if (job != null) {
+            activeJob = job;
             job.status = RenderQueueManager.Status.RUNNING;
             job.startedAtMs = System.currentTimeMillis();
             job.progress = 0.01F;
@@ -286,7 +293,7 @@ public final class StudioExporter {
                     );
                     pb.redirectErrorStream(true);
                     proc = pb.start();
-                    if (job != null) job.activeProcess = proc;
+                    if (job != null && !job.attach(proc)) return;
                     drainProgress(proc, job, totalUs);
                 } else {
                     String vf = targetHeight > 0 ? ("scale=-2:" + targetHeight) : "null";
@@ -307,7 +314,7 @@ public final class StudioExporter {
                     );
                     pb.redirectErrorStream(true);
                     proc = pb.start();
-                    if (job != null) job.activeProcess = proc;
+                    if (job != null && !job.attach(proc)) return;
                     final Process pRef = proc;
                     new Thread(() -> drainProgress(pRef, job, totalUs), "Aether-Export-Progress").start();
                     try (java.io.DataInputStream in = new java.io.DataInputStream(
@@ -358,6 +365,7 @@ public final class StudioExporter {
                 lastStatus = "Export error: " + e.getMessage();
             } finally {
                 if (job != null) job.activeProcess = null;
+                activeJob = null;
                 if (proc != null && proc.isAlive()) proc.destroy();
                 exporting = false;
             }
@@ -396,7 +404,7 @@ public final class StudioExporter {
         }
         if (videoClips.isEmpty()) {
             TimelineProject.Clip only = snapshotClips.get(0);
-            if (snapshotClips.size() != 1 || only.inMs != 0 || only.speed != 1F
+            if ((job != null && job.timeline != null && job.timeline.blend > 1) || snapshotClips.size() != 1 || only.inMs != 0 || only.speed != 1F
                     || only.outMs < (job != null && job.timeline != null
                             ? job.timeline.sourceDuration : ReplayPlayer.instance().durationMs())) {
                 lastStatus = "Edited timelines require an MP4 source";
@@ -419,6 +427,7 @@ public final class StudioExporter {
         outputTarget = outMp4;
         lastStatus = "Exporting timeline...";
         if (job != null) {
+            activeJob = job;
             job.status = RenderQueueManager.Status.RUNNING;
             job.startedAtMs = System.currentTimeMillis();
             job.progress = 0.01F;
@@ -445,6 +454,7 @@ public final class StudioExporter {
                         tracks |= 1 << track;
                 }
                 if (job != null && job.status == RenderQueueManager.Status.CANCELLED) return;
+                String mix = TimelineMedia.blend(job != null && job.timeline != null ? job.timeline.blend : 1);
                 StringBuilder concatIn = new StringBuilder();
                 int idx = 0;
                 for (TimelineProject.Clip c : videoClips) {
@@ -453,6 +463,7 @@ public final class StudioExporter {
                     TimelineMedia.input(cmd, mp4, c.inMs, c.outMs);
                     filter.append(String.format(Locale.ROOT,
                         "[%d:v]setpts=(PTS-STARTPTS)*%.4f", idx, 1.0D / c.speed));
+                    filter.append(mix);
                     if (targetHeight > 0) {
                         filter.append(",scale=-2:").append(targetHeight);
                     }
@@ -494,7 +505,7 @@ public final class StudioExporter {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.redirectErrorStream(true);
                 proc = pb.start();
-                if (job != null) job.activeProcess = proc;
+                if (job != null && !job.attach(proc)) return;
                 drainProgress(proc, job, totalUs);
 
                 int code = proc.waitFor();
@@ -524,6 +535,7 @@ public final class StudioExporter {
                 lastStatus = "Export error: " + e.getMessage();
             } finally {
                 if (job != null) job.activeProcess = null;
+                activeJob = null;
                 if (proc != null && proc.isAlive()) proc.destroy();
                 exporting = false;
             }

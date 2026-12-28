@@ -93,6 +93,7 @@ public final class GuiAetherStudio extends GuiScreen {
     private TimelineProject timeline = new TimelineProject("Studio Project");
     private final FreeCamController freeCam = new FreeCamController();
     private int exportTracks = 1;
+    private int blendFrames = 1;
     private String nextDesktop, nextMic;
     private volatile java.util.List<String> inputs;
 
@@ -230,6 +231,7 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + activeView.ordinal();
         h = 31 * h + inspectorTab.ordinal();
         h = 31 * h + selectedPreset.ordinal();
+        h = 31 * h + blendFrames;
         h = 31 * h + (showLeftMedia ? 1 : 0);
         h = 31 * h + (showRightInspector ? 1 : 0);
         h = 31 * h + (listMode ? 1 : 0);
@@ -639,8 +641,9 @@ public final class GuiAetherStudio extends GuiScreen {
             inspectorSliderRow(g, x, y + 108, w, "Replay Clip", session.instantReplaySeconds() + "s",
                 (session.instantReplaySeconds() - 15.0F) / (300.0F - 15.0F));
             inspectorRow(g, x, y + 148, w, "Encoder", encoderSummary);
+            inspectorRow(g, x, y + 184, w, "Frame Blend", blendFrames == 1 ? "Off" : blendFrames + " frames");
             boolean exp = StudioExporter.instance().isExporting();
-            pill(g, x, y + 184, w, 28, 7, exp ? "Stop Export" : "Export MP4", F_TITLE,
+            pill(g, x, y + 220, w, 28, 7, exp ? "Stop Export" : "Export MP4", F_TITLE,
                 exp ? C_ERROR : C_ACCENT, exp ? C_ERROR : C_ACCENT, C_TEXT);
         }
     }
@@ -1135,6 +1138,8 @@ public final class GuiAetherStudio extends GuiScreen {
                     updateReplayFromSlider(px);
                 }
             } else if (inBox(px, py, x, y + 184, w, 28)) {
+                blendFrames = mouseButton == 1 ? 1 : 1 + blendFrames % 4;
+            } else if (inBox(px, py, x, y + 220, w, 28)) {
                 StudioExporter exporter = StudioExporter.instance();
                 File gd = mc != null ? mc.mcDataDir : null;
                 if (exporter.isExporting()) exporter.stop();
@@ -1145,7 +1150,7 @@ public final class GuiAetherStudio extends GuiScreen {
                         title, src, StudioExporter.exportsDir(gd), selectedPreset);
                     job.timeline = new RenderQueueManager.Job.TimelineRequest(timeline.frozenClips(),
                         ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(),
-                        exportTracks, ReplayPlayer.instance().durationMs());
+                        exportTracks, ReplayPlayer.instance().durationMs(), blendFrames);
                     exporter.exportTimelineAsync(gd, job.timeline.clips, job.timeline.height, job.timeline.fps, job);
                     activeView = View.QUEUE;
                 } else if (ReplayPlayer.instance().loadedFile() != null) {

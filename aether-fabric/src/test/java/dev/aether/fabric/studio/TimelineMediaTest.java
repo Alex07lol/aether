@@ -16,6 +16,8 @@ public final class TimelineMediaTest {
             TimelineMedia.input(cmd, source, 1200250, 1201750);
             if (!cmd.equals(Arrays.asList("-ss", "1200.250", "-t", "1.500", "-i", source.getAbsolutePath())))
                 throw new AssertionError(cmd);
+            if (!TimelineMedia.blend(1).isEmpty() || !TimelineMedia.blend(2).equals(",tmix=frames=2:weights='0.50000000 0.50000000'")
+                    || !TimelineMedia.blend(64).startsWith(",tmix=frames=4:")) throw new AssertionError("temporal weights");
             for (int mask = 0; mask < 8; mask++) {
                 StringBuilder filter = new StringBuilder(), concat = new StringBuilder();
                 for (int i = 0; i < 2; i++) {
