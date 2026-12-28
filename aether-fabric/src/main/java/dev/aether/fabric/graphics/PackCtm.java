@@ -135,6 +135,11 @@ public final class PackCtm {
     }
 
     private int choose(IBlockAccess world, BlockPos pos, int face) {
+        if (!rule.acceptsHeight(pos.getY())) return -1;
+        if (rule.checksMetadata() && !rule.acceptsMeta(block.getMetaFromState(world.getBlockState(pos)))) return -1;
+        if (rule.checksBiome() && !rule.acceptsBiome(world.getBiomeGenForCoords(pos).biomeName)) return -1;
+        if ("repeat".equals(rule.method) || "random".equals(rule.method))
+            return rule.at(pos.getX(),pos.getY(),pos.getZ(),face);
         if ("fixed".equals(rule.method)) return 0;
         if ("top".equals(rule.method) && face < 2) return -1;
         EnumFacing[] dirs = DIR[face];
