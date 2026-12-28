@@ -66,6 +66,11 @@ public abstract class MinecraftMixin {
         Bench.tick();
     }
 
+    @Inject(method = "runGameLoop", at = @At("HEAD"), require = 0)
+    private void aether$beginChunkFrame(CallbackInfo ci) {
+        dev.aether.module.impl.performance.ChunkBudgetModule.beginFrame();
+    }
+
     @Inject(method = "runGameLoop", at = @At("RETURN"), require = 0)
     private void aether$recordFrameDiagnostics(CallbackInfo ci) {
         dev.aether.module.impl.performance.AdaptiveModule.frame(Minecraft.getMinecraft());
