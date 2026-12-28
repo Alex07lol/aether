@@ -77,6 +77,12 @@ The table is generated from the client's mod registry and checked by the `mako-m
 | `waypoints` | Waypoints | Marks places you save yourself, with a name, a color, the distance and a beacon line. Saved per server and per world. | Off |
 | `smooth_swap` | Smooth item swap | Your held item dips and rises smoothly when you switch items, instead of in straight steps. | Off |
 | `old_animations` | 1.7 animations | Brings back the 1.7 look of blocking, the bow, held items, eating and the red armor flash. Drawing only. | Off |
+| `clear_glass` | Clear Glass | Lowers the alpha of stained glass blocks. | Off |
+| `clear_water` | Clear Water | Lowers the alpha of water blocks. | Off |
+| `dynamic_lights` | Dynamic Lights | Held torches, glowstone and burning entities emit client-side light. | Off |
+| `better_grass` | Better Grass | Extends the top grass texture onto grass block sides next to lower grass. | Off |
+| `edge_smoothing` | Edge Smoothing | Screen-space smoothing for hard edges in the world. | Off |
+| `sound_tweaks` | Sound Tweaks | Volume sliders for steps, explosions and other sound groups. | Off |
 | `reconnect` | Reconnect button | Shows a Reconnect button on the Connection Lost and Failed to connect screens. The player has no setting for it. | On |
 | `cosmetics` | Aether cosmetics | Shows equipped Aether capes and allows optional shared cape lookups. | On |
 <!-- server-features:end -->

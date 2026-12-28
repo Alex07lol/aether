@@ -24,6 +24,12 @@ struct Fog {
 @group(0) @binding(5) var<uniform> fog: Fog;
 @group(0) @binding(6) var<storage, read> palettes: array<u32>;
 
+struct DynamicLights {
+    light: array<vec4<f32>, 4>,
+};
+
+@group(0) @binding(7) var<uniform> dynamic_lights: DynamicLights;
+
 fn fog_factor(distance: f32) -> f32 {
     if fog.eye_start.w < 0.0 {
         return 1.0 - exp(-fog.color_end.w * distance);
@@ -62,6 +68,7 @@ struct VertexOutput {
     @location(4) @interpolate(flat) overlay: f32,
     @location(5) rel: vec3<f32>,
     @location(6) @interpolate(flat) one_sided: f32,
+    @location(7) @interpolate(flat) alpha: f32,
 };
 
 fn corner_uv(face: u32, corner: u32) -> vec2<f32> {
@@ -172,6 +179,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     var overlay_tile: u32 = 0u;
     var tint_index: u32;
     var cuv: vec2<f32>;
+    var vertex_alpha: f32 = 1.0;
     var shade_face: u32 = face;
     if face == 7u {
         let whole = vec3<f32>(
@@ -203,6 +211,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
         tint_index = ((w1 >> 24u) & 0xFu) | (((w1 >> 30u) & 3u) << 4u) | tint_top;
         let rotation = (w1 >> 28u) & 3u;
         cuv = rotate_uv(corner_uv(face, corner), rotation);
+        vertex_alpha = f32((w2 >> 19u) & 0xFFu) * (1.0 / 255.0);
     }
     let r0 = statics.tiles[tile];
     let r1 = statics.tiles[overlay_tile];
@@ -219,6 +228,18 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     let boss = bitcast<f32>(frame.origin.w);
     out.shade = lightmap(sky, block) * (occlusion * face_shade(shade_face))
         * mix(vec3<f32>(1.0), vec3<f32>(0.85, 0.73, 0.73), boss);
+    var dyn = 0.0;
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let l = dynamic_lights.light[k];
+        if l.w > 0.0 {
+            let d = distance(world, l.xyz);
+            dyn = max(dyn, clamp(1.0 - d / l.w, 0.0, 1.0) * l.w);
+        }
+    }
+    if dyn > 0.5 {
+        out.shade = min(out.shade + lightmap(0.0, dyn) * 0.85, vec3<f32>(1.0));
+    }
+    out.alpha = vertex_alpha;
     out.tint = palette_tint(bitcast<u32>(section.w), tint_index);
     out.overlay = select(0.0, 1.0, overlay_tile != 0u);
     // Model quads are one-sided like the vanilla block models: the back is culled.
@@ -261,5 +282,5 @@ fn fs_cutout(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(
 @fragment
 fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
     let c = surface(in.uv0, in.uv1, in.tint, in.overlay, in.shade);
-    return vec4<f32>(apply_fog(c.rgb, in.rel), c.a);
+    return vec4<f32>(apply_fog(c.rgb, in.rel), c.a * in.alpha);
 }

@@ -35,6 +35,9 @@ pub const MODEL_TINT_SHIFT: u32 = 26;
 pub const MODEL_FRACTION_SHIFT: u32 = 19;
 pub const MODEL_SHADE_SHIFT: u32 = 28;
 pub const MODEL_NO_SHADE: u32 = 6;
+/// Vertex alpha for face vertices, stored in the bits model vertices use for fraction and shade.
+pub const ALPHA_SHIFT: u32 = 19;
+pub const ALPHA_MASK: u32 = 0xFF;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
@@ -58,6 +61,7 @@ pub struct VertexFields {
     pub sky: u32,
     pub block: u32,
     pub ao: u32,
+    pub alpha: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,7 +151,8 @@ impl PackedVertex {
             w2: (f.sky & LIGHT_MASK)
                 | ((f.block & LIGHT_MASK) << BLOCK_LIGHT_SHIFT)
                 | ((f.ao & AO_MASK) << AO_SHIFT)
-                | (((f.tint >> TINT_TOP_BIT) & 1) << TINT_TOP_SHIFT),
+                | (((f.tint >> TINT_TOP_BIT) & 1) << TINT_TOP_SHIFT)
+                | ((f.alpha & ALPHA_MASK) << ALPHA_SHIFT),
         }
     }
 
@@ -167,6 +172,7 @@ impl PackedVertex {
             sky: self.w2 & LIGHT_MASK,
             block: (self.w2 >> BLOCK_LIGHT_SHIFT) & LIGHT_MASK,
             ao: (self.w2 >> AO_SHIFT) & AO_MASK,
+            alpha: (self.w2 >> ALPHA_SHIFT) & ALPHA_MASK,
         }
     }
 
@@ -238,6 +244,7 @@ mod tests {
                         sky: 240 - corner * 4,
                         block: 17 + face,
                         ao: corner + face % 2,
+                        alpha: 255 - corner * 11,
                     };
                     assert_eq!(PackedVertex::pack(f).unpack(), f);
                 }
@@ -260,10 +267,11 @@ mod tests {
             sky: 200,
             block: 33,
             ao: 3,
+            alpha: 201,
         });
         assert_eq!(v.w0, 1 | (2 << 9) | (3 << 18) | (3 << 27) | (5 << 29));
         assert_eq!(v.w1, 7 | (9 << 12) | (2 << 24) | (3 << 28));
-        assert_eq!(v.w2, 200 | (33 << 8) | (3 << 16));
+        assert_eq!(v.w2, 200 | (33 << 8) | (3 << 16) | (201 << 19));
         assert_eq!(v.local_position(), [1.0 / 16.0, 2.0 / 16.0, 3.0 / 16.0]);
     }
 
@@ -282,6 +290,7 @@ mod tests {
             sky: 0,
             block: 0,
             ao: 0,
+            alpha: 0,
         });
         assert_eq!(plain.w1, (5 << 24) | (1 << 28) | (3 << 30));
         assert_eq!(plain.w2, 1 << 31);
@@ -321,6 +330,7 @@ mod tests {
                 sky: 0,
                 block: 0,
                 ao: 0,
+                alpha: 0,
             });
             assert_eq!(v.unpack().rotation, rotation);
             assert_eq!(v.w1 & 0x0FFF_FFFF, 0x0FFF_FFFF);
@@ -361,6 +371,7 @@ mod tests {
             sky: 0,
             block: 0,
             ao: 0,
+            alpha: 0,
         });
         assert!(!plain.is_model());
     }

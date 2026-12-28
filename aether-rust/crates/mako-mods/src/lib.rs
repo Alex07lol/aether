@@ -6,6 +6,7 @@ mod config;
 pub mod control;
 mod cooldown;
 mod crosshair;
+mod dynamic_lights;
 mod features;
 mod fly_boost;
 mod freelook;
@@ -24,6 +25,7 @@ mod paths;
 pub mod picture_contrast;
 pub mod picture_meta;
 mod sneak;
+mod sound_tweaks;
 mod sprint;
 mod stopwatch;
 mod theme;
@@ -43,6 +45,9 @@ pub use config::{
 pub use control::{ControlError, ServerPolicy};
 pub use cooldown::{Cooldown, Cooldowns, ENDER_PEARL, GOLDEN_APPLE, length as cooldown_length};
 pub use crosshair::{CROSSHAIR_GRID, CrosshairPixels};
+pub use dynamic_lights::{
+    MAX_DYNAMIC_LIGHTS, item_emission as dynamic_light_emission, mode as dynamic_lights_mode,
+};
 pub use features::{OTHER_FEATURES, ServerFeature, control_ids, server_features};
 pub use fly_boost::multiplier as fly_boost_multiplier;
 pub use freelook::FreeLook;
@@ -69,6 +74,7 @@ pub use old_animations::{OldAnimations, block_hit_swing, use_swing_active};
 pub use particle_pool::{DEFAULT_DENSITY, DEFAULT_SPEED, Drift, ParticlePool};
 pub use paths::{config_dir, config_dir_from, player_file};
 pub use sneak::SneakToggle;
+pub use sound_tweaks::{SoundTweaks, resolve as resolve_sound_tweaks};
 pub use sprint::SprintToggle;
 pub use stopwatch::Stopwatch;
 pub use theme::{
@@ -150,3 +156,9 @@ pub const COSMETICS: &str = "cosmetics";
 
 pub const SNAPLOOK: &str = "snaplook";
 pub const CONFIRM_DISCONNECT: &str = "qol_confirm_disconnect";
+pub const CLEAR_GLASS: &str = "clear_glass";
+pub const CLEAR_WATER: &str = "clear_water";
+pub const DYNAMIC_LIGHTS: &str = "dynamic_lights";
+pub const BETTER_GRASS: &str = "better_grass";
+pub const EDGE_SMOOTHING: &str = "edge_smoothing";
+pub const SOUND_TWEAKS: &str = "sound_tweaks";

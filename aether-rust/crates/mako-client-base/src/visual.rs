@@ -1,8 +1,10 @@
 use glam::{Mat4, Vec3};
 use mako_mods::{
-    BLOCK_OUTLINE, CUSTOM_SKY, FOV_CHANGER, FULLBRIGHT, GLINT_COLOR, GlintStyle, HIT_COLOUR,
-    HURT_CAM, HitParticles, LOW_FIRE, LOW_HEALTH, MENU_BLUR, MOTION_BLUR, MenuBlur, ModConfig,
-    OLD_ANIMATIONS, OldAnimations, PARTICLE_CHANGER, SettingValue, VIEW_MODEL,
+    BETTER_GRASS, BLOCK_OUTLINE, CLEAR_GLASS, CLEAR_WATER, CUSTOM_SKY, DYNAMIC_LIGHTS,
+    EDGE_SMOOTHING, FOV_CHANGER, FULLBRIGHT, GLINT_COLOR, GlintStyle, HIT_COLOUR, HURT_CAM,
+    HitParticles, LOW_FIRE, LOW_HEALTH, MENU_BLUR, MOTION_BLUR, MenuBlur, ModConfig,
+    OLD_ANIMATIONS, OldAnimations, PARTICLE_CHANGER, SOUND_TWEAKS, SettingValue, SoundTweaks,
+    VIEW_MODEL,
 };
 use mako_physics::{SLOWNESS_POTION_UUID, SPEED_POTION_UUID, SPRINT_UUID};
 use mako_render::BlurLook;
@@ -34,6 +36,12 @@ pub struct Visual {
     pub low_health: Option<LowHealth>,
     pub swap: Option<crate::hand::SwapStyle>,
     pub custom_sky: Option<CustomSkyLook>,
+    pub glass_alpha: f32,
+    pub water_alpha: f32,
+    pub better_grass: u8,
+    pub dynamic_lights: u8,
+    pub edge_smoothing: bool,
+    pub sound_tweaks: Option<SoundTweaks>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +88,12 @@ impl Default for Visual {
             low_health: None,
             swap: None,
             custom_sky: None,
+            glass_alpha: 1.0,
+            water_alpha: 1.0,
+            better_grass: 0,
+            dynamic_lights: 0,
+            edge_smoothing: false,
+            sound_tweaks: None,
         }
     }
 }
@@ -141,6 +155,18 @@ impl Visual {
         if active(FULLBRIGHT) {
             visual.fullbright = number(config, FULLBRIGHT, "brightness", 100.0) / 100.0;
         }
+        if active(CLEAR_GLASS) {
+            visual.glass_alpha = percent(config, CLEAR_GLASS, "opacity", 50.0);
+        }
+        if active(CLEAR_WATER) {
+            visual.water_alpha = percent(config, CLEAR_WATER, "opacity", 50.0);
+        }
+        if active(BETTER_GRASS) {
+            visual.better_grass = config.choice(BETTER_GRASS, "mode").clamp(0, 2) as u8;
+        }
+        visual.dynamic_lights = mako_mods::dynamic_lights_mode(config, active(DYNAMIC_LIGHTS));
+        visual.edge_smoothing = active(EDGE_SMOOTHING);
+        visual.sound_tweaks = mako_mods::resolve_sound_tweaks(config, active(SOUND_TWEAKS));
         visual
     }
 
@@ -197,6 +223,15 @@ fn number(config: &ModConfig, id: &str, key: &str, fallback: f32) -> f32 {
     match config.value(id, key) {
         Some(SettingValue::Number(value)) => value,
         _ => fallback,
+    }
+}
+
+fn percent(config: &ModConfig, id: &str, key: &str, fallback: f32) -> f32 {
+    let value = number(config, id, key, fallback);
+    if value.is_finite() {
+        value.clamp(0.0, 100.0) / 100.0
+    } else {
+        fallback / 100.0
     }
 }
 
@@ -388,5 +423,28 @@ mod tests {
         );
         let full = Visual::from_config(&ModConfig::default(), |id| id == FULLBRIGHT);
         assert_eq!(full.fullbright, 1.0);
+    }
+
+    #[test]
+    fn graphics_module_settings_resolve_only_while_active() {
+        let config = configured(CLEAR_GLASS, &[("opacity", SettingValue::Number(25.0))]);
+        assert_eq!(Visual::from_config(&config, |_| false).glass_alpha, 1.0);
+        assert_eq!(
+            Visual::from_config(&config, |id| id == CLEAR_GLASS).glass_alpha,
+            0.25
+        );
+        let defaults = Visual::from_config(&ModConfig::default(), |id| {
+            matches!(
+                id,
+                CLEAR_WATER | BETTER_GRASS | EDGE_SMOOTHING | SOUND_TWEAKS
+            )
+        });
+        assert_eq!(defaults.water_alpha, 0.5);
+        assert_eq!(defaults.better_grass, 1);
+        assert!(defaults.edge_smoothing);
+        assert!(defaults.sound_tweaks.is_some());
+        let off = Visual::from_config(&ModConfig::default(), |_| false);
+        assert_eq!((off.better_grass, off.dynamic_lights), (0, 0));
+        assert!(!off.edge_smoothing && off.sound_tweaks.is_none());
     }
 }

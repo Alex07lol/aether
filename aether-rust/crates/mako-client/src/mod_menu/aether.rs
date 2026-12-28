@@ -16,7 +16,8 @@ const CATEGORIES: [&str; 9] = [
 pub(super) fn category(id: &str) -> usize {
     match id {
         "motion_blur" | "particle_changer" | "fullbright" | "environment" | "custom_sky"
-        | "glint_color" | "menu_blur" => 1,
+        | "glint_color" | "menu_blur" | "clear_glass" | "clear_water" | "dynamic_lights"
+        | "better_grass" | "edge_smoothing" => 1,
         "block_outline" | "fov_changer" | "nametag" | "low_fire" | "view_model" | "items_2d"
         | "item_physics" | "chunk_borders" | "old_animations" | "smooth_swap" | "paper_doll" => 2,
         "chat"
@@ -29,7 +30,7 @@ pub(super) fn category(id: &str) -> usize {
         | "reconnect"
         | "nick_hider"
         | "qol_confirm_disconnect" => 3,
-        "kill_sounds" => 4,
+        "kill_sounds" | "sound_tweaks" => 4,
         "combo_counter" | "hit_colour" | "custom_crosshair" | "hitbox" | "hurt_cam"
         | "cooldowns" | "low_health" | "tnt_countdown" | "snaplook" => 6,
         "toggle_sprint" | "toggle_sneak" | "fly_boost" | "freelook" => 7,

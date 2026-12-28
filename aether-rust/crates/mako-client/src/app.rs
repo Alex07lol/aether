@@ -709,12 +709,57 @@ fn fullscreen_kind(fullscreen: Option<&Fullscreen>) -> Option<bool> {
     fullscreen.map(|f| matches!(f, Fullscreen::Exclusive(_)))
 }
 
+fn alpha_byte(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn dynamic_lights(world: &World, mode: u8, origin: IVec3, eye: DVec3) -> [[f32; 4]; 4] {
+    let mut lights = [[0.0f32; 4]; 4];
+    if mode == 0 {
+        return lights;
+    }
+    let eye = eye.as_vec3();
+    let mut count = 0;
+    let mut push = |pos: Vec3, level: u8| {
+        if level == 0 || count >= lights.len() {
+            return;
+        }
+        let rel = pos - origin.as_vec3();
+        lights[count] = [rel.x, rel.y, rel.z, f32::from(level)];
+        count += 1;
+    };
+    if let Some(stack) = world.inventory.held() {
+        push(eye, mako_mods::dynamic_light_emission(stack.item));
+    }
+    for (_, entity) in world.entities.iter() {
+        let (x, y, z) = entity.pos.to_blocks();
+        let pos = Vec3::new(x as f32, y as f32 + 0.3, z as f32);
+        if pos.distance_squared(eye) > 32.0 * 32.0 {
+            continue;
+        }
+        let item = match entity.kind {
+            mako_world::EntityKind::Object { kind, .. } if kind == mako_world::OBJECT_ITEM => {
+                entity.equipment[SLOT_HELD].as_ref().map(|worn| worn.item)
+            }
+            _ => None,
+        };
+        if let Some(item) = item {
+            push(pos, mako_mods::dynamic_light_emission(item));
+        } else if mode >= 2 && entity.is_burning() {
+            push(pos, 15);
+        }
+    }
+    lights
+}
+
 pub fn apply_video_options(renderer: &mut Renderer, options: &GameOptions) {
+    let current = renderer.world().terrain_settings();
     renderer.set_terrain_settings(TerrainSettings {
         smooth_lighting: options.smooth_lighting as u8,
         fancy: options.fancy_graphics,
         mipmap_levels: options.mipmap_levels,
         alternate_blocks: options.alternate_blocks,
+        ..current
     });
     renderer.set_cloud_settings(cloud_settings(options));
     renderer.set_entity_shadows(options.entity_shadows);
@@ -4959,6 +5004,7 @@ impl App {
 
     fn update_audio(&mut self) {
         let yaw = (std::f32::consts::PI - self.camera.yaw).to_degrees();
+        self.sounds.set_tweaks(self.mods.visual.sound_tweaks);
         self.sounds.set_listener(self.camera.position, yaw);
         let context = Some(music_context(
             self.in_game,
@@ -9531,6 +9577,12 @@ impl App {
         let player_look = self.own_skin_look();
         self.mod_menu
             .set_player(&self.player_name, player_look.skin, player_look.model);
+        let lights = dynamic_lights(
+            &self.world,
+            self.mods.visual.dynamic_lights,
+            origin,
+            render_camera.eye(),
+        );
         let Some(gfx) = &mut self.gfx else { return };
         gfx.renderer.set_outline(outline);
         gfx.renderer.set_hand_offset(self.mods.visual.hand_offset);
@@ -9538,6 +9590,14 @@ impl App {
         gfx.renderer
             .set_hit_colour(self.mods.visual.hit_colour, self.mods.visual.hit_strength);
         gfx.renderer.set_fullbright(self.mods.visual.fullbright);
+        gfx.renderer
+            .set_edge_smoothing(self.mods.visual.edge_smoothing);
+        gfx.renderer.set_dynamic_lights(&lights);
+        let mut terrain = gfx.renderer.world().terrain_settings();
+        terrain.glass_alpha = alpha_byte(self.mods.visual.glass_alpha);
+        terrain.water_alpha = alpha_byte(self.mods.visual.water_alpha);
+        terrain.better_grass = self.mods.visual.better_grass;
+        gfx.renderer.set_terrain_settings(terrain);
         gfx.renderer.set_motion_blur(
             self.mods
                 .visual
