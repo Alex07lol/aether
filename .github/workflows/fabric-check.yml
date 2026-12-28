@@ -20,6 +20,44 @@ jobs:
         run: |
           bash ./gradlew build selfTests --console=plain
           test -s build/resources/main/assets/aether/fonts/Inter-Regular.ttf
+      - name: Check the packaged mod and prepare the test build
+        working-directory: aether-fabric
+        run: |
+          mkdir -p build/preview
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, shutil, zipfile
+          jars = [f for f in Path("build/libs").glob("aether-fabric-*.jar")
+                  if not f.name.endswith(("-sources.jar", "-dev.jar", "-javadoc.jar"))]
+          if len(jars) != 1:
+              raise SystemExit(f"Expected one packaged mod, found {jars}")
+          with zipfile.ZipFile(jars[0]) as jar:
+              mod = json.loads(jar.read("fabric.mod.json"))
+              assert mod["id"] == "aether" and mod["depends"]["minecraft"] == "1.8.9"
+              assert "${version}" not in mod["version"]
+              for name in mod["mixins"]:
+                  config = json.loads(jar.read(name))
+                  for cls in config.get("client", []) + config.get("mixins", []):
+                      jar.getinfo((config["package"] + "." + cls).replace(".", "/") + ".class")
+              jar.getinfo(mod["accessWidener"])
+              jar.getinfo("dev/aether/fabric/AetherFabricClient.class")
+              assert jar.testzip() is None
+          shutil.copy2(jars[0], "build/preview")
+          PY
+          cp PREVIEW.md CONNECTED_TEXTURES.md LOCAL_SHADERS.md build/preview/
+          mkdir -p build/preview/examples
+          cp -R examples/shaderpacks build/preview/examples/
+          git rev-parse HEAD > build/preview/BUILD_COMMIT
+          cd build/preview
+          sha256sum *.jar > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aether-fabric-1.8.9-preview
+          path: aether-fabric/build/preview/
+          if-no-files-found: error
+          retention-days: 14
   pulse-isolation:
     runs-on: ubuntu-latest
     timeout-minutes: 5
