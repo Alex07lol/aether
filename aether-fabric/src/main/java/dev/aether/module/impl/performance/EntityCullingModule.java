@@ -41,6 +41,8 @@ public class EntityCullingModule extends AbstractModule {
             .description("Skips drawing entities outside the camera view and beyond chosen limits")
             .build());
 
+        addBool("gpuItems", "GPU Occlusion (OpenGL)", false)
+            .description("Experimental visibility tests for distant dropped items and XP. May cost more than drawing them.");
         addBool("frustumCulling", "View Cone Culling", true)
             .description("Skip entities behind the camera; players are never culled");
         addNumber("distance", "Cull Distance", 128, 32, 256, 8)
@@ -72,6 +74,11 @@ public class EntityCullingModule extends AbstractModule {
      *     view cone or beyond its category limit
      */
     private static AbstractModule cachedSelf;
+
+    public static boolean gpuEnabled() {
+        if (cachedSelf == null) cachedSelf = AbstractModule.getModule(ID);
+        return cachedSelf != null && cachedSelf.isEnabled() && cachedSelf.boolValue("gpuItems", false);
+    }
     private static AbstractModule cachedOptimizer;
 
     public static boolean shouldCull(Entity entity, Entity viewer) {

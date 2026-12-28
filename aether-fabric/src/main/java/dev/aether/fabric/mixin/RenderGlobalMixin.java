@@ -96,6 +96,12 @@ public abstract class RenderGlobalMixin {
     private void aether$beginEntityPass(Entity renderViewEntity, ICamera camera, float partialTicks,
                                         CallbackInfo ci) {
         EntityTickCull.beginPass();
+        dev.aether.fabric.performance.ItemOcclusion.begin(renderViewEntity);
+    }
+
+    @Inject(method = "renderEntities", at = @At("RETURN"), require = 1)
+    private void aether$finishEntityPass(CallbackInfo ci) {
+        dev.aether.fabric.performance.ItemOcclusion.end();
     }
 
     /**
