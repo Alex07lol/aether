@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 
 /** One manual recording. Device I/O and final muxing never run on the render thread. */
 public final class RecordingAudio {
+    public static final String GAME = "Game only (Pulse)";
     private final List<Track> tracks = new ArrayList<>(2);
     private final String ffmpeg;
     private final Path video;
@@ -29,7 +30,7 @@ public final class RecordingAudio {
         this.ffmpeg = ffmpeg;
         this.video = video.toPath().toAbsolutePath();
         origin = System.nanoTime();
-        if (desktop != null) tracks.add(new Track("Desktop", desktop));
+        if (desktop != null) tracks.add(new Track(GAME.equals(desktop) ? "Game" : "Desktop", desktop));
         if (microphone != null && !microphone.equals(desktop)) tracks.add(new Track("Microphone", microphone));
         for (Track track : tracks) track.start();
     }
@@ -43,8 +44,9 @@ public final class RecordingAudio {
         int mask = 0;
         for (int i = 0; i < tracks.size(); i++) {
             Track t = tracks.get(i);
-            if (t.live) mask |= t.label.equals("Desktop") ? 1 : 2;
+            if (t.live) mask |= t.label.equals("Game") ? 4 : t.label.equals("Desktop") ? 1 : 2;
         }
+        if (mask >= 4) return mask == 6 ? " GAME MIC" : " GAME";
         return mask == 3 ? " SYS MIC" : mask == 2 ? " MIC" : mask == 1 ? " SYS" : "";
     }
 
@@ -95,10 +97,42 @@ public final class RecordingAudio {
             setDaemon(true);
         }
 
+        private void captureGame() throws IOException, InterruptedException {
+            format = new AudioFormat(48000,16,2,true,false);
+            pcm = Files.createTempFile(video.getParent(), ".aether-audio-", ".pcm");
+            Process source = GameStream.start();
+            try (InputStream in = source.getInputStream();
+                    OutputStream out = new BufferedOutputStream(Files.newOutputStream(pcm),65536)) {
+                byte[] bytes = new byte[8192];
+                long deadline = System.nanoTime() + 4000000000L;
+                while (!stopping) {
+                    int n = Math.min(bytes.length, in.available());
+                    if (n == 0) {
+                        if (!source.isAlive() || (!live && System.nanoTime() > deadline))
+                            throw new IOException("No game samples");
+                        Thread.sleep(5);
+                        continue;
+                    }
+                    n = in.read(bytes,0,n);
+                    if (n <= 0) throw new IOException("Game input closed");
+                    if (!live) {
+                        offset = Math.max(0, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - origin) - n / 192);
+                        live = true;
+                    }
+                    out.write(bytes,0,n);
+                }
+            } finally {
+                source.destroy();
+                if (!source.waitFor(200,TimeUnit.MILLISECONDS)) source.destroyForcibly();
+            }
+        }
+
         @Override public void run() {
             try {
                 if (stopping) return;
-                try (TargetDataLine line = devices.open(device, label.equals("Desktop"))) {
+                if (label.equals("Game")) {
+                    captureGame();
+                } else try (TargetDataLine line = devices.open(device, label.equals("Desktop"))) {
                     if (stopping) return;
                     format = line.getFormat();
                     int frame = format.getFrameSize();
@@ -123,6 +157,8 @@ public final class RecordingAudio {
                     }
                 }
                 usable = pcm != null && Files.size(pcm) > 0;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
             } catch (IOException | RuntimeException | LineUnavailableException error) {
                 if (!stopping) warn(label + " unavailable. Video continues.");
                 System.err.println("[Aether] " + label + " input: " + error);

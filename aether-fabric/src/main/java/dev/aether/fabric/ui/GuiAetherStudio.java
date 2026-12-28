@@ -102,7 +102,9 @@ public final class GuiAetherStudio extends GuiScreen {
                 .thenAccept(names -> inputs = names);
     }
 
-    private String nextInput(String current, String other) {
+    private String nextInput(String current, String other, boolean output) {
+        if (output && current == null && System.getProperty("os.name","").startsWith("Linux"))
+            return dev.aether.fabric.studio.audio.RecordingAudio.GAME;
         java.util.List<String> names = inputs;
         if (names == null) return null;
         for (int i = current == null ? 0 : names.indexOf(current) + 1; i < names.size(); i++)
@@ -611,11 +613,12 @@ public final class GuiAetherStudio extends GuiScreen {
             g.setColor(new Color(C_TEXT_SEC, true));
             g.drawString("Only existing tracks are exported.", x + 4, y + 122);
             g.drawString("Next manual recording", x + 4, y + 150);
-            inspectorRow(g, x, y + 160, w, "Desktop", nextDesktop == null ? "Off" : nextDesktop);
+            inspectorRow(g, x, y + 160, w, "Output", nextDesktop == null ? "Off" : nextDesktop);
             inspectorRow(g, x, y + 194, w, "Microphone", nextMic == null ? "Off" : nextMic);
             g.setColor(new Color(C_TEXT_SEC, true));
             g.setFont(F_TINY);
-            g.drawString(inputs == null ? "Scanning inputs..." : inputs.isEmpty()
+            g.drawString(dev.aether.fabric.studio.audio.RecordingAudio.GAME.equals(nextDesktop)
+                    ? "Native PulseAudio only." : inputs == null ? "Scanning inputs..." : inputs.isEmpty()
                     ? "No capture inputs found" : "Select a monitor for desktop audio.", x + 4, y + 240);
             g.drawString("Right-click a row to turn it off.", x + 4, y + 256);
             String device = hitLogical(x,y+160,w,28) ? nextDesktop
@@ -1101,9 +1104,9 @@ public final class GuiAetherStudio extends GuiScreen {
             else if (inBox(px, py, x, y + 102, w, 28)) cp.verticalSafeArea9x16 = !cp.verticalSafeArea9x16;
         } else if (inspectorTab == InspectorTab.AUDIO) {
             if (inBox(px, py, x, y + 160, w, 28))
-                nextDesktop = mouseButton == 1 ? null : nextInput(nextDesktop, nextMic);
+                nextDesktop = mouseButton == 1 ? null : nextInput(nextDesktop, nextMic, true);
             if (inBox(px, py, x, y + 194, w, 28))
-                nextMic = mouseButton == 1 ? null : nextInput(nextMic, nextDesktop);
+                nextMic = mouseButton == 1 ? null : nextInput(nextMic, nextDesktop, false);
             for (int track = 0; track < 3; track++) {
                 if (inBox(px, py, x, y + track * 34, w, 28)) exportTracks ^= 1 << track;
             }
