@@ -69,15 +69,8 @@ public final class PackCtm {
                     if (b != null && Block.getIdFromBlock(b) > 0) blocks.add(b);
                 }
                 if (blocks.isEmpty()) continue;
-                for (String path : rule.paths) {
-                    try (DataInputStream png = new DataInputStream(manager.getResource(new ResourceLocation(path + ".png")).getInputStream())) {
-                        if (png.readLong() != 0x89504e470d0a1a0aL || png.readInt() != 13 || png.readInt() != 0x49484452)
-                            throw new IOException("Not PNG");
-                        int w = png.readInt();
-                        if (w < 1 || w > 256 || (w & (w-1)) != 0 || png.readInt() != w)
-                            throw new IOException("Unsupported tile dimensions");
-                    }
-                }
+                if (!CtmFiles.complete(rule, path -> manager.getResource(new ResourceLocation(path)).getInputStream()))
+                    continue;
                 TextureAtlasSprite[] sprites = new TextureAtlasSprite[rule.paths.length];
                 for (int i = 0; i < sprites.length; i++)
                     sprites[i] = atlas.registerSprite(new ResourceLocation("aether_ctm/" + rule.paths[i]));

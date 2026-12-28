@@ -42,6 +42,25 @@ public final class CtmFiles {
         }
     }
 
+    public interface Source {
+        InputStream open(String path) throws IOException;
+    }
+
+    /** Check all files before registering any sprites for this rule. */
+    public static boolean complete(CtmRule rule, Source source) {
+        for (String path : rule.paths) {
+            try (DataInputStream png = new DataInputStream(source.open(path + ".png"))) {
+                if (png.readLong() != 0x89504e470d0a1a0aL || png.readInt() != 13 || png.readInt() != 0x49484452)
+                    return false;
+                int w = png.readInt();
+                if (w < 1 || w > 256 || (w & (w-1)) != 0 || png.readInt() != w) return false;
+            } catch (IOException badTile) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static Properties read(InputStream in) throws IOException {
         byte[] data = new byte[16385];
         int n = 0, r;
