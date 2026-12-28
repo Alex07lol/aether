@@ -54,7 +54,8 @@ public abstract class BlockModelRendererMixin {
     private void aether$glassAlpha(WorldRenderer renderer, int[] data, @Local(argsOnly = true) Block block,
             @Local(argsOnly = true) IBlockAccess world, @Local(argsOnly = true) BlockPos pos) {
         int[] original = data;
-        if (block == net.minecraft.init.Blocks.glass || block == net.minecraft.init.Blocks.stained_glass)
+        data = dev.aether.fabric.graphics.PackCtm.apply(block, world, pos, data);
+        if (data == original && (block == net.minecraft.init.Blocks.glass || block == net.minecraft.init.Blocks.stained_glass))
             data = dev.aether.module.impl.graphics.ConnectedGlassModule.connect(world, pos, data);
         if (!(block instanceof BlockStainedGlass)) {
             renderer.addVertexData(data);

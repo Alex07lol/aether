@@ -34,8 +34,15 @@ public abstract class TextureMapMixin {
     @Unique private int aether$animTick;
 
     @Inject(method = "loadTextureAtlas(Lnet/minecraft/client/resources/IResourceManager;)V",
+        at = @At("HEAD"), require = 1)
+    private void aether$registerCtm(IResourceManager resources, CallbackInfo ci) {
+        dev.aether.fabric.graphics.PackCtm.register((TextureMap)(Object)this, resources);
+    }
+
+    @Inject(method = "loadTextureAtlas(Lnet/minecraft/client/resources/IResourceManager;)V",
         at = @At("TAIL"), require = 1)
     private void aether$filterAtlas(IResourceManager resources, CallbackInfo ci) {
+        dev.aether.fabric.graphics.PackCtm.publish((TextureMap)(Object)this);
         AtlasAnisotropy.apply((TextureMap) (Object) this);
     }
 

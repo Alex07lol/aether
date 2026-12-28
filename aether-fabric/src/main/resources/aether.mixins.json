@@ -13,6 +13,8 @@
     "BlockFluidRendererMixin",
     "BlockModelRendererMixin",
     "BakedQuadAccessor",
+    "PackFileAccessor",
+    "CtmResourceMixin",
     "EntityLivingBaseMixin",
     "EntityMixin",
     "EntityArrowTrailMixin",
