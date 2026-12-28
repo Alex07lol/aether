@@ -618,6 +618,15 @@ public final class GuiAetherStudio extends GuiScreen {
             g.drawString(inputs == null ? "Scanning inputs..." : inputs.isEmpty()
                     ? "No capture inputs found" : "Select a monitor for desktop audio.", x + 4, y + 240);
             g.drawString("Right-click a row to turn it off.", x + 4, y + 256);
+            String device = hitLogical(x,y+160,w,28) ? nextDesktop
+                    : hitLogical(x,y+194,w,28) ? nextMic : null;
+            if (device != null) {
+                int cut = device.length();
+                while (cut > 1 && g.getFontMetrics().stringWidth(device.substring(0,cut)) > w - 8) cut--;
+                g.drawString(device.substring(0,cut), x + 4, y + 278);
+                if (cut < device.length())
+                    g.drawString(ellipsize(g.getFontMetrics(),device.substring(cut),w-8),x+4,y+292);
+            }
         } else {
             ReplaySession session = ReplaySession.instance();
             inspectorRow(g, x, y, w, "Preset", selectedPreset.label);

@@ -93,6 +93,9 @@ public final class AetherHud {
         drawInventoryHud(mc, resolution, font);
         drawPaperDoll(mc, resolution);
         drawNotifications(resolution, font);
+        String input = dev.aether.fabric.studio.ReplaySession.instance().audioStatus();
+        if (!input.isEmpty()) font.drawStringWithShadow("REC" + input,
+                resolution.getScaledWidth() - font.getStringWidth(input) - 31, 5, 0xFFFF6464);
         String budget = dev.aether.module.impl.performance.AdaptiveModule.status();
         if (!budget.isEmpty()) font.drawStringWithShadow(budget, 4, resolution.getScaledHeight() - 34, 0xFFFFFFFF);
     }
