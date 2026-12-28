@@ -434,17 +434,17 @@ public final class StudioExporter {
                 cmd.add("-nostats");
 
                 StringBuilder filter = new StringBuilder();
+                File source = ReplaySession.mp4FileFor(new File(videoClips.get(0).sourcePath));
+                boolean audio = TimelineMedia.hasAudio(ffmpeg, source);
+                if (job != null && job.status == RenderQueueManager.Status.CANCELLED) return;
                 StringBuilder concatIn = new StringBuilder();
                 int idx = 0;
                 for (TimelineProject.Clip c : videoClips) {
                     File mp4 = ReplaySession.mp4FileFor(new File(c.sourcePath));
-                    cmd.add("-i"); cmd.add(mp4.getAbsolutePath());
-                    double startSec = c.inMs / 1000.0D;
-                    double endSec = c.outMs / 1000.0D;
-                    double ptsFactor = 1.0D / Math.max(0.1D, c.speed);
+                    if (!source.equals(mp4)) throw new IOException("Mixed recording sources are unsupported");
+                    TimelineMedia.input(cmd, mp4, c.inMs, c.outMs);
                     filter.append(String.format(Locale.ROOT,
-                        "[%d:v]trim=start=%.3f:end=%.3f,setpts=(PTS-STARTPTS)*%.4f",
-                        idx, startSec, endSec, ptsFactor));
+                        "[%d:v]setpts=(PTS-STARTPTS)*%.4f", idx, 1.0D / c.speed));
                     if (targetHeight > 0) {
                         filter.append(",scale=-2:").append(targetHeight);
                     }
@@ -457,13 +457,22 @@ public final class StudioExporter {
                     }
                     filter.append("[v").append(idx).append("];");
                     concatIn.append("[v").append(idx).append("]");
+                    if (audio) {
+                        filter.append(TimelineMedia.audio(idx, c.speed, c.durationMs()));
+                        concatIn.append("[a").append(idx).append("]");
+                    }
                     idx++;
                 }
-                filter.append(concatIn).append("concat=n=").append(idx).append(":v=1:a=0[outv]");
+                filter.append(concatIn).append("concat=n=").append(idx).append(audio ? ":v=1:a=1[outv][outa]" : ":v=1:a=0[outv]");
 
                 EncoderRegistry.EncoderInfo enc = EncoderRegistry.preferredH264(ffmpeg);
                 cmd.add("-filter_complex"); cmd.add(filter.toString());
                 cmd.add("-map"); cmd.add("[outv]");
+                if (audio) {
+                    cmd.add("-map"); cmd.add("[outa]");
+                    cmd.add("-c:a"); cmd.add("aac");
+                    cmd.add("-b:a"); cmd.add("192k");
+                }
                 cmd.add("-c:v"); cmd.add(enc.id);
                 if ("libx264".equals(enc.id)) {
                     cmd.add("-preset"); cmd.add("fast");
