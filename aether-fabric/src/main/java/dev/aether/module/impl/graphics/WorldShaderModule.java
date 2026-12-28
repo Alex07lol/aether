@@ -11,6 +11,9 @@ public final class WorldShaderModule extends AbstractModule {
         super(ModuleMetadata.builder("world_shader", "World Shader")
                 .category(ModuleCategory.GRAPHICS)
                 .description("OpenGL color and sharpening pass before HUD rendering. Shares the dynamic resolution target.").build());
+        addBool("external", "Use Local Shader Pack", false);
+        addText("pack", "Pack Folder or ZIP Name", "Aether Sample")
+                .description("Select a trusted pack in shaderpacks containing shaders/final.fsh. F3+T reloads edits.");
         addNumber("saturation", "Saturation (%)", 110, 0, 200, 5);
         addNumber("contrast", "Contrast (%)", 100, 50, 150, 5);
         addNumber("sharpness", "Sharpness (%)", 0, 0, 100, 5);

@@ -29,16 +29,18 @@ final class WorldShader {
             + "}\n";
     private static int program, sampler, step, controls;
     private static float saturation, contrast, sharpness;
-    private static boolean failed;
+    private static boolean failed, external;
     private WorldShader() {}
 
     static boolean requested() {
         WorldShaderModule mod = WorldShaderModule.enabledInstance();
-        if (mod == null || failed) return false;
+        external = ExternalShader.select(mod != null && mod.boolValue("external", false)
+                ? mod.stringValue("pack", "").trim() : "");
+        if (mod == null || (failed && !external)) return false;
         saturation = mod.intValue("saturation", 100) / 100F;
         contrast = mod.intValue("contrast", 100) / 100F;
         sharpness = mod.intValue("sharpness", 0) / 100F;
-        return saturation != 1 || contrast != 1 || sharpness != 0;
+        return external || saturation != 1 || contrast != 1 || sharpness != 0;
     }
 
     static boolean composite(int texture, int w, int h, int outputW, int outputH) {
@@ -49,7 +51,7 @@ final class WorldShader {
         GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT
                 | GL11.GL_CURRENT_BIT | GL11.GL_VIEWPORT_BIT);
         try {
-            if (program == 0) {
+            if (!external && program == 0) {
                 program = UiBlurRenderer.linkProgram(UiBlurRenderer.VERTEX_SHADER, FRAGMENT);
                 sampler = GL20.glGetUniformLocation(program, "scene");
                 step = GL20.glGetUniformLocation(program, "stepUV");
@@ -62,10 +64,14 @@ final class WorldShader {
             GL11.glDisable(GL11.GL_CULL_FACE);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL11.glColorMask(true, true, true, true);
-            GL20.glUseProgram(program);
-            GL20.glUniform1i(sampler, 0);
-            GL20.glUniform2f(step, 1F / w, 1F / h);
-            GL20.glUniform3f(controls, saturation, contrast, sharpness);
+            if (external) {
+                ExternalShader.bind(w, h, saturation, contrast, sharpness);
+            } else {
+                GL20.glUseProgram(program);
+                GL20.glUniform1i(sampler, 0);
+                GL20.glUniform2f(step, 1F / w, 1F / h);
+                GL20.glUniform3f(controls, saturation, contrast, sharpness);
+            }
             UiBlurRenderer.drawQuad(texture);
             return true;
         } catch (RuntimeException | LinkageError error) {
@@ -81,6 +87,7 @@ final class WorldShader {
     }
 
     static void shutdown() {
+        ExternalShader.release();
         if (program != 0) GL20.glDeleteProgram(program);
         program = 0;
     }
