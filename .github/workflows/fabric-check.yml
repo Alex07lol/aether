@@ -20,3 +20,13 @@ jobs:
         run: |
           bash ./gradlew build selfTests --console=plain
           test -s build/resources/main/assets/aether/fonts/Inter-Regular.ttf
+  pulse-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify isolated game audio on a private null sink
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils ffmpeg
+          timeout 25s python3 aether-fabric/scripts/check-pa-isolation.py
