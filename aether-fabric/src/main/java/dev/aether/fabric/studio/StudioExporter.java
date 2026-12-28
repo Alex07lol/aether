@@ -394,6 +394,16 @@ public final class StudioExporter {
             }
         }
         if (videoClips.isEmpty()) {
+            TimelineProject.Clip only = snapshotClips.get(0);
+            if (snapshotClips.size() != 1 || only.inMs != 0 || only.speed != 1F
+                    || only.outMs < ReplayPlayer.instance().durationMs()) {
+                lastStatus = "Edited timelines require an MP4 source";
+                if (job != null) {
+                    job.status = RenderQueueManager.Status.FAILED;
+                    job.errorMessage = lastStatus;
+                }
+                return;
+            }
             // Fallback to single clip export if source is legacy .aethervid
             exportClipAsync(gameDir, new File(snapshotClips.get(0).sourcePath), targetHeight, fps, job,
                 snapshotClips.get(0).durationMs());

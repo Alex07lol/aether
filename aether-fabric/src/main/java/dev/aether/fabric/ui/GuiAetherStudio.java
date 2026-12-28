@@ -27,7 +27,6 @@ import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
 
 import java.awt.AlphaComposite;
-import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
@@ -90,7 +89,7 @@ public final class GuiAetherStudio extends GuiScreen {
     private boolean ffmpegChecked;
     private String encoderSummary = "Probing...";
 
-    private final TimelineProject timeline = new TimelineProject("Studio Project");
+    private TimelineProject timeline = new TimelineProject("Studio Project");
     private final FreeCamController freeCam = new FreeCamController();
     private final AudioTrackManager audioMgr = new AudioTrackManager();
 
@@ -131,6 +130,7 @@ public final class GuiAetherStudio extends GuiScreen {
 
     @Override
     public void onGuiClosed() {
+        ReplayPlayer.instance().previewTimeline(null);
         Keyboard.enableRepeatEvents(false);
         if (chromeTex >= 0) {
             TextureUtil.deleteTexture(chromeTex);
@@ -690,10 +690,14 @@ public final class GuiAetherStudio extends GuiScreen {
         // Video clip blocks + trim handles
         for (TimelineProject.Clip c : timeline.clips()) {
             if (c.track != TimelineProject.TrackType.VIDEO) continue;
-            int cx = trackX + (int) Math.round((c.startMs / (double) dur) * trackW);
-            int cw = Math.max(12, (int) Math.round((c.durationMs() / (double) dur) * trackW));
+            int cx = trackX + (int) Math.round((c.inMs / (double) dur) * trackW);
+            int cw = Math.max(12, (int) Math.round(((c.outMs - c.inMs) / (double) dur) * trackW));
             fillRound(g, cx, laneY + 1, cw, laneH - 2, 4, 0xFF24344D);
             drawRound(g, cx, laneY + 1, cw, laneH - 2, 4, C_ACCENT, 1F);
+            if (cw >= 52) {
+                g.setColor(new Color(C_TEXT, true));
+                g.drawString(c.speed + "x", cx + 7, laneY + 14);
+            }
             // Left/Right trim handles
             g.setColor(new Color(C_TEXT, true));
             g.fillRect(cx + 2, laneY + 4, 2, laneH - 8);
@@ -708,12 +712,14 @@ public final class GuiAetherStudio extends GuiScreen {
             g.fillPolygon(new int[]{ kx, kx + 4, kx, kx - 4 }, new int[]{ camY + 5, camY + 10, camY + 15, camY + 10 }, 4);
         }
 
-        // Playhead line + top handle
-        int px = trackX + (int) Math.round((player.playheadMs() / (double) dur) * trackW);
-        g.setColor(new Color(C_ACCENT, true));
-        g.setStroke(new BasicStroke(1.5F));
-        g.drawLine(px, rulerY, px, laneY + 3 * (laneH + 3) - 3);
-        g.fillPolygon(new int[]{ px - 5, px + 5, px }, new int[]{ rulerY, rulerY, rulerY + 7 }, 3);
+        // The dynamic overlay draws the playhead without invalidating the static texture.
+        g.setColor(new Color(C_SUCCESS, true));
+        for (long marker : timeline.markers()) {
+            int x = trackX + (int) Math.round(marker * (double) trackW / dur);
+            g.fillRect(x - 1, rulerY, 3, 14);
+        }
+        g.setFont(F_TINY);
+        g.drawString("I / O: trim    V: clip speed    M: mark    [ / ]: jump", 510, ty + 15);
     }
 
     private void drawQueue(Graphics2D g) {
@@ -978,11 +984,25 @@ public final class GuiAetherStudio extends GuiScreen {
     }
 
     private void openClipInEditor(File f) {
-        ReplayPlayer.instance().load(f);
-        if (timeline.clips().isEmpty()) {
+        ReplayPlayer replay = ReplayPlayer.instance();
+        if (!f.equals(replay.loadedFile()) || timeline.clips().isEmpty()) {
+            if (!replay.load(f)) { timeline = new TimelineProject("Studio Project"); dirty(); return; }
+            timeline = new TimelineProject(f.getName());
             timeline.addClip(TimelineProject.TrackType.VIDEO, f.getAbsolutePath(),
-                0L, 0L, Math.max(1000L, ReplayPlayer.instance().durationMs()));
+                0L, 0L, Math.max(100L, replay.durationMs()));
+            ReplayPlayer.Frame prev = null;
+            long last = -2000L;
+            for (ReplayPlayer.Frame frame : replay.frames()) {
+                if (prev != null && frame.timeMs - prev.timeMs <= 150 && frame.timeMs - last >= 2000L
+                        && Math.abs(Math.IEEEremainder(frame.yaw - prev.yaw, 360.0)) >= 55) {
+                    timeline.addMarker(frame.timeMs);
+                    last = frame.timeMs;
+                    if (timeline.markers().size() >= 128) break;
+                }
+                prev = frame;
+            }
         }
+        replay.previewTimeline(timeline);
         activeView = View.EDITOR;
         dirty();
     }
@@ -1049,7 +1069,7 @@ public final class GuiAetherStudio extends GuiScreen {
                     String title = src != null ? src.getName() : "Timeline";
                     RenderQueueManager.Job job = RenderQueueManager.instance().enqueue(
                         title, src, StudioExporter.exportsDir(gd), selectedPreset);
-                    exporter.exportTimelineAsync(gd, new ArrayList<TimelineProject.Clip>(timeline.clips()),
+                    exporter.exportTimelineAsync(gd, timeline.frozenClips(),
                         ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(), job);
                     activeView = View.QUEUE;
                 } else if (ReplayPlayer.instance().loadedFile() != null) {
@@ -1074,9 +1094,9 @@ public final class GuiAetherStudio extends GuiScreen {
         else if (inBox(px, py, bx += 44, ty, 38, 22)) player.seekMs(player.playheadMs() + 500L);
         else if (inBox(px, py, bx += 44, ty, 44, 22)) player.cycleSpeed();
         else if (inBox(px, py, bx += 50, ty, 42, 22) && !timeline.clips().isEmpty()) {
-            timeline.splitAt(timeline.clips().get(0).id, player.playheadMs());
+            timeline.splitSource(player.playheadMs());
         } else if (inBox(px, py, bx += 48, ty, 42, 22) && timeline.clips().size() > 1) {
-            timeline.rippleDelete(timeline.clips().get(timeline.clips().size() - 1).id);
+            timeline.editAt(player.playheadMs(), 'D');
         } else if (inBox(px, py, bx += 48, ty, 40, 22)) timeline.undo();
         else if (inBox(px, py, bx += 46, ty, 40, 22)) timeline.redo();
         else if (inBox(px, py, bx += 46, ty, 48, 22)) timeline.setSnapEnabled(!timeline.isSnapEnabled());
@@ -1156,21 +1176,35 @@ public final class GuiAetherStudio extends GuiScreen {
             return;
         }
         if (activeView == View.EDITOR) {
-            if (keyCode == Keyboard.KEY_SPACE) ReplayPlayer.instance().setPlaying(!ReplayPlayer.instance().isPlaying());
+            ReplayPlayer player = ReplayPlayer.instance();
+            long at = player.playheadMs();
+            if (keyCode == Keyboard.KEY_M) timeline.addMarker(at);
+            else if (keyCode == Keyboard.KEY_I) timeline.editAt(at, 'I');
+            else if (keyCode == Keyboard.KEY_O) timeline.editAt(at, 'O');
+            else if (keyCode == Keyboard.KEY_V) timeline.editAt(at, 'V');
+            else if (keyCode == Keyboard.KEY_LBRACKET || keyCode == Keyboard.KEY_RBRACKET) {
+                long next = at;
+                for (long mark : timeline.markers()) {
+                    if (keyCode == Keyboard.KEY_LBRACKET && mark < at) next = mark;
+                    if (keyCode == Keyboard.KEY_RBRACKET && mark > at) { next = mark; break; }
+                }
+                player.seekMs(next);
+            }
+            else if (keyCode == Keyboard.KEY_SPACE) ReplayPlayer.instance().setPlaying(!ReplayPlayer.instance().isPlaying());
             else if (keyCode == Keyboard.KEY_H) hideChrome = !hideChrome;
             else if (keyCode == Keyboard.KEY_S && !timeline.clips().isEmpty()) {
-                timeline.splitAt(timeline.clips().get(0).id, ReplayPlayer.instance().playheadMs());
+                timeline.splitSource(at);
             } else if (keyCode == Keyboard.KEY_Z && isCtrlKeyDown()) timeline.undo();
             dirty();
         }
     }
 
-    private static void scrubAt(int px, int trackX, int trackW) {
+    private void scrubAt(int px, int trackX, int trackW) {
         ReplayPlayer p = ReplayPlayer.instance();
         long dur = p.durationMs();
         if (dur <= 0L) return;
         float t = Math.max(0F, Math.min(1F, (float) (px - trackX) / Math.max(1, trackW)));
-        p.seekMs(Math.round(t * dur));
+        p.seekMs(timeline.snapSource(Math.round(t * dur), Math.max(1L, 5L * dur / trackW)));
     }
 
     private boolean hitLogical(int x, int y, int w, int h) {

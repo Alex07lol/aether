@@ -78,6 +78,10 @@ public final class ReplayPlayer {
     private CameraPathMath.Curve curve = CameraPathMath.Curve.SMOOTHSTEP;
     private boolean playing;
     private float speed = 1.0F;
+    private dev.aether.fabric.studio.timeline.TimelineProject preview;
+    public synchronized void previewTimeline(dev.aether.fabric.studio.timeline.TimelineProject project) {
+        preview = project;
+    }
     private long playheadMs;
     private long lastTickMs;
     private String lastError;
@@ -90,6 +94,7 @@ public final class ReplayPlayer {
 
     public synchronized boolean load(File file) {
         lastError = null;
+        preview = null;
         playing = false;
         playheadMs = 0L;
         keyframes.clear();
@@ -318,7 +323,25 @@ public final class ReplayPlayer {
         if (lastTickMs == 0L) lastTickMs = now;
         long dt = Math.max(0L, Math.min(100L, now - lastTickMs));
         lastTickMs = now;
-        playheadMs += Math.round(dt * speed);
+        if (preview == null || preview.clips().isEmpty()) {
+            playheadMs += Math.round(dt * speed);
+        } else {
+            double remaining = dt * speed;
+            boolean found = false;
+            for (dev.aether.fabric.studio.timeline.TimelineProject.Clip clip : preview.clips()) {
+                if (playheadMs >= clip.outMs) continue;
+                playheadMs = Math.max(playheadMs, clip.inMs);
+                double window = (clip.outMs - playheadMs) / (double) clip.speed;
+                if (remaining < window) {
+                    playheadMs += Math.round(remaining * clip.speed);
+                    found = true;
+                    break;
+                }
+                remaining -= window;
+                playheadMs = clip.outMs;
+            }
+            if (!found) { playing = false; playheadMs = durationMs(); }
+        }
         long dur = durationMs();
         if (playheadMs >= dur) {
             playheadMs = dur;
