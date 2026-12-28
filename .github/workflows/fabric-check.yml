@@ -44,8 +44,14 @@ jobs:
               assert jar.testzip() is None
           shutil.copy2(jars[0], "build/preview")
           PY
+          cp PREVIEW.md CONNECTED_TEXTURES.md LOCAL_SHADERS.md build/preview/
+          mkdir -p build/preview/examples
+          cp -R examples/shaderpacks build/preview/examples/
+          git rev-parse HEAD > build/preview/BUILD_COMMIT
           cd build/preview
           sha256sum *.jar > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: aether-fabric-1.8.9-preview
