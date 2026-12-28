@@ -80,6 +80,7 @@ public abstract class MinecraftMixin {
     @Inject(method = "runGameLoop", at = @At("RETURN"), require = 0)
     private void aether$recordFrameDiagnostics(CallbackInfo ci) {
         dev.aether.module.impl.performance.AdaptiveModule.frame(Minecraft.getMinecraft());
+        Bench.frame();
         PerfDiagnostics.recordFrame();
         dev.aether.module.impl.hud.TelemetryHudModule.recordFrameSample();
         AbstractModule fastRender = cachedFastRender;

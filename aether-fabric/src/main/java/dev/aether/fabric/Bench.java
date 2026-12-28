@@ -28,7 +28,11 @@ public final class Bench {
     private static long[] intervals = new long[8192];
 
     public static void frame() {
-        if (!ENABLED || !FRAME_TIMING || state != MEASURING) return;
+        if (!ENABLED) {
+            dev.aether.fabric.performance.LiveBenchmark.frame(Minecraft.getMinecraft());
+            return;
+        }
+        if (state != MEASURING) return;
         long now = System.nanoTime();
         if (previousFrame != 0) {
             if (frames == intervals.length) intervals = java.util.Arrays.copyOf(intervals, frames * 2);
@@ -80,6 +84,7 @@ public final class Bench {
     /** Called once per client tick, before the module settings are published. */
     public static void tick() {
         if (!ENABLED) {
+            dev.aether.fabric.performance.LiveBenchmark.tick(Minecraft.getMinecraft());
             return;
         }
         ticks++;
@@ -278,7 +283,7 @@ public final class Bench {
         for (AbstractModule module : AbstractModule.modules()) {
             if (module.isEnabled()) enabledCount++;
         }
-        if (FRAME_TIMING) {
+        if (frames > 0 || FRAME_TIMING) {
             if (CROWD) {
                 for (int i = 0; i < 96; i++) {
                     if (mc.theWorld.getEntityByID(-30000 - i) == null)
@@ -298,8 +303,9 @@ public final class Bench {
                     System.err.println("[Aether][bench] failed writing CSV: " + ioErr.getMessage());
                 }
             }
+            System.out.println("[Aether][timing] " + new dev.aether.fabric.performance.FrameReport(intervals, frames).summary());
             java.util.Arrays.sort(intervals, 0, frames);
-            System.out.printf(java.util.Locale.ROOT,
+            if (FRAME_TIMING) System.out.printf(java.util.Locale.ROOT,
                 "[Aether][flight] fps=%.2f frames=%d p50=%.3f p95=%.3f p99=%.3f ms end=%.1f,%.1f,%.1f%n",
                 frames * 1e9 / measuredNs, frames, intervals[frames / 2] / 1e6,
                 intervals[frames * 95 / 100] / 1e6, intervals[frames * 99 / 100] / 1e6,

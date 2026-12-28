@@ -214,7 +214,6 @@ public abstract class EntityRendererMixin {
         require = 0
     )
     private void aether$motionBlurBeforeGui(float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        dev.aether.fabric.Bench.frame();
         if (!hookLogged) {
             hookLogged = true;
             System.out.println("[Aether] EntityRendererMixin hook fired (updateCameraAndRender, before GUI)");
