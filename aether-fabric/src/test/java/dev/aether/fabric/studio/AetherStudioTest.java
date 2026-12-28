@@ -167,10 +167,18 @@ public final class AetherStudioTest {
 
         RenderQueueManager rq = RenderQueueManager.instance();
         RenderQueueManager.Job job = rq.enqueue("clip", new java.io.File("a.mp4"), new java.io.File("out.mp4"), RenderPreset.CINEMATIC);
+        TimelineProject retryEdit = new TimelineProject("retry");
+        retryEdit.addClip(TimelineProject.TrackType.VIDEO, "a.mp4", 0L, 500L, 3500L);
+        job.timeline = new RenderQueueManager.Job.TimelineRequest(retryEdit.frozenClips(), 720, 60, 5, 4000L);
+        retryEdit.editAt(1000L, 'I');
         rq.cancel(job.id);
         assertTrue(job.status == RenderQueueManager.Status.CANCELLED, "job cancelled");
         rq.retry(job.id);
         assertTrue(job.status == RenderQueueManager.Status.QUEUED, "job retried");
+        assertTrue(job.timeline.clips.get(0).inMs == 500L && retryEdit.clips().get(0).inMs == 1000L,
+                "retry keeps the original cut");
+        assertTrue(job.timeline.height == 720 && job.timeline.fps == 60 && job.timeline.tracks == 5
+                && job.timeline.sourceDuration == 4000L, "retry retains export settings");
     }
 
     private static void testCustomFpsAndReplayWindowControls() {
