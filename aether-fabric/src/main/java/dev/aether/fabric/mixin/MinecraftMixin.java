@@ -66,6 +66,11 @@ public abstract class MinecraftMixin {
         Bench.tick();
     }
 
+    @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"), require = 0)
+    private void aether$releaseScaledWorld(CallbackInfo ci) {
+        dev.aether.fabric.graphics.WorldScaleRenderer.release();
+    }
+
     @Inject(method = "runGameLoop", at = @At("HEAD"), require = 0)
     private void aether$beginChunkFrame(CallbackInfo ci) {
         dev.aether.module.impl.performance.ChunkBudgetModule.beginFrame();

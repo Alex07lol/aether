@@ -112,6 +112,18 @@ public abstract class EntityRendererMixin {
     private boolean aether$freelookSwapped;
 
     /** Keeps the current frame's partial time for the Old Animations first-person swing. */
+    @Inject(method = "renderWorldPass", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/GlStateManager;viewport(IIII)V",
+            ordinal = 0, shift = At.Shift.AFTER), require = 0)
+    private void aether$beginScaledWorld(int pass, float partialTicks, long deadline, CallbackInfo ci) {
+        dev.aether.fabric.graphics.WorldScaleRenderer.begin(pass);
+    }
+
+    @Inject(method = "renderWorldPass", at = @At("RETURN"), require = 1)
+    private void aether$finishScaledWorld(int pass, float partialTicks, long deadline, CallbackInfo ci) {
+        dev.aether.fabric.graphics.WorldScaleRenderer.end();
+    }
+
     @Inject(method = "renderWorldPass", at = @At("HEAD"), require = 1)
     private void aether$capturePartialTicks(int pass, float partialTicks, long finishTimeNano,
                                             CallbackInfo ci) {

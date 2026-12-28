@@ -11,6 +11,9 @@ public final class AdaptiveModule extends AbstractModule {
     private final FramePressure pressure = new FramePressure();
     private int target, chunk, interval, tileRange, particles;
     private boolean overlay;
+    private int worldPercent = 100;
+
+    public static int worldPercent() { return instance == null ? 100 : instance.worldPercent; }
     private int spawned;
     private String status = "";
     private long nextStatus;
@@ -26,12 +29,16 @@ public final class AdaptiveModule extends AbstractModule {
         addBool("particles", "Adaptive Ambient Particles", true);
         addBool("tiles", "Distant Block Entity Culling", false);
         addNumber("range", "Block Entity Range", 64, 24, 128, 8);
+        addBool("scaleWorld", "Dynamic World Resolution (GL)", false)
+            .description("Reduce world resolution under sustained frame pressure. Keeps menus and HUD native.");
+        addNumber("scaleFloor", "Minimum World Scale (%)", 80, 70, 95, 5);
         addBool("overlay", "Frame Budget HUD", false);
         instance = this;
     }
 
     private void clear() {
         pressure.reset();
+        worldPercent = 100;
         chunk = interval = tileRange = particles = target = 0;
         overlay = false;
         nextStatus = 0;
@@ -54,6 +61,9 @@ public final class AdaptiveModule extends AbstractModule {
         m.pressure.frame(now, fps);
         boolean integrated = "Integrated GPU".equals(m.stringValue("preset", "Balanced"));
         int tier = Math.min(3, m.pressure.level() + (integrated ? 1 : 0));
+        m.worldPercent = m.boolValue("scaleWorld", false)
+                ? dev.aether.fabric.performance.WorldScale.percent(m.pressure.level(), m.intValue("scaleFloor", 80))
+                : 100;
         m.chunk = tier > 0 && m.boolValue("chunks", true) ? 4 - tier : 0;
         m.interval = m.boolValue("animations", true) ? 1 + tier : 1;
         m.spawned = 0;
