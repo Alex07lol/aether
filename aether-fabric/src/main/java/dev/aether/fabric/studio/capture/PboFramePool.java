@@ -236,5 +236,4 @@ public final class PboFramePool {
         freeBuffers.clear();
         pooledBytes = 0L;
     }
-    }
 }
