@@ -31,6 +31,12 @@ public final class HudTextModule extends AbstractModule {
     private static final DateTimeFormatter CLOCK_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
     private static final String[] DIRECTIONS = {"South", "West", "North", "East"};
     private final Kind kind;
+    // Store IDs only, so an old world's entities cannot keep its chunks alive.
+    private int[] tntIds;
+    private int tntCount;
+    private int tntTick;
+    private int entityCount;
+    private java.lang.ref.WeakReference<net.minecraft.world.World> tntWorld;
     private long stopwatchBase;
     private int comboCount;
     private long lastComboMillis;
@@ -78,6 +84,8 @@ public final class HudTextModule extends AbstractModule {
 
     @Override
     protected void onDisable() {
+        tntWorld = null;
+        tntIds = null;
         stopwatchBase = 0L;
         comboCount = 0;
         lastComboMillis = 0L;
@@ -90,7 +98,7 @@ public final class HudTextModule extends AbstractModule {
             && mc.objectMouseOver.typeOfHit == MovingObjectPosition.MovingObjectType.ENTITY
             && mc.objectMouseOver.hitVec != null && mc.getRenderViewEntity() != null) {
             AbstractModule reach = AbstractModule.getModule("hud_reach");
-            if (reach instanceof HudTextModule) {
+            if (reach instanceof HudTextModule && reach.isEnabled()) {
                 double distance = mc.objectMouseOver.hitVec.distanceTo(
                     mc.getRenderViewEntity().getPositionEyes(1.0F));
                 ((HudTextModule) reach).lastReach = distance;
@@ -220,7 +228,24 @@ public final class HudTextModule extends AbstractModule {
                 EntityTNTPrimed nearest = null;
                 double nearestDistance = Double.MAX_VALUE;
                 if (mc.theWorld != null) {
-                    for (Entity entity : mc.theWorld.loadedEntityList) {
+                    int tick = mc.thePlayer.ticksExisted;
+                    int size = mc.theWorld.loadedEntityList.size();
+                    if (tntWorld == null || tntWorld.get() != mc.theWorld || tntTick != tick || entityCount != size) {
+                        if (tntWorld == null || tntWorld.get() != mc.theWorld) {
+                            tntWorld = new java.lang.ref.WeakReference<net.minecraft.world.World>(mc.theWorld);
+                        }
+                        tntTick = tick;
+                        entityCount = size;
+                        tntCount = 0;
+                        if (tntIds == null) tntIds = new int[8];
+                        for (Entity candidate : mc.theWorld.loadedEntityList) {
+                            if (!(candidate instanceof EntityTNTPrimed)) continue;
+                            if (tntCount == tntIds.length) tntIds = java.util.Arrays.copyOf(tntIds, tntCount * 2);
+                            tntIds[tntCount++] = candidate.getEntityId();
+                        }
+                    }
+                    for (int i = 0; i < tntCount; i++) {
+                        Entity entity = mc.theWorld.getEntityByID(tntIds[i]);
                         if (!(entity instanceof EntityTNTPrimed)) continue;
                         double distance = entity.getDistanceToEntity(mc.thePlayer);
                         if (distance < nearestDistance) {

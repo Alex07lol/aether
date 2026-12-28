@@ -32,6 +32,8 @@ public class ViewModelModule extends AbstractModule {
             .description("Move the held item forward or back");
         addNumber("handScale", "Hand Scale %", 100, 25, 200, 5)
             .description("Size of the held item in percent; 100 is vanilla");
+        addNumber("roll", "Hand Roll", 0, -90, 90, 5);
+        addNumber("swingRoll", "Extra Swing Roll", 0, -90, 90, 5);
         addKeybind("keybind", "Keybind", Keyboard.KEY_NONE);
     }
 }

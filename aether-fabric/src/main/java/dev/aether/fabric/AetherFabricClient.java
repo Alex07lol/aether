@@ -56,6 +56,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new RawInputModule());
 
         // Register performance modules (enable safe zero-visual-regression defaults before config load)
+        AbstractModule.registerModule(new dev.aether.module.impl.performance.AdaptiveModule());
         enableDefault(new FpsOptimizerModule());
         enableDefault(new EntityCullingModule());
         enableDefault(new ItemModelCacheModule());
@@ -66,6 +67,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         enableDefault(new FastWeatherModule());
         AbstractModule.registerModule(new LeafCullingModule());
         enableDefault(new ChunkBudgetModule());
+        AbstractModule.registerModule(new TerrainMesherModule());
         enableDefault(new dev.aether.module.impl.performance.FastMathModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.FastRenderModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.SmoothFpsModule());
@@ -84,6 +86,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new dev.aether.module.impl.graphics.BetterGrassModule());
         if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
 
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.ServerProfilesModule());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.HudGlobalStyle());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.MouseMovementModule());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.PvpAlertsModule());
@@ -165,12 +168,17 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new OldAnimationsModule());
         AbstractModule.registerModule(new GlintColorModule());
         AbstractModule.registerModule(new HitEffectsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.ProjectileTrailModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.SlotHighlightModule());
         AbstractModule.registerModule(new LowFireModule());
         AbstractModule.registerModule(new HitboxModule());
         AbstractModule.registerModule(new ViewModelModule());
         AbstractModule.registerModule(new HitColorModule());
         AbstractModule.registerModule(new ClearWaterModule());
         AbstractModule.registerModule(new ClearGlassModule());
+        AbstractModule.registerModule(new ConnectedGlassModule());
+        AbstractModule.registerModule(new PackCtmModule());
+        AbstractModule.registerModule(new WorldShaderModule());
         AbstractModule.registerModule(new ItemPhysicsModule());
         AbstractModule.registerModule(new SoundTweaksModule());
         AbstractModule.registerModule(new ChunkBordersModule());
@@ -178,6 +186,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new NameTagModule());
         AbstractModule.registerModule(new TimeChangerModule());
         AbstractModule.registerModule(new SkyCustomizationModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.PackTextModule());
         AbstractModule.registerModule(new ParticleDetailsModule());
         AbstractModule.registerModule(new TextureAnimationsModule());
         AbstractModule.registerModule(new TextureQualityModule());
@@ -214,6 +223,8 @@ public final class AetherFabricClient implements ClientModInitializer {
     public static void onClientTick(Minecraft mc) {
         dev.aether.fabric.cosmetic.SharedCapes.tick(mc);
         dev.aether.fabric.cosmetic.AetherPresence.tick(mc);
+        dev.aether.fabric.config.FabricModuleConfig.switchServer(mc != null && mc.theWorld != null
+                && mc.getCurrentServerData() != null ? mc.getCurrentServerData().serverIP : null);
         dev.aether.fabric.config.FabricModuleConfig.tick();
         syncSettings();
         // Recover Aether's title screen after a vanilla screen transition.

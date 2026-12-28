@@ -5,10 +5,27 @@ public final class ExpansionServicesTest {
 
     public static void main(String[] args) {
         testFrametimeRingPercentilesAndLowFps();
+        testRollingWindow();
         testNotificationDeduplicationAndDnd();
         testCombatSessionConfirmedHits();
         testDiscordIpcFramingAndValidation();
         System.out.println("ExpansionServicesTest passed");
+    }
+
+    private static void testRollingWindow() {
+        FrametimeRingBuffer ring = new FrametimeRingBuffer(120);
+        for (int i = 0; i < 360; i++) ring.record(10 + (i & 1));
+        assertTrue(ring.jitter() == 1.0, "evict old deltas");
+        assertTrue(ring.percentile(.99) == 11, "initial sort");
+        ring.record(50);
+        assertTrue(ring.lowFps(.001) == 20, "new sample invalidates sorted snapshot");
+        assertTrue(ring.percentile(1) == 50, "percentile and lows share the latest snapshot");
+        for (int i = 0; i < 120; i++) ring.record(7);
+        assertTrue(ring.jitter() == 0, "constant window");
+        ring.clear();
+        ring.record(Double.NaN);
+        ring.record(3);
+        assertTrue(ring.percentile(.95) == 3 && ring.jitter() == 0, "reset");
     }
 
     private static void testFrametimeRingPercentilesAndLowFps() {

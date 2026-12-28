@@ -4,7 +4,6 @@ import dev.aether.fabric.studio.CameraPathMath;
 import dev.aether.fabric.studio.ReplayPlayer;
 import dev.aether.fabric.studio.ReplaySession;
 import dev.aether.fabric.studio.StudioExporter;
-import dev.aether.fabric.studio.audio.AudioTrackManager;
 import dev.aether.fabric.studio.camera.FreeCamController;
 import dev.aether.fabric.studio.encode.EncoderRegistry;
 import dev.aether.fabric.studio.encode.RenderPreset;
@@ -14,6 +13,7 @@ import dev.aether.fabric.studio.preview.StudioThumbs;
 import dev.aether.fabric.studio.replay.CastProfile;
 import dev.aether.fabric.studio.replay.DeterministicReplayEngine;
 import dev.aether.fabric.studio.timeline.TimelineProject;
+import dev.aether.fabric.studio.timeline.TimelineFile;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.GlStateManager;
@@ -27,7 +27,6 @@ import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
 
 import java.awt.AlphaComposite;
-import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
@@ -90,9 +89,29 @@ public final class GuiAetherStudio extends GuiScreen {
     private boolean ffmpegChecked;
     private String encoderSummary = "Probing...";
 
-    private final TimelineProject timeline = new TimelineProject("Studio Project");
+    private String editMessage;
+    private TimelineProject timeline = new TimelineProject("Studio Project");
     private final FreeCamController freeCam = new FreeCamController();
-    private final AudioTrackManager audioMgr = new AudioTrackManager();
+    private int exportTracks = 1;
+    private int blendFrames = 1;
+    private String nextDesktop, nextMic;
+    private volatile java.util.List<String> inputs;
+
+    private void scanInputs() {
+        java.util.concurrent.CompletableFuture.supplyAsync(
+                dev.aether.fabric.studio.audio.AudioTrackManager::listCaptureDevices)
+                .thenAccept(names -> inputs = names);
+    }
+
+    private String nextInput(String current, String other, boolean output) {
+        if (output && current == null && System.getProperty("os.name","").startsWith("Linux"))
+            return dev.aether.fabric.studio.audio.RecordingAudio.GAME;
+        java.util.List<String> names = inputs;
+        if (names == null) return null;
+        for (int i = current == null ? 0 : names.indexOf(current) + 1; i < names.size(); i++)
+            if (!names.get(i).equals(other)) return names.get(i);
+        return null;
+    }
 
     private BufferedImage canvasImage;
     private int chromeTex = -1;
@@ -131,6 +150,7 @@ public final class GuiAetherStudio extends GuiScreen {
 
     @Override
     public void onGuiClosed() {
+        ReplayPlayer.instance().previewTimeline(null);
         Keyboard.enableRepeatEvents(false);
         if (chromeTex >= 0) {
             TextureUtil.deleteTexture(chromeTex);
@@ -211,6 +231,7 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + activeView.ordinal();
         h = 31 * h + inspectorTab.ordinal();
         h = 31 * h + selectedPreset.ordinal();
+        h = 31 * h + blendFrames;
         h = 31 * h + (showLeftMedia ? 1 : 0);
         h = 31 * h + (showRightInspector ? 1 : 0);
         h = 31 * h + (listMode ? 1 : 0);
@@ -220,7 +241,13 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + libraryScroll;
         h = 31 * h + Float.floatToIntBits(timelineZoom);
         h = 31 * h + StudioThumbs.version();
-        h = 31 * h + (ReplaySession.instance().isRecording() ? 1 : 0);
+        ReplaySession capture = ReplaySession.instance();
+        h = 31 * h + capture.state().ordinal();
+        h = 31 * h + (inputs == null ? -1 : inputs.size());
+        if (capture.isRecording()) {
+            h = 31 * h + (int)capture.elapsedSeconds();
+            h = 31 * h + capture.audioStatus().hashCode();
+        }
         h = 31 * h + (ReplaySession.instance().isBuffering() ? 1 : 0);
         h = 31 * h + ReplaySession.instance().instantReplaySeconds();
         h = 31 * h + ReplaySession.instance().targetHeight();
@@ -308,7 +335,7 @@ public final class GuiAetherStudio extends GuiScreen {
         ReplaySession session = ReplaySession.instance();
         rx -= 98;
         boolean rec = session.isRecording();
-        pill(g, rx, 10, 90, 26, 6, rec ? "Stop Rec" : "Start Rec", F_TITLE,
+        pill(g, rx, 10, 90, 26, 6, session.state() == ReplaySession.LifecycleState.FINALIZING ? "Saving..." : rec ? "Stop Rec" : "Start Rec", F_TITLE,
             rec ? C_ERROR : C_ACCENT, rec ? C_ERROR : C_ACCENT, C_TEXT);
 
         boolean buf = session.isBuffering();
@@ -328,7 +355,7 @@ public final class GuiAetherStudio extends GuiScreen {
             canSave ? C_TEXT : C_TEXT_MUTED);
 
         // Status pill to the left of Save Clip
-        String status = rec ? String.format("REC %ds", session.elapsedSeconds())
+        String status = rec ? String.format("REC %ds", session.elapsedSeconds()) + session.audioStatus()
             : buf ? ("BUF " + session.instantReplaySeconds() + "s")
             : StudioExporter.instance().isExporting() ? "Exporting..." : encoderSummary;
         g.setFont(F_SMALL);
@@ -580,9 +607,31 @@ public final class GuiAetherStudio extends GuiScreen {
             inspectorRow(g, x, y + 68, w, "Hide Mobs", cp.hideMobs ? "Enabled" : "Disabled");
             inspectorRow(g, x, y + 102, w, "9:16 Safe Zone", cp.verticalSafeArea9x16 ? "Shown" : "Hidden");
         } else if (inspectorTab == InspectorTab.AUDIO) {
-            inspectorRow(g, x, y, w, "Game Audio", audioMgr.track(AudioTrackManager.SourceType.GAME_AUDIO).enabled ? "Enabled" : "Muted");
-            inspectorRow(g, x, y + 34, w, "Desktop Audio", audioMgr.track(AudioTrackManager.SourceType.DESKTOP_AUDIO).enabled ? "Enabled" : "Off (Opt-in)");
-            inspectorRow(g, x, y + 68, w, "Microphone", audioMgr.track(AudioTrackManager.SourceType.MICROPHONE).enabled ? "Enabled" : "Off (Opt-in)");
+            for (int track = 0; track < 3; track++) {
+                inspectorRow(g, x, y + track * 34, w, "MP4 Track " + (track + 1),
+                        (exportTracks & (1 << track)) != 0 ? "Export" : "Off");
+            }
+            g.setFont(F_TINY);
+            g.setColor(new Color(C_TEXT_SEC, true));
+            g.drawString("Only existing tracks are exported.", x + 4, y + 122);
+            g.drawString("Next manual recording", x + 4, y + 150);
+            inspectorRow(g, x, y + 160, w, "Output", nextDesktop == null ? "Off" : nextDesktop);
+            inspectorRow(g, x, y + 194, w, "Microphone", nextMic == null ? "Off" : nextMic);
+            g.setColor(new Color(C_TEXT_SEC, true));
+            g.setFont(F_TINY);
+            g.drawString(dev.aether.fabric.studio.audio.RecordingAudio.GAME.equals(nextDesktop)
+                    ? "Native PulseAudio only." : inputs == null ? "Scanning inputs..." : inputs.isEmpty()
+                    ? "No capture inputs found" : "Select a monitor for desktop audio.", x + 4, y + 240);
+            g.drawString("Right-click a row to turn it off.", x + 4, y + 256);
+            String device = hitLogical(x,y+160,w,28) ? nextDesktop
+                    : hitLogical(x,y+194,w,28) ? nextMic : null;
+            if (device != null) {
+                int cut = device.length();
+                while (cut > 1 && g.getFontMetrics().stringWidth(device.substring(0,cut)) > w - 8) cut--;
+                g.drawString(device.substring(0,cut), x + 4, y + 278);
+                if (cut < device.length())
+                    g.drawString(ellipsize(g.getFontMetrics(),device.substring(cut),w-8),x+4,y+292);
+            }
         } else {
             ReplaySession session = ReplaySession.instance();
             inspectorRow(g, x, y, w, "Preset", selectedPreset.label);
@@ -592,8 +641,9 @@ public final class GuiAetherStudio extends GuiScreen {
             inspectorSliderRow(g, x, y + 108, w, "Replay Clip", session.instantReplaySeconds() + "s",
                 (session.instantReplaySeconds() - 15.0F) / (300.0F - 15.0F));
             inspectorRow(g, x, y + 148, w, "Encoder", encoderSummary);
+            inspectorRow(g, x, y + 184, w, "Frame Blend", blendFrames == 1 ? "Off" : blendFrames + " frames");
             boolean exp = StudioExporter.instance().isExporting();
-            pill(g, x, y + 184, w, 28, 7, exp ? "Stop Export" : "Export MP4", F_TITLE,
+            pill(g, x, y + 220, w, 28, 7, exp ? "Stop Export" : "Export MP4", F_TITLE,
                 exp ? C_ERROR : C_ACCENT, exp ? C_ERROR : C_ACCENT, C_TEXT);
         }
     }
@@ -690,10 +740,14 @@ public final class GuiAetherStudio extends GuiScreen {
         // Video clip blocks + trim handles
         for (TimelineProject.Clip c : timeline.clips()) {
             if (c.track != TimelineProject.TrackType.VIDEO) continue;
-            int cx = trackX + (int) Math.round((c.startMs / (double) dur) * trackW);
-            int cw = Math.max(12, (int) Math.round((c.durationMs() / (double) dur) * trackW));
+            int cx = trackX + (int) Math.round((c.inMs / (double) dur) * trackW);
+            int cw = Math.max(12, (int) Math.round(((c.outMs - c.inMs) / (double) dur) * trackW));
             fillRound(g, cx, laneY + 1, cw, laneH - 2, 4, 0xFF24344D);
             drawRound(g, cx, laneY + 1, cw, laneH - 2, 4, C_ACCENT, 1F);
+            if (cw >= 52) {
+                g.setColor(new Color(C_TEXT, true));
+                g.drawString(c.speed + "x", cx + 7, laneY + 14);
+            }
             // Left/Right trim handles
             g.setColor(new Color(C_TEXT, true));
             g.fillRect(cx + 2, laneY + 4, 2, laneH - 8);
@@ -708,12 +762,14 @@ public final class GuiAetherStudio extends GuiScreen {
             g.fillPolygon(new int[]{ kx, kx + 4, kx, kx - 4 }, new int[]{ camY + 5, camY + 10, camY + 15, camY + 10 }, 4);
         }
 
-        // Playhead line + top handle
-        int px = trackX + (int) Math.round((player.playheadMs() / (double) dur) * trackW);
-        g.setColor(new Color(C_ACCENT, true));
-        g.setStroke(new BasicStroke(1.5F));
-        g.drawLine(px, rulerY, px, laneY + 3 * (laneH + 3) - 3);
-        g.fillPolygon(new int[]{ px - 5, px + 5, px }, new int[]{ rulerY, rulerY, rulerY + 7 }, 3);
+        // The dynamic overlay draws the playhead without invalidating the static texture.
+        g.setColor(new Color(C_SUCCESS, true));
+        for (long marker : timeline.markers()) {
+            int x = trackX + (int) Math.round(marker * (double) trackW / dur);
+            g.fillRect(x - 1, rulerY, 3, 14);
+        }
+        g.setFont(F_TINY);
+        g.drawString(editMessage != null ? editMessage : "I/O trim   V speed   M mark   [ ] jump   Ctrl+S save", 510, ty + 15);
     }
 
     private void drawQueue(Graphics2D g) {
@@ -845,12 +901,16 @@ public final class GuiAetherStudio extends GuiScreen {
             if (inBox(px, py, expX, 10, 76, 26)) { openFolder(StudioExporter.exportsDir(mc != null ? mc.mcDataDir : null)); return; }
             if (inBox(px, py, recX, 10, 90, 26)) {
                 if (ReplaySession.instance().isRecording()) ReplaySession.instance().stop();
-                else ReplaySession.instance().start(mc);
+                else if (ReplaySession.instance().state() != ReplaySession.LifecycleState.FINALIZING) {
+                    ReplaySession.instance().start(mc, nextDesktop, nextMic);
+                    nextDesktop = nextMic = null;
+                }
                 dirty();
                 return;
             }
             if (inBox(px, py, bufX, 10, 84, 26)) {
-                ReplaySession.instance().toggleBuffer(mc);
+                if (ReplaySession.instance().state() == ReplaySession.LifecycleState.FINALIZING) return;
+            ReplaySession.instance().toggleBuffer(mc);
                 dev.aether.module.AbstractModule mod = dev.aether.module.AbstractModule.getModule(
                     dev.aether.module.impl.interface_.AetherStudioModule.ID);
                 if (mod != null) {
@@ -918,8 +978,12 @@ public final class GuiAetherStudio extends GuiScreen {
                     if (j.status == RenderQueueManager.Status.QUEUED || j.status == RenderQueueManager.Status.RUNNING) {
                         RenderQueueManager.instance().cancel(j.id);
                     } else if (j.status == RenderQueueManager.Status.FAILED || j.status == RenderQueueManager.Status.CANCELLED) {
+                        if (StudioExporter.instance().isExporting()) return;
                         RenderQueueManager.Job retried = RenderQueueManager.instance().retry(j.id);
-                        if (retried != null && retried.sourceReplay != null) {
+                        if (retried != null && retried.timeline != null) {
+                            RenderQueueManager.Job.TimelineRequest request = retried.timeline;
+                            StudioExporter.instance().exportTimelineAsync(gd, request.clips, request.height, request.fps, retried);
+                        } else if (retried != null && retried.sourceReplay != null) {
                             StudioExporter.instance().exportClipAsync(gd, retried.sourceReplay,
                                 ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(),
                                 retried, ReplayPlayer.instance().durationMs());
@@ -972,18 +1036,46 @@ public final class GuiAetherStudio extends GuiScreen {
         if (mp4 != null && mp4.isFile()) mp4.delete();
         if (vid != null && vid.isFile()) vid.delete();
         if (thumb != null && thumb.isFile()) thumb.delete();
-        f.delete();
+        if (f.delete()) TimelineFile.sidecar(f).delete();
         dirty();
     }
 
     private void openClipInEditor(File f) {
-        ReplayPlayer.instance().load(f);
-        if (timeline.clips().isEmpty()) {
-            timeline.addClip(TimelineProject.TrackType.VIDEO, f.getAbsolutePath(),
-                0L, 0L, Math.max(1000L, ReplayPlayer.instance().durationMs()));
+        ReplayPlayer replay = ReplayPlayer.instance();
+        if (!f.equals(replay.loadedFile()) || timeline.clips().isEmpty()) {
+            if (!replay.load(f)) { timeline = new TimelineProject("Studio Project"); dirty(); return; }
+            editMessage = null;
+            exportTracks = 1;
+            try {
+                timeline = TimelineFile.load(f, Math.max(100L, replay.durationMs()));
+            } catch (java.io.IOException invalid) {
+                timeline = null;
+                editMessage = "Could not restore edits. Opened original recording.";
+            }
+            if (timeline == null) timeline = initialTimeline(f, replay);
         }
+        replay.previewTimeline(timeline);
         activeView = View.EDITOR;
         dirty();
+    }
+
+    private TimelineProject initialTimeline(File f, ReplayPlayer replay) {
+            TimelineProject timeline = new TimelineProject(f.getName());
+            timeline.addClip(TimelineProject.TrackType.VIDEO, f.getAbsolutePath(),
+                0L, 0L, Math.max(100L, replay.durationMs()));
+            ReplayPlayer.Frame prev = null;
+            long last = -2000L;
+            for (ReplayPlayer.Frame frame : replay.frames()) {
+                if (prev != null && frame.timeMs - prev.timeMs <= 150 && frame.timeMs - last >= 2000L
+                        && Math.abs(Math.IEEEremainder(frame.yaw - prev.yaw, 360.0)) >= 55) {
+                    timeline.addMarker(frame.timeMs);
+                    last = frame.timeMs;
+                    if (timeline.markers().size() >= 128) break;
+                }
+                prev = frame;
+            }
+            timeline.clearHistory();
+            return timeline;
     }
 
     private void handleInspectorClick(int px, int py, int x, int bodyT, int w, int mouseButton) {
@@ -991,7 +1083,9 @@ public final class GuiAetherStudio extends GuiScreen {
         int tx = x + 20;
         InspectorTab[] tabs = InspectorTab.values();
         for (int i = 0; i < 4; i++) {
-            if (inBox(px, py, tx + i * (tw + 3), bodyT + 7, tw, 20)) { inspectorTab = tabs[i]; dirty(); return; }
+            if (inBox(px, py, tx + i * (tw + 3), bodyT + 7, tw, 20)) { inspectorTab = tabs[i];
+                if (inspectorTab == InspectorTab.AUDIO) scanInputs();
+                dirty(); return; }
         }
         int y = bodyT + 38;
         if (inspectorTab == InspectorTab.CAMERA) {
@@ -1012,9 +1106,13 @@ public final class GuiAetherStudio extends GuiScreen {
             } else if (inBox(px, py, x, y + 68, w, 28)) cp.hideMobs = !cp.hideMobs;
             else if (inBox(px, py, x, y + 102, w, 28)) cp.verticalSafeArea9x16 = !cp.verticalSafeArea9x16;
         } else if (inspectorTab == InspectorTab.AUDIO) {
-            if (inBox(px, py, x, y, w, 28)) audioMgr.track(AudioTrackManager.SourceType.GAME_AUDIO).enabled ^= true;
-            else if (inBox(px, py, x, y + 34, w, 28)) audioMgr.track(AudioTrackManager.SourceType.DESKTOP_AUDIO).enabled ^= true;
-            else if (inBox(px, py, x, y + 68, w, 28)) audioMgr.track(AudioTrackManager.SourceType.MICROPHONE).enabled ^= true;
+            if (inBox(px, py, x, y + 160, w, 28))
+                nextDesktop = mouseButton == 1 ? null : nextInput(nextDesktop, nextMic, true);
+            if (inBox(px, py, x, y + 194, w, 28))
+                nextMic = mouseButton == 1 ? null : nextInput(nextMic, nextDesktop, false);
+            for (int track = 0; track < 3; track++) {
+                if (inBox(px, py, x, y + track * 34, w, 28)) exportTracks ^= 1 << track;
+            }
         } else {
             if (inBox(px, py, x, y, w, 28)) {
                 RenderPreset[] ps = RenderPreset.values();
@@ -1040,6 +1138,8 @@ public final class GuiAetherStudio extends GuiScreen {
                     updateReplayFromSlider(px);
                 }
             } else if (inBox(px, py, x, y + 184, w, 28)) {
+                blendFrames = mouseButton == 1 ? 1 : 1 + blendFrames % 4;
+            } else if (inBox(px, py, x, y + 220, w, 28)) {
                 StudioExporter exporter = StudioExporter.instance();
                 File gd = mc != null ? mc.mcDataDir : null;
                 if (exporter.isExporting()) exporter.stop();
@@ -1048,8 +1148,10 @@ public final class GuiAetherStudio extends GuiScreen {
                     String title = src != null ? src.getName() : "Timeline";
                     RenderQueueManager.Job job = RenderQueueManager.instance().enqueue(
                         title, src, StudioExporter.exportsDir(gd), selectedPreset);
-                    exporter.exportTimelineAsync(gd, new ArrayList<TimelineProject.Clip>(timeline.clips()),
-                        ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(), job);
+                    job.timeline = new RenderQueueManager.Job.TimelineRequest(timeline.frozenClips(),
+                        ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(),
+                        exportTracks, ReplayPlayer.instance().durationMs(), blendFrames);
+                    exporter.exportTimelineAsync(gd, job.timeline.clips, job.timeline.height, job.timeline.fps, job);
                     activeView = View.QUEUE;
                 } else if (ReplayPlayer.instance().loadedFile() != null) {
                     File src = ReplayPlayer.instance().loadedFile();
@@ -1073,9 +1175,9 @@ public final class GuiAetherStudio extends GuiScreen {
         else if (inBox(px, py, bx += 44, ty, 38, 22)) player.seekMs(player.playheadMs() + 500L);
         else if (inBox(px, py, bx += 44, ty, 44, 22)) player.cycleSpeed();
         else if (inBox(px, py, bx += 50, ty, 42, 22) && !timeline.clips().isEmpty()) {
-            timeline.splitAt(timeline.clips().get(0).id, player.playheadMs());
+            timeline.splitSource(player.playheadMs());
         } else if (inBox(px, py, bx += 48, ty, 42, 22) && timeline.clips().size() > 1) {
-            timeline.rippleDelete(timeline.clips().get(timeline.clips().size() - 1).id);
+            timeline.editAt(player.playheadMs(), 'D');
         } else if (inBox(px, py, bx += 48, ty, 40, 22)) timeline.undo();
         else if (inBox(px, py, bx += 46, ty, 40, 22)) timeline.redo();
         else if (inBox(px, py, bx += 46, ty, 48, 22)) timeline.setSnapEnabled(!timeline.isSnapEnabled());
@@ -1155,21 +1257,44 @@ public final class GuiAetherStudio extends GuiScreen {
             return;
         }
         if (activeView == View.EDITOR) {
-            if (keyCode == Keyboard.KEY_SPACE) ReplayPlayer.instance().setPlaying(!ReplayPlayer.instance().isPlaying());
+            ReplayPlayer player = ReplayPlayer.instance();
+            long at = player.playheadMs();
+            editMessage = null;
+            if (isCtrlKeyDown() && keyCode == Keyboard.KEY_S) {
+                try {
+                    TimelineFile.save(player.loadedFile(), timeline);
+                    editMessage = "Edits saved";
+                } catch (java.io.IOException error) {
+                    editMessage = "Save failed. Edits remain in memory.";
+                }
+            } else if (isCtrlKeyDown() && keyCode == Keyboard.KEY_Y) timeline.redo();
+            else if (keyCode == Keyboard.KEY_M) timeline.addMarker(at);
+            else if (keyCode == Keyboard.KEY_I) timeline.editAt(at, 'I');
+            else if (keyCode == Keyboard.KEY_O) timeline.editAt(at, 'O');
+            else if (keyCode == Keyboard.KEY_V) timeline.editAt(at, 'V');
+            else if (keyCode == Keyboard.KEY_LBRACKET || keyCode == Keyboard.KEY_RBRACKET) {
+                long next = at;
+                for (long mark : timeline.markers()) {
+                    if (keyCode == Keyboard.KEY_LBRACKET && mark < at) next = mark;
+                    if (keyCode == Keyboard.KEY_RBRACKET && mark > at) { next = mark; break; }
+                }
+                player.seekMs(next);
+            }
+            else if (keyCode == Keyboard.KEY_SPACE) ReplayPlayer.instance().setPlaying(!ReplayPlayer.instance().isPlaying());
             else if (keyCode == Keyboard.KEY_H) hideChrome = !hideChrome;
             else if (keyCode == Keyboard.KEY_S && !timeline.clips().isEmpty()) {
-                timeline.splitAt(timeline.clips().get(0).id, ReplayPlayer.instance().playheadMs());
+                timeline.splitSource(at);
             } else if (keyCode == Keyboard.KEY_Z && isCtrlKeyDown()) timeline.undo();
             dirty();
         }
     }
 
-    private static void scrubAt(int px, int trackX, int trackW) {
+    private void scrubAt(int px, int trackX, int trackW) {
         ReplayPlayer p = ReplayPlayer.instance();
         long dur = p.durationMs();
         if (dur <= 0L) return;
         float t = Math.max(0F, Math.min(1F, (float) (px - trackX) / Math.max(1, trackW)));
-        p.seekMs(Math.round(t * dur));
+        p.seekMs(timeline.snapSource(Math.round(t * dur), Math.max(1L, 5L * dur / trackW)));
     }
 
     private boolean hitLogical(int x, int y, int w, int h) {

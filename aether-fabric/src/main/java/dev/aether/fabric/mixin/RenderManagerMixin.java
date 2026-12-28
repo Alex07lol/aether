@@ -36,7 +36,8 @@ public abstract class RenderManagerMixin {
             return;
         }
         if (UiProbe.HOOKS) UiProbe.hit("entity dispatch");
-        if (EntityCullingModule.shouldCull(entity, mc.getRenderViewEntity())) {
+        if (EntityCullingModule.shouldCull(entity, mc.getRenderViewEntity())
+                || (!forceSpawn && dev.aether.fabric.performance.ItemOcclusion.skip(entity, x, y, z, playerViewX, playerViewY))) {
             if (UiProbe.HOOKS) UiProbe.hit("entity skipped");
             info.setReturnValue(Boolean.FALSE);
             return;

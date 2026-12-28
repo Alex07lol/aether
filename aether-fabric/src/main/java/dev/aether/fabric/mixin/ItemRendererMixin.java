@@ -97,6 +97,13 @@ public abstract class ItemRendererMixin {
             if (x != 0.0F || y != 0.0F || z != 0.0F) {
                 GlStateManager.translate(x, y, z);
             }
+            float roll = viewModel.intValue("roll", 0);
+            int extra = viewModel.intValue("swingRoll", 0);
+            if (extra != 0 && net.minecraft.client.Minecraft.getMinecraft().thePlayer != null) {
+                float swing = net.minecraft.client.Minecraft.getMinecraft().thePlayer.getSwingProgress(partialTicks);
+                roll += extra * (float) Math.sin(Math.PI * swing);
+            }
+            if (roll != 0) GlStateManager.rotate(roll, 0, 0, 1);
             scale *= viewModel.intValue("handScale", 100) / 100.0F;
         }
         if (scale != 1.0F) {

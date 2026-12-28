@@ -11,14 +11,25 @@ import net.minecraft.util.MouseHelper;
  */
 public final class RawMouseHelper extends MouseHelper {
 
+    private final MouseScale x = new MouseScale();
+    private final MouseScale y = new MouseScale();
+
     @Override
     public void mouseXYChange() {
+        if (!RawMouseInput.readerReady()) {
+            x.clear();
+            y.clear();
+            super.mouseXYChange();
+            return;
+        }
+        // Drain LWJGL deltas too, so switching back never replays accumulated motion.
+        super.mouseXYChange();
         int sensitivity = 100;
         AbstractModule module = AbstractModule.getModule(RawInputModule.ID);
         if (module != null) {
             sensitivity = module.intValue("sensitivity", 100);
         }
-        this.deltaX = RawMouseInput.takeX() * sensitivity / 100;
-        this.deltaY = -RawMouseInput.takeY() * sensitivity / 100;
+        this.deltaX = x.apply(RawMouseInput.takeX(), sensitivity);
+        this.deltaY = -y.apply(RawMouseInput.takeY(), sensitivity);
     }
 }

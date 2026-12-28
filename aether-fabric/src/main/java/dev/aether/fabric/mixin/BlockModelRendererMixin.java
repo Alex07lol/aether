@@ -34,8 +34,13 @@ public abstract class BlockModelRendererMixin {
         at = @At("HEAD"), cancellable = true, require = 1
     )
     private void aether$skipEnclosedLeaves(IBlockAccess world, IBakedModel model, IBlockState state, BlockPos pos,
-                                      WorldRenderer renderer, boolean ambientOcclusion,
+                                      WorldRenderer renderer, boolean checkSides,
                                       CallbackInfoReturnable<Boolean> cir) {
+        int result = dev.aether.fabric.performance.TerrainMesher.emit(world, model, state, pos, renderer, checkSides);
+        if (result >= 0) {
+            cir.setReturnValue(result == 1);
+            return;
+        }
         if (world != null && pos != null && state != null && state.getBlock() instanceof BlockLeavesBase
             && LeafCulling.mode() == LeafCulling.ENCLOSED && LeafCulling.isEnclosed(world, pos)) {
             if (UiProbe.HOOKS) UiProbe.hit("enclosed block skipped");
@@ -51,7 +56,12 @@ public abstract class BlockModelRendererMixin {
         ),
         require = 1
     )
-    private void aether$glassAlpha(WorldRenderer renderer, int[] data, @Local(argsOnly = true) Block block) {
+    private void aether$glassAlpha(WorldRenderer renderer, int[] data, @Local(argsOnly = true) Block block,
+            @Local(argsOnly = true) IBlockAccess world, @Local(argsOnly = true) BlockPos pos) {
+        int[] original = data;
+        data = dev.aether.fabric.graphics.PackCtm.apply(block, world, pos, data);
+        if (data == original && (block == net.minecraft.init.Blocks.glass || block == net.minecraft.init.Blocks.stained_glass))
+            data = dev.aether.module.impl.graphics.ConnectedGlassModule.connect(world, pos, data);
         if (!(block instanceof BlockStainedGlass)) {
             renderer.addVertexData(data);
             return;
@@ -61,7 +71,7 @@ public abstract class BlockModelRendererMixin {
             int alpha = Math.round(255.0F * factor);
             if (alpha < 0) alpha = 0;
             if (alpha > 255) alpha = 255;
-            int[] tinted = data.clone();
+            int[] tinted = data == original ? data.clone() : data;
             for (int i = 3; i < tinted.length; i += 7) {
                 tinted[i] = (tinted[i] & 0x00FFFFFF) | (alpha << 24);
             }

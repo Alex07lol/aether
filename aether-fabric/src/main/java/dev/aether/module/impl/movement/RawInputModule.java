@@ -28,6 +28,8 @@ public class RawInputModule extends AbstractModule {
             .build());
         addNumber("sensitivity", "Sensitivity", 100, 10, 300, 10)
             .description("Raw movement multiplier in percent (10-300)");
+        addBool("fastPoll", "Short JInput Poll Interval", false)
+                .description("Requests 0.5 ms sleeps on the fallback reader. May use more CPU.");
         addKeybind("keybind", "Keybind", Keyboard.KEY_P);
     }
 

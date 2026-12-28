@@ -91,6 +91,8 @@ public final class GuiAetherHudEditor extends GuiScreen {
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         Gui.drawRect(0, 0, width, height, mc.theWorld != null ? 0x55000000 : 0xFF0A0C10);
 
+        fontRendererObj.drawStringWithShadow(snapEnabled ? "G: Snap on  •  Alt: bypass" : "G: Snap off",
+                6, 6, snapEnabled ? C_ACCENT : C_TEXT_SEC);
         // Alignment guide lines (drawn only while actively snapped)
         if (guideXActive) {
             int gx = Math.round(guideXPos);
@@ -365,6 +367,11 @@ public final class GuiAetherHudEditor extends GuiScreen {
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) {
+        if (keyCode == Keyboard.KEY_G) {
+            snapEnabled = !snapEnabled;
+            guideXActive = guideYActive = false;
+            return;
+        }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             if (!selected.isEmpty()) {
                 selected.clear();

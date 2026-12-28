@@ -423,9 +423,8 @@ public final class GuiAetherVideoSettings extends GuiScreen {
     private int top() { return Math.max(height / 6 - 12, 27); }
     private int doneY() { return Math.min(height / 6 + 179, height - 25); }
     private int footerY() { return doneY() - 24; }
-    private boolean hasFooter() { return "Animations".equals(page) || "Other".equals(page); }
     private int visibleRows() {
-        int bottom = hasFooter() ? footerY() : doneY();
+        int bottom = ("Animations".equals(page) || "Other".equals(page)) ? footerY() : doneY();
         return Math.max(1, (bottom - top() + 1) / ROW_H);
     }
     private int maxScroll() { return Math.max(0, (cells.size() + 1) / 2 - visibleRows()); }

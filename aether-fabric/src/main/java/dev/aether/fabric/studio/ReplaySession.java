@@ -50,12 +50,24 @@ public final class ReplaySession {
     private static final ReplaySession INSTANCE = new ReplaySession();
 
     static {
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> INSTANCE.stop(), "Aether-Studio-Shutdown"));
+        Runtime.getRuntime().addShutdownHook(new Thread(INSTANCE::shutdown, "Aether-Studio-Shutdown"));
     }
 
     private final Object lock = new Object();
     private volatile LifecycleState state = LifecycleState.IDLE;
     private boolean recording;
+    private volatile Thread finalizer;
+    private volatile boolean writeFailed;
+    private boolean startAfterBuffer;
+    private String pendingDesktop, pendingMic;
+    private volatile dev.aether.fabric.studio.audio.RecordingAudio audio;
+    private long encodedFrames;
+
+    public String audioStatus() {
+        dev.aether.fabric.studio.audio.RecordingAudio current = audio;
+        return current == null ? "" : current.status();
+    }
+    private boolean shuttingDown;
     private long startMs;
     private long framesRecorded;
     private long bytesWritten;
@@ -82,16 +94,15 @@ public final class ReplaySession {
     private int captureFboH;
     private int targetHeight = 1080; // 0 = Native, 720, 1080, 1440, 2160
     private int targetFps = 60;      // 15..240
-    private int instantReplaySeconds = 60; // 15..300
+    private volatile int instantReplaySeconds = 60; // 15..300
     private boolean buffering;
     private File bufferDir;
     private File activeGameDir;
-    private InstantReplayRing instantRing = new InstantReplayRing(60, 64L * 1024L * 1024L);
     private final Deque<TelemetryEntry> telemetryRing = new ArrayDeque<TelemetryEntry>();
     private final Deque<BufferedJpegFrame> fallbackVideoRing = new ArrayDeque<BufferedJpegFrame>();
     private long fallbackVideoBytes;
     private static final long FALLBACK_RING_BUDGET_BYTES = 96L * 1024L * 1024L;
-    private int segmentCounter;
+    private final List<Thread> clipWriters = new ArrayList<Thread>();
 
     private static final class TelemetryEntry {
         final long timeMs;
@@ -125,6 +136,11 @@ public final class ReplaySession {
     }
 
     private ReplaySession() {}
+
+    static int queueCapacity(int width, int height) {
+        long rgbBytes = 3L * Math.max(1, width) * Math.max(1, height);
+        return (int) Math.max(1L, Math.min(16L, VIDEO_POOL_BUDGET_BYTES / rgbBytes));
+    }
 
     public static ReplaySession instance() {
         return INSTANCE;
@@ -201,20 +217,9 @@ public final class ReplaySession {
         syncStudioSetting("recordingFps", this.targetFps);
     }
 
-    public void adjustTargetFps(int delta) {
-        setTargetFps(this.targetFps + delta);
-    }
-
     public void setInstantReplaySeconds(int seconds) {
         this.instantReplaySeconds = Math.max(15, Math.min(300, seconds));
-        synchronized (lock) {
-            this.instantRing = new InstantReplayRing(this.instantReplaySeconds, 64L * 1024L * 1024L);
-        }
         syncStudioSetting("instantReplaySeconds", this.instantReplaySeconds);
-    }
-
-    public void adjustInstantReplaySeconds(int delta) {
-        setInstantReplaySeconds(this.instantReplaySeconds + delta);
     }
 
     public void cycleInstantReplaySeconds() {
@@ -264,31 +269,44 @@ public final class ReplaySession {
         File[] files = dir.listFiles();
         if (files == null || files.length == 0) return Collections.emptyList();
         List<File> out = new ArrayList<File>();
+        File saving = INSTANCE.state == LifecycleState.FINALIZING ? INSTANCE.activeFile() : null;
         for (File f : files) {
-            if (f.isFile() && f.getName().endsWith(".aetherrec")) {
+            if (!f.equals(saving) && f.isFile() && f.getName().endsWith(".aetherrec")) {
                 out.add(f);
             }
         }
-        Arrays.sort(out.toArray(new File[0]), (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         Collections.sort(out, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         return out;
     }
 
     public void start(Minecraft mc) {
-        if (isBuffering()) stopBuffer();
+        start(mc, null, null);
+    }
+
+    public void start(Minecraft mc, String desktop, String microphone) {
         synchronized (lock) {
-            if (recording) return;
+            if (recording || shuttingDown || state == LifecycleState.FINALIZING) return;
+            if (buffering) {
+                pendingDesktop = desktop;
+                pendingMic = microphone;
+                startAfterBuffer = true;
+                stopBuffer();
+                return;
+            }
+            startAfterBuffer = false;
+            pendingDesktop = pendingMic = null;
+            encodedFrames = 0;
+            writeFailed = false;
             File gameDir = mc != null ? mc.mcDataDir : new File(".");
             activeGameDir = gameDir;
             File dir = replaysDir(gameDir);
-            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
             state = LifecycleState.STARTING;
             activeFile = new File(dir, "replay-" + stamp + ".aetherrec");
             activeVideoFile = new File(dir, "replay-" + stamp + ".aethervid");
             activeMp4File = new File(dir, "replay-" + stamp + ".mp4");
             manifestFile = new File(dir, "session-" + stamp);
             queue = new BoundedRecordQueue(MEMORY_BUDGET_BYTES);
-            videoQueue = new ArrayBlockingQueue<RawVideoFrame>(16);
             framesRecorded = 0L;
             bytesWritten = 0L;
             activeCapW = 0;
@@ -347,11 +365,20 @@ public final class ReplaySession {
                 }
 
                 StudioRecovery.writeManifest(manifestFile, "RECORDING", 0L, false);
+                startMs = System.currentTimeMillis();
+                framePacer.reset(System.nanoTime());
+                if (desktop != null || microphone != null) {
+                    if (usingFfmpeg) audio = new dev.aether.fabric.studio.audio.RecordingAudio(
+                            ffmpeg, activeMp4File, desktop, microphone);
+                    else NotificationService.push(NotificationService.Level.WARNING, "Studio Audio",
+                            "FFmpeg unavailable. Recording without audio.", 4000L);
+                }
                 recording = true;
                 state = LifecycleState.RECORDING;
                 writerThread = new Thread(this::drainLoop, "Aether-Studio-Writer");
                 writerThread.setDaemon(true);
                 writerThread.start();
+                videoQueue = new ArrayBlockingQueue<RawVideoFrame>(usingFfmpeg ? queueCapacity(activeCapW, activeCapH) : 16);
                 videoThread = new Thread(this::videoDrainLoop, "Aether-Studio-Video");
                 videoThread.setDaemon(true);
                 videoThread.start();
@@ -368,7 +395,8 @@ public final class ReplaySession {
 
     public void startBuffer(Minecraft mc) {
         synchronized (lock) {
-            if (recording || buffering) return;
+            if (recording || buffering || shuttingDown || startAfterBuffer || state == LifecycleState.FINALIZING) return;
+            writeFailed = false;
             File gameDir = mc != null ? mc.mcDataDir : new File(".");
             activeGameDir = gameDir;
             File dir = replaysDir(gameDir);
@@ -379,7 +407,6 @@ public final class ReplaySession {
             telemetryRing.clear();
             fallbackVideoRing.clear();
             fallbackVideoBytes = 0L;
-            videoQueue = new ArrayBlockingQueue<RawVideoFrame>(16);
             framesRecorded = 0L;
             bytesWritten = 0L;
             activeFps = targetFps;
@@ -434,6 +461,7 @@ public final class ReplaySession {
                 }
                 buffering = true;
                 state = LifecycleState.RECORDING;
+                videoQueue = new ArrayBlockingQueue<RawVideoFrame>(usingFfmpeg ? queueCapacity(activeCapW, activeCapH) : 16);
                 videoThread = new Thread(this::videoDrainLoop, "Aether-Studio-BufferVideo");
                 videoThread.setDaemon(true);
                 videoThread.start();
@@ -450,28 +478,7 @@ public final class ReplaySession {
     }
 
     public void stopBuffer() {
-        Thread joinVideo;
-        synchronized (lock) {
-            if (!buffering) return;
-            buffering = false;
-            state = LifecycleState.FINALIZING;
-            joinVideo = videoThread;
-        }
-        if (joinVideo != null) {
-            try {
-                joinVideo.join(5000L);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        synchronized (lock) {
-            closeQuietly();
-            telemetryRing.clear();
-            fallbackVideoRing.clear();
-            fallbackVideoBytes = 0L;
-            cleanBufferDir(bufferDir);
-            state = LifecycleState.IDLE;
-        }
+        finish(true, true);
     }
 
     public void toggleBuffer(Minecraft mc) {
@@ -486,7 +493,7 @@ public final class ReplaySession {
         final File gameDir = mc != null && mc.mcDataDir != null ? mc.mcDataDir
             : (activeGameDir != null ? activeGameDir : new File("."));
         final File dir = replaysDir(gameDir);
-        final String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date(now));
+        final String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date(now));
 
         final List<TelemetryEntry> telemetrySnapshot;
         final List<BufferedJpegFrame> fallbackSnapshot;
@@ -558,8 +565,11 @@ public final class ReplaySession {
                             pb.redirectErrorStream(true);
                             Process p = pb.start();
                             StudioExporter.drainAsync(p);
-                            p.waitFor(30, TimeUnit.SECONDS);
-                            videoSaved = outMp4.isFile() && outMp4.length() > 0L;
+                            if (!p.waitFor(30, TimeUnit.SECONDS)) {
+                                p.destroyForcibly();
+                            } else {
+                                videoSaved = p.exitValue() == 0 && outMp4.isFile() && outMp4.length() > 0L;
+                            }
                         } catch (Exception ignored) {
                         } finally {
                             listFile.delete();
@@ -586,7 +596,12 @@ public final class ReplaySession {
                 "Saved " + windowSec + "s clip: " + savedName, 3000L);
         }, "Aether-Clip-Saver");
         saver.setDaemon(true);
-        saver.start();
+        synchronized (lock) {
+            if (wasBuffering && !buffering) return;
+            clipWriters.removeIf(thread -> !thread.isAlive());
+            clipWriters.add(saver);
+            saver.start();
+        }
     }
 
     private static void cleanBufferDir(File dir) {
@@ -599,6 +614,17 @@ public final class ReplaySession {
     }
 
     public void tick(Minecraft mc) {
+        if (mc == null || mc.thePlayer == null || mc.theWorld == null) {
+            startAfterBuffer = false;
+            pendingDesktop = pendingMic = null;
+        } else if (startAfterBuffer && state != LifecycleState.FINALIZING) {
+            startAfterBuffer = false;
+            start(mc, pendingDesktop, pendingMic);
+        }
+        if (writeFailed && isCapturingVideo()) {
+            finish(isBuffering(), true);
+            return;
+        }
         if (mc == null || mc.thePlayer == null || mc.theWorld == null) {
             if (isRecording()) stop();
             if (isBuffering()) stopBuffer();
@@ -638,8 +664,7 @@ public final class ReplaySession {
                     while (!telemetryRing.isEmpty() && telemetryRing.peekFirst().timeMs < telCutoff) {
                         telemetryRing.pollFirst();
                     }
-                    instantRing.addSegment(new InstantReplayRing.Segment(++segmentCounter, now - 50L, now, payload.length), now);
-                }
+                    }
                 if (recording && queue != null) {
                     if (queue.offer(new BoundedRecordQueue.Record(BoundedRecordQueue.Priority.ESSENTIAL, now, payload))) {
                         framesRecorded++;
@@ -722,45 +747,111 @@ public final class ReplaySession {
     public long droppedFrames() { return framePacer.droppedFrames(); }
 
     public void stop() {
-        Thread joinTarget;
-        Thread joinVideo;
+        finish(false, true);
+    }
+
+    // The shutdown hook has no current GL context. Normal stops run on the client thread.
+    private void shutdown() {
         synchronized (lock) {
-            if (!recording) return;
-            recording = false;
+            shuttingDown = true;
+            finish(buffering, false);
+        }
+        Thread worker = finalizer;
+        if (worker != null) {
+            try {
+                worker.join(22000L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void finish(boolean buffer, boolean releaseGl) {
+        synchronized (lock) {
+            if (buffer ? !buffering : !recording) return;
+            recording = buffering = false;
+            if (audio != null) audio.stop();
             state = LifecycleState.FINALIZING;
-            joinTarget = writerThread;
-            joinVideo = videoThread;
-        }
-        if (joinTarget != null) {
-            try {
-                joinTarget.join(1000L);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        if (joinVideo != null) {
-            try {
-                joinVideo.join(5000L);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        synchronized (lock) {
-            closeQuietly();
-            if (manifestFile != null) {
+            long elapsed = Math.max(0L, System.currentTimeMillis() - startMs);
+            // Drop GL objects here. The encoder owns only CPU arrays and can finish independently.
+            if (releaseGl) {
                 try {
-                    StudioRecovery.writeManifest(manifestFile, "COMPLETE",
-                        Math.max(0L, System.currentTimeMillis() - startMs),
-                        queue != null && queue.isIncomplete());
-                } catch (IOException ignored) {
+                    framePool.dispose();
+                    if (captureFbo != null) captureFbo.deleteFramebuffer();
+                } catch (RuntimeException error) {
+                    System.err.println("[Aether] Capture cleanup failed: " + error);
+                } finally {
+                    captureFbo = null;
                 }
             }
-            if (activeFile != null) {
+            finalizer = new Thread(() -> finalizeCapture(buffer, elapsed), "Aether-Studio-Finalize");
+            finalizer.setDaemon(true);
+            finalizer.start();
+        }
+    }
+
+    private void finalizeCapture(boolean buffer, long elapsed) {
+        // No new session can start until the previous workers release their streams.
+        // Never hold lock while joining or waiting on a pipe.
+        try {
+            if (writerThread != null) writerThread.join();
+            // A clip may still be reading segments in .buffer when the user stops.
+            if (videoThread != null) {
+                videoThread.join(5000L);
+                if (videoThread.isAlive() && ffmpegProcess != null) {
+                    writeFailed = true;
+                    ffmpegProcess.destroyForcibly();
+                }
+                videoThread.join();
+            }
+            if (buffer) {
+                Thread[] pending;
+                synchronized (lock) { pending = clipWriters.toArray(new Thread[0]); }
+                for (Thread saver : pending) saver.join();
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            // Keep ownership with this session until both workers exit.
+            Thread retry = new Thread(() -> finalizeCapture(buffer, elapsed), "Aether-Studio-Finalize-Retry");
+            retry.setDaemon(true);
+            finalizer = retry;
+            retry.start();
+            return;
+        }
+        closeQuietly();
+        if (audio != null) {
+            audio.finish(!writeFailed, encodedFrames, activeFps);
+            audio = null;
+        }
+        framePool.clearBuffers();
+        if (buffer) {
+            cleanBufferDir(bufferDir);
+        } else if (manifestFile != null) {
+            try {
+                StudioRecovery.writeManifest(manifestFile, writeFailed ? "FAILED" : "COMPLETE",
+                        elapsed, writeFailed || (queue != null && queue.isIncomplete()));
+            } catch (IOException error) {
+                writeFailed = true;
+            }
+        }
+        synchronized (lock) {
+            writerThread = videoThread = null;
+            clipWriters.removeIf(thread -> !thread.isAlive());
+            queue = null;
+            videoQueue = null;
+            telemetryRing.clear();
+            fallbackVideoRing.clear();
+            fallbackVideoBytes = 0L;
+            if (writeFailed) {
+                state = LifecycleState.FAILED;
+                NotificationService.push(NotificationService.Level.ERROR, "Aether Studio",
+                        "Recording could not be finalized cleanly", 3000L);
+            } else if (buffer) {
+                state = LifecycleState.IDLE;
+            } else {
                 state = LifecycleState.COMPLETE;
                 NotificationService.push(NotificationService.Level.SUCCESS, "Aether Studio",
-                    "Saved " + activeFile.getName(), 3000L);
-            } else {
-                state = LifecycleState.IDLE;
+                        "Saved " + activeFile.getName(), 3000L);
             }
         }
     }
@@ -782,17 +873,13 @@ public final class ReplaySession {
                 }
                 continue;
             }
-            synchronized (lock) {
-                if (fileOut != null) {
-                    try {
-                        fileOut.writeInt(rec.payload.length);
-                        fileOut.write(rec.payload);
-                        bytesWritten += 4L + rec.payload.length;
-                    } catch (IOException e) {
-                        recording = false;
-                        break;
-                    }
-                }
+            try {
+                fileOut.writeInt(rec.payload.length);
+                fileOut.write(rec.payload);
+                synchronized (lock) { bytesWritten += 4L + rec.payload.length; }
+            } catch (IOException e) {
+                writeFailed = true;
+                break;
             }
         }
     }
@@ -811,8 +898,10 @@ public final class ReplaySession {
                 if (out != null) {
                     try {
                         out.write(raw.rgb);
-                        bytesWritten += raw.rgb.length;
+                        encodedFrames++;
+                        synchronized (lock) { bytesWritten += raw.rgb.length; }
                     } catch (IOException ignored) {
+                        writeFailed = true;
                         ffmpegStdin = null;
                     }
                 }
@@ -834,6 +923,7 @@ public final class ReplaySession {
                     pixels[dstRow + x] = (r << 16) | (g << 8) | b;
                 }
             }
+            framePool.release(raw.rgb);
             img.setRGB(0, 0, outW, outH, pixels, 0, outW);
             ByteArrayOutputStream baos = new ByteArrayOutputStream(16384);
             try {
@@ -849,14 +939,16 @@ public final class ReplaySession {
                             BufferedJpegFrame evicted = fallbackVideoRing.pollFirst();
                             if (evicted != null) fallbackVideoBytes -= evicted.jpg.length;
                         }
-                    } else if (videoOut != null) {
-                        videoOut.writeLong(raw.timeMs);
-                        videoOut.writeInt(jpg.length);
-                        videoOut.write(jpg);
-                        bytesWritten += 12L + jpg.length;
                     }
                 }
+                if (videoOut != null) {
+                    videoOut.writeLong(raw.timeMs);
+                    videoOut.writeInt(jpg.length);
+                    videoOut.write(jpg);
+                    synchronized (lock) { bytesWritten += 12L + jpg.length; }
+                }
             } catch (IOException ignored) {
+                writeFailed = true;
             }
         }
     }
@@ -867,6 +959,7 @@ public final class ReplaySession {
                 fileOut.flush();
                 fileOut.close();
             } catch (IOException ignored) {
+                writeFailed = true;
             }
             fileOut = null;
         }
@@ -875,6 +968,7 @@ public final class ReplaySession {
                 videoOut.flush();
                 videoOut.close();
             } catch (IOException ignored) {
+                writeFailed = true;
             }
             videoOut = null;
         }
@@ -883,17 +977,20 @@ public final class ReplaySession {
                 ffmpegStdin.flush();
                 ffmpegStdin.close();
             } catch (IOException ignored) {
+                writeFailed = true;
             }
             ffmpegStdin = null;
         }
         if (ffmpegProcess != null) {
             try {
-                ffmpegProcess.waitFor(15, TimeUnit.SECONDS);
+                if (!ffmpegProcess.waitFor(15, TimeUnit.SECONDS) || ffmpegProcess.exitValue() != 0) {
+                    writeFailed = true;
+                }
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
             if (ffmpegProcess.isAlive()) {
-                ffmpegProcess.destroy();
+                ffmpegProcess.destroyForcibly();
             }
             ffmpegProcess = null;
         }

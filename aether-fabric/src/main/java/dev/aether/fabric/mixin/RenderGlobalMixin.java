@@ -62,15 +62,17 @@ public abstract class RenderGlobalMixin {
         if (lazy == null) lazy = aether$cachedLazy = AbstractModule.getModule(dev.aether.module.impl.performance.LazyChunkLoadingModule.ID);
         boolean budgetOn = budget != null && budget.isEnabled();
         boolean lazyOn = lazy != null && lazy.isEnabled();
-        if (!diagOn && !budgetOn && !lazyOn) {
+        int adaptive = dev.aether.module.impl.performance.AdaptiveModule.chunkMs();
+        if (!diagOn && !budgetOn && !lazyOn && adaptive == 0) {
             aether$chunkStartNs = 0L;
             aether$chunkCapped = false;
             return finishTimeNano;
         }
         aether$chunkStartNs = System.nanoTime();
         aether$chunkCapped = false;
-        if (budgetOn || lazyOn) {
-            int ms = budgetOn ? Math.max(1, budget.intValue("budgetMs", 4)) : 2;
+        if (budgetOn || lazyOn || adaptive > 0) {
+            int ms = budgetOn ? Math.max(1, budget.intValue("budgetMs", 4)) : (lazyOn ? 2 : adaptive);
+            if (adaptive > 0) ms = Math.min(ms, adaptive);
             if (lazyOn && ms > 2) ms = 2;
             long capDeadline = aether$chunkStartNs + ms * 1_000_000L;
             if (finishTimeNano > capDeadline) {
@@ -94,6 +96,12 @@ public abstract class RenderGlobalMixin {
     private void aether$beginEntityPass(Entity renderViewEntity, ICamera camera, float partialTicks,
                                         CallbackInfo ci) {
         EntityTickCull.beginPass();
+        dev.aether.fabric.performance.ItemOcclusion.begin(renderViewEntity);
+    }
+
+    @Inject(method = "renderEntities", at = @At("RETURN"), require = 1)
+    private void aether$finishEntityPass(CallbackInfo ci) {
+        dev.aether.fabric.performance.ItemOcclusion.end();
     }
 
     /**
@@ -222,8 +230,11 @@ public abstract class RenderGlobalMixin {
             ordinal = 0),
         require = 0
     )
-    private void aether$sun(TextureManager manager, ResourceLocation location) {
+    private void aether$sun(TextureManager manager, ResourceLocation location, float partial, int pass) {
         AbstractModule module = AbstractModule.getModule(SkyCustomizationModule.ID);
+        if (module != null && module.isEnabled() && module.boolValue("packSky", false)) {
+            dev.aether.fabric.graphics.PackSky.draw(manager, partial);
+        }
         if (module != null && module.isEnabled() && !module.boolValue("sun", true)) {
             manager.bindTexture(aether$transparent());
         } else {

@@ -27,11 +27,19 @@ import org.lwjgl.opengl.GL11;
 final class MenuArt {
     enum Style { TRAY, CAPE, GLASS, MAIN, MODS, STUDIO, PACKS, GEAR, PERSON, CLOSE, ACCOUNT, PANEL, INPUT, ROW, MUTED, HEADING, TEXT, ON, OFF, BRAND, FOOTER, HIGHLIGHT }
 
-    private static final Font MEDIUM = font("Medium");
-    private static final Font SEMIBOLD = font("SemiBold");
+    private static final Font REGULAR = loadFont("Regular");
+    private static final Font MEDIUM = loadFont("Medium");
+    private static final Font SEMIBOLD = loadFont("SemiBold");
     private final Map<String,Integer> cache = new LinkedHashMap<String,Integer>(64, .75f, true);
 
     static Font font(String weight) {
+        if ("Regular".equals(weight)) return REGULAR;
+        if ("Medium".equals(weight)) return MEDIUM;
+        if ("SemiBold".equals(weight)) return SEMIBOLD;
+        return loadFont(weight);
+    }
+
+    private static Font loadFont(String weight) {
         try (InputStream in = MenuArt.class.getResourceAsStream("/assets/aether/fonts/Inter-" + weight + ".ttf")) {
             if (in != null) return Font.createFont(Font.TRUETYPE_FONT, in);
         } catch (java.awt.FontFormatException | java.io.IOException ignored) {

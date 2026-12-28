@@ -19,5 +19,8 @@ public abstract class ModelManagerMixin {
     @Inject(method = "onResourceManagerReload", at = @At("TAIL"), require = 1)
     private void aether$shareQuadData(IResourceManager resources, CallbackInfo ci) {
         ModelMemory.deduplicate(modelRegistry);
+        dev.aether.fabric.performance.TerrainMesher.invalidate();
+        dev.aether.fabric.graphics.PackSky.reload(resources);
+        dev.aether.fabric.graphics.ExternalShader.reload();
     }
 }

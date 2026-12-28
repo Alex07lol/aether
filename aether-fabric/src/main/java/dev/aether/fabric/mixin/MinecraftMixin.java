@@ -63,11 +63,27 @@ public abstract class MinecraftMixin {
         }
         CpsCounter.pollButtons();
         AetherFabricClient.onClientTick(Minecraft.getMinecraft());
+        dev.aether.fabric.graphics.VulkanControls.tick();
         Bench.tick();
+    }
+
+    @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"), require = 0)
+    private void aether$releaseScaledWorld(CallbackInfo ci) {
+        dev.aether.fabric.graphics.VulkanControls.shutdown();
+        dev.aether.fabric.performance.ItemOcclusion.release();
+        dev.aether.fabric.graphics.WorldScaleRenderer.shutdown();
+    }
+
+    @Inject(method = "runGameLoop", at = @At("HEAD"), require = 0)
+    private void aether$beginChunkFrame(CallbackInfo ci) {
+        dev.aether.module.impl.performance.ChunkBudgetModule.beginFrame();
     }
 
     @Inject(method = "runGameLoop", at = @At("RETURN"), require = 0)
     private void aether$recordFrameDiagnostics(CallbackInfo ci) {
+        dev.aether.module.impl.performance.AdaptiveModule.frame(Minecraft.getMinecraft());
+        dev.aether.fabric.graphics.VulkanControls.frame(Minecraft.getMinecraft());
+        Bench.frame();
         PerfDiagnostics.recordFrame();
         dev.aether.module.impl.hud.TelemetryHudModule.recordFrameSample();
         AbstractModule fastRender = cachedFastRender;

@@ -228,9 +228,13 @@ public final class PboFramePool {
         disablePbo();
         pboInitialized = false;
         directScratch = null;
-        synchronized (this) {
-            freeBuffers.clear();
-            pooledBytes = 0L;
-        }
+        captureWidth = captureHeight = 0;
+        clearBuffers();
+    }
+
+    public synchronized void clearBuffers() {
+        freeBuffers.clear();
+        pooledBytes = 0L;
+    }
     }
 }

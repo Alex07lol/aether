@@ -30,7 +30,15 @@ public final class RawMouseInput {
     private static Thread thread;
     private static MouseHelper previousHelper;
     private static boolean helperInstalled;
-    private static boolean unavailable;
+    private static volatile boolean unavailable;
+    private static volatile boolean ready;
+    private static volatile long lastPoll;
+    private static volatile int generation;
+    private static volatile boolean fastPoll;
+
+    static boolean readerReady() {
+        return ready && active && System.nanoTime() - lastPoll < 100_000_000L;
+    }
     private static boolean reported;
 
     private static boolean pylonChecked;
@@ -54,6 +62,8 @@ public final class RawMouseInput {
             return;
         }
         client = mc;
+        dev.aether.module.AbstractModule raw = dev.aether.module.AbstractModule.getModule("raw_input");
+        fastPoll = raw != null && raw.boolValue("fastPoll", false);
         if (trySetPylonRaw(true) || trySetGlfwRaw(true)) {
             active = true;
             return;
@@ -156,6 +166,8 @@ public final class RawMouseInput {
 
     /** Stops raw mouse input and restores the vanilla mouse state. */
     public static synchronized void disable(Minecraft mc) {
+        if (active) generation++;
+        ready = false;
         active = false;
         if (pylonMode) {
             trySetPylonRaw(false);
@@ -194,10 +206,21 @@ public final class RawMouseInput {
 
     private static void pollLoop() {
         Mouse mouse = null;
+        int seen = -1;
         while (true) {
             try {
                 Minecraft mc = client;
+                int current = generation;
+                if (seen != current || (ready && !readerReady())) {
+                    seen = current;
+                    ready = false;
+                    PENDING_X.set(0);
+                    PENDING_Y.set(0);
+                    mouse = null;
+                }
                 if (!active || mc == null || mc.currentScreen != null || !mc.inGameHasFocus) {
+                    ready = false;
+                    mouse = null;
                     PENDING_X.set(0);
                     PENDING_Y.set(0);
                     Thread.sleep(10L);
@@ -206,23 +229,31 @@ public final class RawMouseInput {
                 if (mouse == null) {
                     mouse = findMouse();
                     if (mouse == null) {
-                        Thread.sleep(250L);
+                        Thread.sleep(25L);
                         continue;
                     }
                 }
                 if (!mouse.poll()) {
+                    ready = false;
+                    PENDING_X.set(0);
+                    PENDING_Y.set(0);
+                    Thread.sleep(10L);
                     mouse = null;
                     continue;
                 }
                 float x = mouse.getX().getPollData();
                 float y = mouse.getY().getPollData();
+                if (!active || current != generation) continue;
+                lastPoll = System.nanoTime();
+                ready = true;
                 if (x != 0.0F) {
                     PENDING_X.addAndGet((int) x);
                 }
                 if (y != 0.0F) {
                     PENDING_Y.addAndGet((int) y);
                 }
-                Thread.sleep(1L);
+                if (fastPoll) java.util.concurrent.locks.LockSupport.parkNanos(500_000L);
+                else Thread.sleep(1L);
             } catch (InterruptedException stop) {
                 return;
             } catch (Throwable error) {

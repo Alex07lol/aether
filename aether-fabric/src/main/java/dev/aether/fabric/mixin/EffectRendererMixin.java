@@ -38,6 +38,11 @@ public abstract class EffectRendererMixin {
             ci.cancel();
             return;
         }
+        if ((effect instanceof EntitySmokeFX || effect instanceof EntityRainFX || effect instanceof EntityPortalFX)
+                && dev.aether.module.impl.performance.AdaptiveModule.skipAmbient()) {
+            ci.cancel();
+            return;
+        }
         AbstractModule module = AbstractModule.getModule(ParticleDetailsModule.ID);
         if (module == null || !module.isEnabled() || effect == null) return;
         int maxParticles = module.intValue("maxParticles", 0);
