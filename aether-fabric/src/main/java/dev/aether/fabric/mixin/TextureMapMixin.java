@@ -43,9 +43,11 @@ public abstract class TextureMapMixin {
     private void aether$refreshAnimationFlags(CallbackInfo ci) {
         aether$animTick++;
         AbstractModule module = AbstractModule.getModule(TextureAnimationsModule.ID);
+        int adaptive = dev.aether.module.impl.performance.AdaptiveModule.animationInterval();
         if (module == null || !module.isEnabled()) {
-            aether$animationsOn = false;
-            aether$throttleSkipTick = false;
+            aether$animationsOn = adaptive > 1;
+            aether$water = aether$lava = aether$fire = aether$portal = aether$other = true;
+            aether$throttleSkipTick = adaptive > 1 && aether$animTick % adaptive != 0;
             return;
         }
         aether$animationsOn = true;
@@ -54,7 +56,7 @@ public abstract class TextureMapMixin {
         aether$fire = module.boolValue("fire", true);
         aether$portal = module.boolValue("portal", true);
         aether$other = module.boolValue("other", true);
-        int interval = Math.max(1, module.intValue("tickInterval", 1));
+        int interval = Math.max(Math.max(1, adaptive), module.intValue("tickInterval", 1));
         aether$throttleSkipTick = interval > 1 && (aether$animTick % interval) != 0;
     }
 

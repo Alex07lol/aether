@@ -93,6 +93,8 @@ public final class AetherHud {
         drawInventoryHud(mc, resolution, font);
         drawPaperDoll(mc, resolution);
         drawNotifications(resolution, font);
+        String budget = dev.aether.module.impl.performance.AdaptiveModule.status();
+        if (!budget.isEmpty()) font.drawStringWithShadow(budget, 4, resolution.getScaledHeight() - 34, 0xFFFFFFFF);
     }
 
     private static List<HudTextModule> enabledHudModules() {

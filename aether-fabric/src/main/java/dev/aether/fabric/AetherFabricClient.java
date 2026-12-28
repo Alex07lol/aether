@@ -56,6 +56,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new RawInputModule());
 
         // Register performance modules (enable safe zero-visual-regression defaults before config load)
+        AbstractModule.registerModule(new dev.aether.module.impl.performance.AdaptiveModule());
         enableDefault(new FpsOptimizerModule());
         enableDefault(new EntityCullingModule());
         enableDefault(new ItemModelCacheModule());

@@ -43,6 +43,7 @@
     "PlayerControllerMPMixin",
     "RenderEntityItemMixin",
     "RenderGlobalMixin",
+    "TileRangeMixin",
     "RenderItemMixin",
     "RenderManagerMixin",
     "RenderNameMixin",
