@@ -4,7 +4,6 @@ import dev.aether.fabric.studio.CameraPathMath;
 import dev.aether.fabric.studio.ReplayPlayer;
 import dev.aether.fabric.studio.ReplaySession;
 import dev.aether.fabric.studio.StudioExporter;
-import dev.aether.fabric.studio.audio.AudioTrackManager;
 import dev.aether.fabric.studio.camera.FreeCamController;
 import dev.aether.fabric.studio.encode.EncoderRegistry;
 import dev.aether.fabric.studio.encode.RenderPreset;
@@ -93,7 +92,7 @@ public final class GuiAetherStudio extends GuiScreen {
     private String editMessage;
     private TimelineProject timeline = new TimelineProject("Studio Project");
     private final FreeCamController freeCam = new FreeCamController();
-    private final AudioTrackManager audioMgr = new AudioTrackManager();
+    private int exportTracks = 1;
 
     private BufferedImage canvasImage;
     private int chromeTex = -1;
@@ -582,9 +581,13 @@ public final class GuiAetherStudio extends GuiScreen {
             inspectorRow(g, x, y + 68, w, "Hide Mobs", cp.hideMobs ? "Enabled" : "Disabled");
             inspectorRow(g, x, y + 102, w, "9:16 Safe Zone", cp.verticalSafeArea9x16 ? "Shown" : "Hidden");
         } else if (inspectorTab == InspectorTab.AUDIO) {
-            inspectorRow(g, x, y, w, "Game Audio", audioMgr.track(AudioTrackManager.SourceType.GAME_AUDIO).enabled ? "Enabled" : "Muted");
-            inspectorRow(g, x, y + 34, w, "Desktop Audio", audioMgr.track(AudioTrackManager.SourceType.DESKTOP_AUDIO).enabled ? "Enabled" : "Off (Opt-in)");
-            inspectorRow(g, x, y + 68, w, "Microphone", audioMgr.track(AudioTrackManager.SourceType.MICROPHONE).enabled ? "Enabled" : "Off (Opt-in)");
+            for (int track = 0; track < 3; track++) {
+                inspectorRow(g, x, y + track * 34, w, "MP4 Track " + (track + 1),
+                        (exportTracks & (1 << track)) != 0 ? "Export" : "Off");
+            }
+            g.setFont(F_TINY);
+            g.setColor(new Color(C_TEXT_SEC, true));
+            g.drawString("Only existing tracks are exported.", x + 4, y + 122);
         } else {
             ReplaySession session = ReplaySession.instance();
             inspectorRow(g, x, y, w, "Preset", selectedPreset.label);
@@ -927,8 +930,12 @@ public final class GuiAetherStudio extends GuiScreen {
                     if (j.status == RenderQueueManager.Status.QUEUED || j.status == RenderQueueManager.Status.RUNNING) {
                         RenderQueueManager.instance().cancel(j.id);
                     } else if (j.status == RenderQueueManager.Status.FAILED || j.status == RenderQueueManager.Status.CANCELLED) {
+                        if (StudioExporter.instance().isExporting()) return;
                         RenderQueueManager.Job retried = RenderQueueManager.instance().retry(j.id);
-                        if (retried != null && retried.sourceReplay != null) {
+                        if (retried != null && retried.timeline != null) {
+                            RenderQueueManager.Job.TimelineRequest request = retried.timeline;
+                            StudioExporter.instance().exportTimelineAsync(gd, request.clips, request.height, request.fps, retried);
+                        } else if (retried != null && retried.sourceReplay != null) {
                             StudioExporter.instance().exportClipAsync(gd, retried.sourceReplay,
                                 ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(),
                                 retried, ReplayPlayer.instance().durationMs());
@@ -990,6 +997,7 @@ public final class GuiAetherStudio extends GuiScreen {
         if (!f.equals(replay.loadedFile()) || timeline.clips().isEmpty()) {
             if (!replay.load(f)) { timeline = new TimelineProject("Studio Project"); dirty(); return; }
             editMessage = null;
+            exportTracks = 1;
             try {
                 timeline = TimelineFile.load(f, Math.max(100L, replay.durationMs()));
             } catch (java.io.IOException invalid) {
@@ -1048,9 +1056,9 @@ public final class GuiAetherStudio extends GuiScreen {
             } else if (inBox(px, py, x, y + 68, w, 28)) cp.hideMobs = !cp.hideMobs;
             else if (inBox(px, py, x, y + 102, w, 28)) cp.verticalSafeArea9x16 = !cp.verticalSafeArea9x16;
         } else if (inspectorTab == InspectorTab.AUDIO) {
-            if (inBox(px, py, x, y, w, 28)) audioMgr.track(AudioTrackManager.SourceType.GAME_AUDIO).enabled ^= true;
-            else if (inBox(px, py, x, y + 34, w, 28)) audioMgr.track(AudioTrackManager.SourceType.DESKTOP_AUDIO).enabled ^= true;
-            else if (inBox(px, py, x, y + 68, w, 28)) audioMgr.track(AudioTrackManager.SourceType.MICROPHONE).enabled ^= true;
+            for (int track = 0; track < 3; track++) {
+                if (inBox(px, py, x, y + track * 34, w, 28)) exportTracks ^= 1 << track;
+            }
         } else {
             if (inBox(px, py, x, y, w, 28)) {
                 RenderPreset[] ps = RenderPreset.values();
@@ -1084,8 +1092,10 @@ public final class GuiAetherStudio extends GuiScreen {
                     String title = src != null ? src.getName() : "Timeline";
                     RenderQueueManager.Job job = RenderQueueManager.instance().enqueue(
                         title, src, StudioExporter.exportsDir(gd), selectedPreset);
-                    exporter.exportTimelineAsync(gd, timeline.frozenClips(),
-                        ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(), job);
+                    job.timeline = new RenderQueueManager.Job.TimelineRequest(timeline.frozenClips(),
+                        ReplaySession.instance().targetHeight(), ReplaySession.instance().targetFps(),
+                        exportTracks, ReplayPlayer.instance().durationMs());
+                    exporter.exportTimelineAsync(gd, job.timeline.clips, job.timeline.height, job.timeline.fps, job);
                     activeView = View.QUEUE;
                 } else if (ReplayPlayer.instance().loadedFile() != null) {
                     File src = ReplayPlayer.instance().loadedFile();

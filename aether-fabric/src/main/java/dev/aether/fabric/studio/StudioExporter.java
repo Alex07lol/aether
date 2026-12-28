@@ -337,6 +337,7 @@ public final class StudioExporter {
                 } else if (code == 0 && outMp4.isFile() && outMp4.length() > 0L) {
                     if (job != null) {
                         job.progress = 1.0F;
+                        job.timeline = null;
                         job.status = RenderQueueManager.Status.COMPLETED;
                     }
                     lastStatus = "Exported " + outMp4.getName();
@@ -396,7 +397,8 @@ public final class StudioExporter {
         if (videoClips.isEmpty()) {
             TimelineProject.Clip only = snapshotClips.get(0);
             if (snapshotClips.size() != 1 || only.inMs != 0 || only.speed != 1F
-                    || only.outMs < ReplayPlayer.instance().durationMs()) {
+                    || only.outMs < (job != null && job.timeline != null
+                            ? job.timeline.sourceDuration : ReplayPlayer.instance().durationMs())) {
                 lastStatus = "Edited timelines require an MP4 source";
                 if (job != null) {
                     job.status = RenderQueueManager.Status.FAILED;
@@ -435,7 +437,13 @@ public final class StudioExporter {
 
                 StringBuilder filter = new StringBuilder();
                 File source = ReplaySession.mp4FileFor(new File(videoClips.get(0).sourcePath));
-                boolean audio = TimelineMedia.hasAudio(ffmpeg, source);
+                int selected = job != null && job.timeline != null ? job.timeline.tracks : 1;
+                int tracks = 0;
+                for (int track = 0; track < 3; track++) {
+                    if (job != null && job.status == RenderQueueManager.Status.CANCELLED) return;
+                    if ((selected & (1 << track)) != 0 && TimelineMedia.hasAudio(ffmpeg, source, track))
+                        tracks |= 1 << track;
+                }
                 if (job != null && job.status == RenderQueueManager.Status.CANCELLED) return;
                 StringBuilder concatIn = new StringBuilder();
                 int idx = 0;
@@ -457,19 +465,20 @@ public final class StudioExporter {
                     }
                     filter.append("[v").append(idx).append("];");
                     concatIn.append("[v").append(idx).append("]");
-                    if (audio) {
-                        filter.append(TimelineMedia.audio(idx, c.speed, c.durationMs()));
-                        concatIn.append("[a").append(idx).append("]");
-                    }
+                    TimelineMedia.appendTracks(filter, concatIn, tracks, idx, c.speed, c.durationMs());
                     idx++;
                 }
-                filter.append(concatIn).append("concat=n=").append(idx).append(audio ? ":v=1:a=1[outv][outa]" : ":v=1:a=0[outv]");
+                TimelineMedia.finish(filter, concatIn, idx, tracks);
 
                 EncoderRegistry.EncoderInfo enc = EncoderRegistry.preferredH264(ffmpeg);
                 cmd.add("-filter_complex"); cmd.add(filter.toString());
                 cmd.add("-map"); cmd.add("[outv]");
-                if (audio) {
-                    cmd.add("-map"); cmd.add("[outa]");
+                if (tracks != 0) {
+                    for (int track = 0; track < 3; track++) {
+                        if ((tracks & (1 << track)) != 0) {
+                            cmd.add("-map"); cmd.add("[outa" + track + "]");
+                        }
+                    }
                     cmd.add("-c:a"); cmd.add("aac");
                     cmd.add("-b:a"); cmd.add("192k");
                 }
@@ -494,6 +503,7 @@ public final class StudioExporter {
                 } else if (code == 0 && outMp4.isFile() && outMp4.length() > 0L) {
                     if (job != null) {
                         job.progress = 1.0F;
+                        job.timeline = null;
                         job.status = RenderQueueManager.Status.COMPLETED;
                     }
                     lastStatus = "Exported " + outMp4.getName();
