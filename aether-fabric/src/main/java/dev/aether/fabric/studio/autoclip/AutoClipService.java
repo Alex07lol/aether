@@ -176,16 +176,7 @@ public final class AutoClipService {
             onWorldOrConnectionChange();
         }
 
-        // Keep Studio's rolling .ts buffer running during world gameplay when AutoClip is enabled
         ReplaySession session = ReplaySession.instance();
-        if (mc.theWorld != null && mc.thePlayer != null && !session.isBuffering() && !session.isRecording()
-                && cfg.tempDiskBuffer) {
-            if (session.instantReplaySeconds() < cfg.replayBufferSec) {
-                session.setInstantReplaySeconds(cfg.replayBufferSec);
-            }
-            session.startBuffer(mc);
-        }
-
         long now = System.currentTimeMillis();
         if (now - lastTickCheckMs >= 250L) {
             lastTickCheckMs = now;

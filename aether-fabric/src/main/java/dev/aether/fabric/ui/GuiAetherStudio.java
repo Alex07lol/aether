@@ -1,5 +1,7 @@
 package dev.aether.fabric.ui;
 
+import dev.aether.fabric.service.NotificationService;
+
 import dev.aether.fabric.studio.CameraPathMath;
 import dev.aether.fabric.studio.ReplayPlayer;
 import dev.aether.fabric.studio.ReplaySession;
@@ -260,6 +262,7 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + StudioThumbs.version();
         ReplaySession capture = ReplaySession.instance();
         h = 31 * h + capture.state().ordinal();
+        h = 31 * h + (manualReplayEnabled() ? 1 : 0);
         h = 31 * h + (inputs == null ? -1 : inputs.size());
         if (capture.isRecording()) {
             h = 31 * h + (int)capture.elapsedSeconds();
@@ -368,10 +371,11 @@ public final class GuiAetherStudio extends GuiScreen {
         pill(g, rx, 10, 84, 26, 6, session.state() == ReplaySession.LifecycleState.FINALIZING ? "Saving..." : rec ? "Stop Rec" : "Start Rec", F_TITLE,
             rec ? C_ERROR : C_ACCENT, rec ? C_ERROR : C_ACCENT, C_TEXT);
 
+        boolean manualReplay = manualReplayEnabled();
         boolean buf = session.isBuffering();
         rx -= 86;
         boolean bufHov = hitLogical(rx, 10, 80, 26);
-        pill(g, rx, 10, 80, 26, 6, buf ? "Replay ON" : "Replay Off", F_SMALL,
+        pill(g, rx, 10, 80, 26, 6, manualReplay ? "Replay ON" : buf ? "AutoClip" : "Replay Off", F_SMALL,
             buf ? 0xFF1F3B2C : (bufHov ? C_CARD_HOVER : C_CARD),
             buf ? C_SUCCESS : C_BORDER,
             buf ? C_SUCCESS : C_TEXT_SEC);
@@ -981,11 +985,16 @@ public final class GuiAetherStudio extends GuiScreen {
             }
             if (inBox(px, py, bufX, 10, 80, 26)) {
                 if (ReplaySession.instance().state() == ReplaySession.LifecycleState.FINALIZING) return;
-            ReplaySession.instance().toggleBuffer(mc);
+                // Only update manual demand. Studio reconciles both consumers next tick.
                 dev.aether.module.AbstractModule mod = dev.aether.module.AbstractModule.getModule(
                     dev.aether.module.impl.interface_.AetherStudioModule.ID);
                 if (mod != null) {
-                    mod.setBoolValue("replayBuffer", ReplaySession.instance().isBuffering());
+                    if (!mod.isEnabled()) {
+                        NotificationService.push(NotificationService.Level.WARNING, "Aether Studio",
+                            "Enable Aether Studio to use manual replay", 2500L);
+                    } else {
+                        mod.setBoolValue("replayBuffer", !mod.boolValue("replayBuffer", false));
+                    }
                 }
                 dirty();
                 return;
@@ -1549,5 +1558,11 @@ public final class GuiAetherStudio extends GuiScreen {
             if (java.awt.Desktop.isDesktopSupported()) java.awt.Desktop.getDesktop().open(dir);
         } catch (Throwable ignored) {
         }
+    }
+
+    private static boolean manualReplayEnabled() {
+        dev.aether.module.AbstractModule mod = dev.aether.module.AbstractModule.getModule(
+            dev.aether.module.impl.interface_.AetherStudioModule.ID);
+        return mod != null && mod.isEnabled() && mod.boolValue("replayBuffer", false);
     }
 }

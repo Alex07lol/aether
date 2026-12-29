@@ -165,6 +165,13 @@ public final class ReplaySession {
         }
     }
 
+    /** JPEG fallback supports manual replay only, never AutoClip segment export. */
+    public boolean isJpegBuffer() {
+        synchronized (lock) {
+            return buffering && !usingFfmpeg;
+        }
+    }
+
     public boolean isCapturingVideo() {
         synchronized (lock) {
             return recording || buffering;
@@ -397,6 +404,10 @@ public final class ReplaySession {
     }
 
     public void startBuffer(Minecraft mc) {
+        startBuffer(mc, false);
+    }
+
+    public void startBuffer(Minecraft mc, boolean autoClipOnly) {
         synchronized (lock) {
             if (recording || buffering || shuttingDown || startAfterBuffer || state == LifecycleState.FINALIZING) return;
             writeFailed = false;
@@ -427,6 +438,13 @@ public final class ReplaySession {
 
             try {
                 String ffmpeg = StudioExporter.findFfmpeg(gameDir);
+                // AutoClip exports TS segments only. JPEG fallback would waste CPU and RAM.
+                if (autoClipOnly && ffmpeg == null) {
+                    state = LifecycleState.FAILED;
+                    NotificationService.push(NotificationService.Level.WARNING, "AutoClip",
+                        "FFmpeg required. Install it and toggle AutoClip to retry.", 4000L);
+                    return;
+                }
                 if (ffmpeg != null) {
                     hwFlippedVideo = supportsFboBlit();
                     EncoderRegistry.EncoderInfo enc = EncoderRegistry.preferredH264(ffmpeg);
@@ -464,8 +482,10 @@ public final class ReplaySession {
                 videoThread = new Thread(this::videoDrainLoop, "Aether-Studio-BufferVideo");
                 videoThread.setDaemon(true);
                 videoThread.start();
-                NotificationService.push(NotificationService.Level.INFO, "Aether Studio",
-                    "Replay Buffer ON (" + instantReplaySeconds + "s @ " + activeFps + "fps)", 2500L);
+                if (!autoClipOnly) {
+                    NotificationService.push(NotificationService.Level.INFO, "Aether Studio",
+                        "Replay Buffer ON (" + instantReplaySeconds + "s @ " + activeFps + "fps)", 2500L);
+                }
             } catch (IOException e) {
                 buffering = false;
                 state = LifecycleState.FAILED;
@@ -478,11 +498,6 @@ public final class ReplaySession {
 
     public void stopBuffer() {
         finish(true, true);
-    }
-
-    public void toggleBuffer(Minecraft mc) {
-        if (isBuffering()) stopBuffer();
-        else startBuffer(mc);
     }
 
     public void saveInstantClip(Minecraft mc) {
