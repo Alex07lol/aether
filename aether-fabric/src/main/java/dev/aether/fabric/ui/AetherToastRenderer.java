@@ -1,6 +1,8 @@
 package dev.aether.fabric.ui;
 
 import dev.aether.fabric.service.NotificationService;
+import dev.aether.fabric.studio.autoclip.AutoClipConfig;
+import dev.aether.fabric.studio.autoclip.PendingHighlightManager;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.Tessellator;
@@ -59,12 +61,14 @@ final class AetherToastRenderer {
     private AetherToastRenderer() {}
 
     static void render(ScaledResolution resolution) {
-        List<NotificationService.Entry> list = NotificationService.active();
-        if (list.isEmpty()) return;
-
         long now = System.currentTimeMillis();
+        PendingHighlightManager.HighlightEntry pendingHl = PendingHighlightManager.instance().activePending(now);
+        List<NotificationService.Entry> list = NotificationService.active();
+        if (list.isEmpty() && pendingHl == null) return;
+
         int screenW = resolution.getScaledWidth();
-        int y = resolution.getScaledHeight() - CARD_H - 12;
+        boolean topPos = AutoClipConfig.instance().notificationPosition == AutoClipConfig.NotificationPosition.TOP_RIGHT;
+        int y = topPos ? 10 : (resolution.getScaledHeight() - CARD_H - 12);
 
         GlStateManager.enableTexture2D();
         GlStateManager.enableBlend();
@@ -73,33 +77,50 @@ final class AetherToastRenderer {
 
         StudioArt.syncTheme();
         int ss = Math.min(6, Math.max(4, resolution.getScaleFactor() * 2));
+        if (pendingHl != null) {
+            AutoClipConfig cfg = AutoClipConfig.instance();
+            String saveKey = org.lwjgl.input.Keyboard.getKeyName(cfg.acceptKey);
+            String dropKey = org.lwjgl.input.Keyboard.getKeyName(cfg.rejectKey);
+            long remSec = Math.max(1L, (pendingHl.expiresEpochMs - now + 999L) / 1000L);
+            String title = "Highlight: " + pendingHl.primaryLabel();
+            String msg = "[" + saveKey + "] Save   [" + dropKey + "] Discard   (" + remSec + "s)";
+            NotificationService.Entry synthetic = new NotificationService.Entry(
+                NotificationService.Level.INFO, title, msg, pendingHl.createdEpochMs, pendingHl.expiresEpochMs + 1000L);
+            CachedToast toast = getOrBuild(synthetic, ss);
+            int x = screenW - toast.w - 10;
+            int drawY = topPos ? 10 : y;
+            drawToastQuad(toast, x, drawY, 0.96F);
+            y += topPos ? (CARD_H + 6) : -(CARD_H + 6);
+        }
         for (int i = list.size() - 1; i >= 0; i--) {
             NotificationService.Entry e = list.get(i);
             CachedToast toast = getOrBuild(e, ss);
             float alpha = computeAlpha(e, now);
             int x = screenW - toast.w - 10;
-
-            GlStateManager.color(1.0F, 1.0F, 1.0F, alpha);
-            GlStateManager.bindTexture(toast.tex.getGlTextureId());
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, 0x812F);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, 0x812F);
-
-            Tessellator tess = Tessellator.getInstance();
-            WorldRenderer wr = tess.getWorldRenderer();
-            wr.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
-            wr.pos(x, y + toast.h, 0).tex(0, 1).endVertex();
-            wr.pos(x + toast.w, y + toast.h, 0).tex(1, 1).endVertex();
-            wr.pos(x + toast.w, y, 0).tex(1, 0).endVertex();
-            wr.pos(x, y, 0).tex(0, 0).endVertex();
-            tess.draw();
-
-            y -= (CARD_H + 6);
+            drawToastQuad(toast, x, y, alpha);
+            y += topPos ? (CARD_H + 6) : -(CARD_H + 6);
         }
 
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.enableAlpha();
+    }
+
+    private static void drawToastQuad(CachedToast toast, int x, int y, float alpha) {
+        GlStateManager.color(1.0F, 1.0F, 1.0F, alpha);
+        GlStateManager.bindTexture(toast.tex.getGlTextureId());
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, 0x812F);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, 0x812F);
+
+        Tessellator tess = Tessellator.getInstance();
+        WorldRenderer wr = tess.getWorldRenderer();
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_TEX);
+        wr.pos(x, y + toast.h, 0).tex(0, 1).endVertex();
+        wr.pos(x + toast.w, y + toast.h, 0).tex(1, 1).endVertex();
+        wr.pos(x + toast.w, y, 0).tex(1, 0).endVertex();
+        wr.pos(x, y, 0).tex(0, 0).endVertex();
+        tess.draw();
     }
 
     private static float computeAlpha(NotificationService.Entry e, long now) {

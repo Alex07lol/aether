@@ -53,7 +53,7 @@ import static dev.aether.fabric.ui.StudioArt.*;
  */
 public final class GuiAetherStudio extends GuiScreen {
 
-    public enum View { LIBRARY, EDITOR, QUEUE }
+    public enum View { LIBRARY, EDITOR, AUTOCLIP, BLUR, QUEUE }
     private enum InspectorTab { CAMERA, CAST, AUDIO, EXPORT }
 
     private static final int W = 1040;
@@ -97,6 +97,8 @@ public final class GuiAetherStudio extends GuiScreen {
     private boolean exportSelectedOnly = true;
     private TimelineProject timeline = new TimelineProject("Studio Project");
     private final FreeCamController freeCam = new FreeCamController();
+    private final StudioAutoClipPanel autoClipPanel = new StudioAutoClipPanel();
+    private final StudioBlurPanel blurPanel = new StudioBlurPanel();
     private int exportTracks = 1;
     private int blendFrames = 1;
     private String nextDesktop = dev.aether.fabric.studio.audio.RecordingAudio.defaultOutput(), nextMic;
@@ -277,6 +279,11 @@ public final class GuiAetherStudio extends GuiScreen {
         for (RenderQueueManager.Job j : RenderQueueManager.instance().jobs()) {
             h = 31 * h + j.status.ordinal() * 101 + Math.round(j.progress * 100);
         }
+        if (activeView == View.AUTOCLIP) {
+            h = 31 * h + autoClipPanel.stateHash();
+        } else if (activeView == View.BLUR) {
+            h = 31 * h + blurPanel.stateHash(mc != null ? mc.mcDataDir : null);
+        }
         h = 31 * h + (renamingFileName != null ? renamingFileName.hashCode() + renameBuffer.hashCode() : 0);
         h = 31 * h + (hoverX / 16) * 31 + (hoverY / 16);
         return h;
@@ -310,6 +317,12 @@ public final class GuiAetherStudio extends GuiScreen {
             drawLibrary(g);
         } else if (activeView == View.EDITOR) {
             drawEditorChrome(g);
+        } else if (activeView == View.AUTOCLIP) {
+            vpW = 0; vpH = 0;
+            autoClipPanel.draw(g, mc != null ? mc.mcDataDir : null, TOP_H, W, H, hoverX, hoverY);
+        } else if (activeView == View.BLUR) {
+            vpW = 0; vpH = 0;
+            blurPanel.draw(g, mc != null ? mc.mcDataDir : null, TOP_H, W, H, hoverX, hoverY);
         } else {
             vpW = 0; vpH = 0;
             drawQueue(g);
@@ -328,11 +341,13 @@ public final class GuiAetherStudio extends GuiScreen {
         g.setColor(new Color(C_TEXT, true));
         g.drawString("AETHER STUDIO", 20, 29);
 
-        // View tabs
-        int tx = 172;
-        drawNavTab(g, tx, 10, 74, 26, "Library", activeView == View.LIBRARY);
-        drawNavTab(g, tx + 80, 10, 70, 26, "Editor", activeView == View.EDITOR);
-        drawNavTab(g, tx + 156, 10, 104, 26, "Render Queue", activeView == View.QUEUE);
+        // View tabs (compact dynamic layout preventing any overlap)
+        int tx = 166;
+        drawNavTab(g, tx, 10, 58, 26, "Library", activeView == View.LIBRARY);
+        drawNavTab(g, tx + 62, 10, 52, 26, "Editor", activeView == View.EDITOR);
+        drawNavTab(g, tx + 118, 10, 68, 26, "AutoClip", activeView == View.AUTOCLIP);
+        drawNavTab(g, tx + 190, 10, 48, 26, "Blur", activeView == View.BLUR);
+        drawNavTab(g, tx + 242, 10, 94, 26, "Render Queue", activeView == View.QUEUE);
 
         // Right-aligned dynamic controls (never overlapping)
         int rx = W - 16;
@@ -343,28 +358,28 @@ public final class GuiAetherStudio extends GuiScreen {
         drawRound(g, rx, 10, 26, 26, 6, closeHov ? C_ACCENT : C_BORDER, 1F);
         drawCloseIcon(g, rx + 13, 23, C_TEXT_SEC);
 
-        rx -= 84;
-        boolean expHov = hitLogical(rx, 10, 76, 26);
-        pill(g, rx, 10, 76, 26, 6, "Exports", F_SMALL, expHov ? C_CARD_HOVER : C_CARD, C_BORDER, C_TEXT_SEC);
+        rx -= 78;
+        boolean expHov = hitLogical(rx, 10, 72, 26);
+        pill(g, rx, 10, 72, 26, 6, "Exports", F_SMALL, expHov ? C_CARD_HOVER : C_CARD, C_BORDER, C_TEXT_SEC);
 
         ReplaySession session = ReplaySession.instance();
-        rx -= 98;
+        rx -= 90;
         boolean rec = session.isRecording();
-        pill(g, rx, 10, 90, 26, 6, session.state() == ReplaySession.LifecycleState.FINALIZING ? "Saving..." : rec ? "Stop Rec" : "Start Rec", F_TITLE,
+        pill(g, rx, 10, 84, 26, 6, session.state() == ReplaySession.LifecycleState.FINALIZING ? "Saving..." : rec ? "Stop Rec" : "Start Rec", F_TITLE,
             rec ? C_ERROR : C_ACCENT, rec ? C_ERROR : C_ACCENT, C_TEXT);
 
         boolean buf = session.isBuffering();
-        rx -= 92;
-        boolean bufHov = hitLogical(rx, 10, 84, 26);
-        pill(g, rx, 10, 84, 26, 6, buf ? "Replay ON" : "Replay Off", F_SMALL,
+        rx -= 86;
+        boolean bufHov = hitLogical(rx, 10, 80, 26);
+        pill(g, rx, 10, 80, 26, 6, buf ? "Replay ON" : "Replay Off", F_SMALL,
             buf ? 0xFF1F3B2C : (bufHov ? C_CARD_HOVER : C_CARD),
             buf ? C_SUCCESS : C_BORDER,
             buf ? C_SUCCESS : C_TEXT_SEC);
 
-        rx -= 82;
-        boolean saveHov = hitLogical(rx, 10, 74, 26);
+        rx -= 74;
+        boolean saveHov = hitLogical(rx, 10, 68, 26);
         boolean canSave = buf || rec;
-        pill(g, rx, 10, 74, 26, 6, "Save " + session.instantReplaySeconds() + "s", F_SMALL,
+        pill(g, rx, 10, 68, 26, 6, "Save " + session.instantReplaySeconds() + "s", F_SMALL,
             canSave ? (saveHov ? C_CARD_HOVER : C_CARD) : C_SIDEBAR,
             canSave ? (saveHov ? C_ACCENT : C_BORDER) : C_BORDER,
             canSave ? C_TEXT : C_TEXT_MUTED);
@@ -375,9 +390,9 @@ public final class GuiAetherStudio extends GuiScreen {
             : StudioExporter.instance().isExporting() ? "Exporting..." : encoderSummary;
         g.setFont(F_SMALL);
         FontMetrics fm = g.getFontMetrics();
-        int sw = Math.min(150, fm.stringWidth(status) + 20);
-        rx -= (sw + 10);
-        if (rx > tx + 270) {
+        int sw = Math.min(136, fm.stringWidth(status) + 18);
+        rx -= (sw + 8);
+        if (rx > tx + 342) {
             pill(g, rx, 11, sw, 24, 12, ellipsize(fm, status, sw - 14), F_SMALL,
                 C_SIDEBAR, C_BORDER, rec ? C_ERROR : (buf ? C_SUCCESS : C_TEXT_MUTED));
         }
@@ -676,6 +691,11 @@ public final class GuiAetherStudio extends GuiScreen {
                     : "Export MP4");
             pill(g, x, btnY, w, 28, 7, expLabel, F_TITLE,
                 exp ? C_ERROR : C_ACCENT, exp ? C_ERROR : C_ACCENT, C_TEXT);
+            if (ReplayPlayer.instance().loadedFile() != null) {
+                boolean bhov = hitLogical(x, btnY + 34, w, 26);
+                pill(g, x, btnY + 34, w, 26, 7, "Open in Tekno's Blur", F_SMALL,
+                    bhov ? C_CARD_HOVER : C_CARD, bhov ? C_ACCENT : C_BORDER, C_TEXT_SEC);
+            }
         }
     }
 
@@ -938,17 +958,19 @@ public final class GuiAetherStudio extends GuiScreen {
 
         // Top nav
         if (py >= 0 && py <= TOP_H) {
-            if (inBox(px, py, 172, 10, 74, 26)) { activeView = View.LIBRARY; dirty(); return; }
-            if (inBox(px, py, 252, 10, 70, 26)) { activeView = View.EDITOR; dirty(); return; }
-            if (inBox(px, py, 328, 10, 104, 26)) { activeView = View.QUEUE; dirty(); return; }
+            if (inBox(px, py, 166, 10, 58, 26)) { activeView = View.LIBRARY; dirty(); return; }
+            if (inBox(px, py, 228, 10, 52, 26)) { activeView = View.EDITOR; dirty(); return; }
+            if (inBox(px, py, 284, 10, 68, 26)) { activeView = View.AUTOCLIP; dirty(); return; }
+            if (inBox(px, py, 356, 10, 48, 26)) { activeView = View.BLUR; dirty(); return; }
+            if (inBox(px, py, 408, 10, 94, 26)) { activeView = View.QUEUE; dirty(); return; }
             int closeX = W - 44;
-            int expX = closeX - 84;
-            int recX = expX - 98;
-            int bufX = recX - 92;
-            int saveX = bufX - 82;
+            int expX = closeX - 78;
+            int recX = expX - 90;
+            int bufX = recX - 86;
+            int saveX = bufX - 74;
             if (inBox(px, py, closeX, 10, 26, 26)) { mc.displayGuiScreen(parent); return; }
-            if (inBox(px, py, expX, 10, 76, 26)) { openFolder(StudioExporter.exportsDir(mc != null ? mc.mcDataDir : null)); return; }
-            if (inBox(px, py, recX, 10, 90, 26)) {
+            if (inBox(px, py, expX, 10, 72, 26)) { openFolder(StudioExporter.exportsDir(mc != null ? mc.mcDataDir : null)); return; }
+            if (inBox(px, py, recX, 10, 84, 26)) {
                 if (ReplaySession.instance().isRecording()) ReplaySession.instance().stop();
                 else if (ReplaySession.instance().state() != ReplaySession.LifecycleState.FINALIZING) {
                     ReplaySession.instance().start(mc, nextDesktop, nextMic);
@@ -957,7 +979,7 @@ public final class GuiAetherStudio extends GuiScreen {
                 dirty();
                 return;
             }
-            if (inBox(px, py, bufX, 10, 84, 26)) {
+            if (inBox(px, py, bufX, 10, 80, 26)) {
                 if (ReplaySession.instance().state() == ReplaySession.LifecycleState.FINALIZING) return;
             ReplaySession.instance().toggleBuffer(mc);
                 dev.aether.module.AbstractModule mod = dev.aether.module.AbstractModule.getModule(
@@ -968,11 +990,23 @@ public final class GuiAetherStudio extends GuiScreen {
                 dirty();
                 return;
             }
-            if (inBox(px, py, saveX, 10, 74, 26)) {
+            if (inBox(px, py, saveX, 10, 68, 26)) {
                 ReplaySession.instance().saveInstantClip(mc);
                 dirty();
                 return;
             }
+            return;
+        }
+
+        if (activeView == View.AUTOCLIP) {
+            String nav = autoClipPanel.handleClick(px, py, mouseButton, mc != null ? mc.mcDataDir : null, TOP_H, W, H);
+            if ("BLUR".equals(nav)) activeView = View.BLUR;
+            dirty();
+            return;
+        }
+        if (activeView == View.BLUR) {
+            blurPanel.handleClick(px, py, mouseButton, mc != null ? mc.mcDataDir : null);
+            dirty();
             return;
         }
 
@@ -1227,6 +1261,18 @@ public final class GuiAetherStudio extends GuiScreen {
                             job, ReplayPlayer.instance().durationMs());
                         activeView = View.QUEUE;
                     }
+                } else if (inBox(px, py, x, btnY + 34, w, 26) && ReplayPlayer.instance().loadedFile() != null) {
+                    File src = ReplayPlayer.instance().loadedFile();
+                    File gd = mc != null ? mc.mcDataDir : null;
+                    File mp4 = ReplaySession.mp4FileFor(src);
+                    File target = (mp4 != null && mp4.isFile()) ? mp4 : ReplaySession.videoFileFor(src);
+                    if (target != null && target.isFile()) {
+                        String cfgName = dev.aether.fabric.studio.autoclip.AutoClipConfig.instance().blurConfigName;
+                        if (cfgName != null && !cfgName.isEmpty()) {
+                            dev.aether.fabric.studio.blur.BlurRuntimeManager.instance().enqueueWithConfigName(gd, target, cfgName);
+                        }
+                    }
+                    activeView = View.BLUR;
                 }
             }
         }
@@ -1400,6 +1446,9 @@ public final class GuiAetherStudio extends GuiScreen {
         if (activeView == View.LIBRARY) {
             libraryScroll = Math.max(0, libraryScroll + (wheel < 0 ? 48 : -48));
             dirty();
+        } else if (activeView == View.BLUR) {
+            blurPanel.handleWheel(wheel);
+            dirty();
         } else if (activeView == View.EDITOR) {
             int py = (int) ((height - Mouse.getEventY() * height / Math.max(1, mc.displayHeight) - 1 - top) / scale);
             if (py >= H - TIMELINE_H) {
@@ -1419,6 +1468,14 @@ public final class GuiAetherStudio extends GuiScreen {
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) {
+        if (activeView == View.AUTOCLIP && autoClipPanel.handleKey(keyCode)) {
+            dirty();
+            return;
+        }
+        if (activeView == View.BLUR && blurPanel.handleKey(typedChar, keyCode, mc != null ? mc.mcDataDir : null)) {
+            dirty();
+            return;
+        }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             mc.displayGuiScreen(parent);
             return;

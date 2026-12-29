@@ -18,7 +18,7 @@ public final class NotificationService {
         public final long createdMs;
         public final long expiresMs;
 
-        Entry(Level level, String title, String message, long createdMs, long expiresMs) {
+        public Entry(Level level, String title, String message, long createdMs, long expiresMs) {
             this.level = level;
             this.title = title;
             this.message = message;

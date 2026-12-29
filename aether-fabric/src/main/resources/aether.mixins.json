@@ -50,6 +50,7 @@
     "MainMenuMixin",
     "MathHelperMixin",
     "MinecraftMixin",
+    "NetHandlerPlayClientMixin",
     "MinecraftSessionAccessor",
     "ModelManagerMixin",
     "MouseHelperMixin",

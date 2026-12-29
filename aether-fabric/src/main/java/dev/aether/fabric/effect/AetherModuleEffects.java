@@ -6,6 +6,9 @@ import dev.aether.fabric.service.CombatSessionTracker;
 import dev.aether.fabric.service.NotificationService;
 import dev.aether.fabric.studio.ReplayPlayer;
 import dev.aether.fabric.studio.ReplaySession;
+import dev.aether.fabric.studio.autoclip.AutoClipService;
+import dev.aether.fabric.studio.autoclip.CombatTracker;
+import dev.aether.fabric.studio.blur.BlurRuntimeManager;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.FullbrightModule;
 import dev.aether.module.impl.hud.HealthDurabilityAlertsModule;
@@ -43,6 +46,8 @@ public final class AetherModuleEffects {
         applySprint(mc, allowMovement);
         applyRawInput(mc, allowMovement);
         HitEffects.tick(mc);
+        AutoClipService.instance().onClientTick(mc, allowMovement);
+        BlurRuntimeManager.instance().tickDeferred(mc.mcDataDir);
         FreelookState.sync(mc, allowMovement);
         SnaplookState.sync(mc, allowMovement);
         trackPlayerTelemetry(mc);
@@ -97,12 +102,24 @@ public final class AetherModuleEffects {
         if (hurt > lastHurtTime) {
             CombatSessionTracker.recordSelfDamaged();
             DamageOverlayState.trigger();
+            net.minecraft.entity.EntityLivingBase lastAttacker = mc.thePlayer.getLastAttacker();
+            if (lastAttacker instanceof net.minecraft.entity.player.EntityPlayer) {
+                AutoClipService.instance().onSelfDamaged(
+                    CombatTracker.DamageKind.PLAYER_ATTACK, lastAttacker.getEntityId(), lastAttacker.getName());
+            } else if (mc.thePlayer.isBurning()) {
+                AutoClipService.instance().onSelfDamaged(CombatTracker.DamageKind.FIRE, null, null);
+            } else if (mc.thePlayer.fallDistance > 3.0F) {
+                AutoClipService.instance().onSelfDamaged(CombatTracker.DamageKind.FALL, null, null);
+            } else {
+                AutoClipService.instance().onSelfDamaged(CombatTracker.DamageKind.AMBIGUOUS, null, null);
+            }
         }
         lastHurtTime = hurt;
 
         boolean dead = mc.thePlayer.getHealth() <= 0.0F;
         if (dead && !wasDead) {
             CombatSessionTracker.recordDeath();
+            AutoClipService.instance().onLocalDeath();
             wasDead = true;
         } else if (!dead) {
             wasDead = false;

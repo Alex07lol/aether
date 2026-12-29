@@ -199,6 +199,8 @@ public final class AetherFabricClient implements ClientModInitializer {
 
         // Motion blur is off on a fresh install; a saved preference still overrides this.
         dev.aether.fabric.font.AetherFontManager.discover(Minecraft.getMinecraft().mcDataDir);
+        dev.aether.fabric.studio.autoclip.AutoClipService.instance().init(Minecraft.getMinecraft().mcDataDir);
+        dev.aether.fabric.studio.blur.BlurRuntimeManager.instance().probeAsync(Minecraft.getMinecraft().mcDataDir);
         dev.aether.fabric.config.FabricModuleConfig.load(Minecraft.getMinecraft().mcDataDir);
         dev.aether.fabric.graphics.VideoProfile.load(Minecraft.getMinecraft().mcDataDir);
         dev.aether.fabric.graphics.TerrainDetails.register();

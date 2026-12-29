@@ -149,6 +149,10 @@ public final class ReplaySession {
         return INSTANCE;
     }
 
+    public File bufferDirectory() {
+        return bufferDir;
+    }
+
     public boolean isRecording() {
         synchronized (lock) {
             return recording;
