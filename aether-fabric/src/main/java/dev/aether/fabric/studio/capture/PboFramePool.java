@@ -17,7 +17,8 @@ import java.util.Deque;
  */
 public final class PboFramePool {
 
-    private static final int PBO_COUNT = 3;
+    private static final int PBO_COUNT = 4;
+    private static final int GL_BGRA = 0x80E1;
 
     private final long maxPoolBytes;
     private final Deque<byte[]> freeBuffers = new ArrayDeque<byte[]>();
@@ -61,13 +62,19 @@ public final class PboFramePool {
         }
     }
 
+    public byte[] captureBoundFramebuffer(int width, int height) {
+        return captureBoundFramebuffer(width, height, false);
+    }
+
     /**
-     * Reads RGB24 pixels from the currently bound framebuffer without stalling on a busy PBO.
+     * Reads pixels (BGRA 4-byte aligned when {@code bgra} is true, RGB24 otherwise) from the
+     * currently bound framebuffer without stalling on a busy PBO.
      * Returns {@code null} on the first PBO warmup frames while the pipeline primes.
      */
-    public byte[] captureBoundFramebuffer(int width, int height) {
+    public byte[] captureBoundFramebuffer(int width, int height, boolean bgra) {
         captureDropped = false;
-        long bytes = (long) width * height * 3L;
+        int bpp = bgra ? 4 : 3;
+        long bytes = (long) width * height * (long) bpp;
         if (width <= 0 || height <= 0 || bytes > Integer.MAX_VALUE) return null;
         int needed = (int) bytes;
 
@@ -77,7 +84,7 @@ public final class PboFramePool {
             captureWidth = width;
             captureHeight = height;
         }
-        if (!pboSupported) return captureSync(width, height, needed);
+        if (!pboSupported) return captureSync(width, height, needed, bgra);
 
         byte[] completed = null;
         int oldest = slots.oldest();
@@ -110,9 +117,9 @@ public final class PboFramePool {
         int prevPack = GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT);
         int prevBuffer = GL11.glGetInteger(0x88ED /* GL_PIXEL_PACK_BUFFER_BINDING */);
         try {
-            GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+            GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, bgra ? 4 : 1);
             GL15.glBindBuffer(0x88EB /* GL_PIXEL_PACK_BUFFER */, pboIds[cur]);
-            GL11.glReadPixels(0, 0, width, height, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, 0L);
+            GL11.glReadPixels(0, 0, width, height, bgra ? GL_BGRA : GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, 0L);
             fences[cur] = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             if (fences[cur] == null) throw new IllegalStateException("PBO fence unavailable");
             slots.submit(cur);
@@ -153,7 +160,7 @@ public final class PboFramePool {
         }
     }
 
-    private byte[] captureSync(int width, int height, int needed) {
+    private byte[] captureSync(int width, int height, int needed, boolean bgra) {
         if (directScratch == null || directScratch.capacity() < needed) {
             directScratch = BufferUtils.createByteBuffer(needed);
         }
@@ -163,8 +170,8 @@ public final class PboFramePool {
         int previous = packBuffers ? GL11.glGetInteger(0x88ED) : 0;
         try {
             if (packBuffers) GL15.glBindBuffer(0x88EB, 0);
-            GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-            GL11.glReadPixels(0, 0, width, height, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, directScratch);
+            GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, bgra ? 4 : 1);
+            GL11.glReadPixels(0, 0, width, height, bgra ? GL_BGRA : GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, directScratch);
         } finally {
             GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, prevPack);
             if (packBuffers) GL15.glBindBuffer(0x88EB, previous);

@@ -70,7 +70,8 @@ public final class ReplaySession {
     private boolean shuttingDown;
     private long startMs;
     private long framesRecorded;
-    private long bytesWritten;
+    private volatile long bytesWritten;
+    private boolean hwFlippedVideo;
     private File activeFile;
     private File activeVideoFile;
     private File activeMp4File;
@@ -127,11 +128,13 @@ public final class ReplaySession {
         final int w;
         final int h;
         final byte[] rgb;
-        RawVideoFrame(long timeMs, int w, int h, byte[] rgb) {
+        final int repeatCount;
+        RawVideoFrame(long timeMs, int w, int h, byte[] rgb, int repeatCount) {
             this.timeMs = timeMs;
             this.w = w;
             this.h = h;
             this.rgb = rgb;
+            this.repeatCount = Math.max(1, repeatCount);
         }
     }
 
@@ -330,25 +333,21 @@ public final class ReplaySession {
 
                 String ffmpeg = StudioExporter.findFfmpeg(gameDir);
                 if (ffmpeg != null) {
+                    hwFlippedVideo = supportsFboBlit();
                     EncoderRegistry.EncoderInfo enc = EncoderRegistry.preferredH264(ffmpeg);
                     List<String> cmd = new ArrayList<String>();
                     cmd.add(ffmpeg);
                     cmd.add("-y");
                     cmd.add("-loglevel"); cmd.add("error");
                     cmd.add("-f"); cmd.add("rawvideo");
-                    cmd.add("-pix_fmt"); cmd.add("rgb24");
+                    cmd.add("-pix_fmt"); cmd.add("bgra");
                     cmd.add("-s"); cmd.add(activeCapW + "x" + activeCapH);
                     cmd.add("-r"); cmd.add(Integer.toString(activeFps));
                     cmd.add("-i"); cmd.add("-");
-                    cmd.add("-vf"); cmd.add("vflip");
-                    cmd.add("-c:v"); cmd.add(enc.id);
-                    if ("libx264".equals(enc.id)) {
-                        cmd.add("-preset"); cmd.add("ultrafast");
-                        cmd.add("-crf"); cmd.add("16");
-                    } else if (enc.id.contains("nvenc")) {
-                        cmd.add("-preset"); cmd.add("p4");
-                        cmd.add("-cq"); cmd.add("18");
+                    if (!hwFlippedVideo) {
+                        cmd.add("-vf"); cmd.add("vflip");
                     }
+                    appendLiveEncoderFlags(cmd, enc.id, 16, 18);
                     cmd.add("-pix_fmt"); cmd.add("yuv420p");
                     cmd.add("-movflags"); cmd.add("+faststart");
                     cmd.add(activeMp4File.getAbsolutePath());
@@ -356,7 +355,7 @@ public final class ReplaySession {
                     pb.redirectErrorStream(true);
                     ffmpegProcess = pb.start();
                     StudioExporter.drainAsync(ffmpegProcess);
-                    ffmpegStdin = new BufferedOutputStream(ffmpegProcess.getOutputStream(), 2 * 1024 * 1024);
+                    ffmpegStdin = new BufferedOutputStream(ffmpegProcess.getOutputStream(), 4 * 1024 * 1024);
                     usingFfmpeg = true;
                 } else {
                     videoOut = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(activeVideoFile), 65536));
@@ -425,25 +424,21 @@ public final class ReplaySession {
             try {
                 String ffmpeg = StudioExporter.findFfmpeg(gameDir);
                 if (ffmpeg != null) {
+                    hwFlippedVideo = supportsFboBlit();
                     EncoderRegistry.EncoderInfo enc = EncoderRegistry.preferredH264(ffmpeg);
                     List<String> cmd = new ArrayList<String>();
                     cmd.add(ffmpeg);
                     cmd.add("-y");
                     cmd.add("-loglevel"); cmd.add("error");
                     cmd.add("-f"); cmd.add("rawvideo");
-                    cmd.add("-pix_fmt"); cmd.add("rgb24");
+                    cmd.add("-pix_fmt"); cmd.add("bgra");
                     cmd.add("-s"); cmd.add(activeCapW + "x" + activeCapH);
                     cmd.add("-r"); cmd.add(Integer.toString(activeFps));
                     cmd.add("-i"); cmd.add("-");
-                    cmd.add("-vf"); cmd.add("vflip");
-                    cmd.add("-c:v"); cmd.add(enc.id);
-                    if ("libx264".equals(enc.id)) {
-                        cmd.add("-preset"); cmd.add("ultrafast");
-                        cmd.add("-crf"); cmd.add("18");
-                    } else if (enc.id.contains("nvenc")) {
-                        cmd.add("-preset"); cmd.add("p4");
-                        cmd.add("-cq"); cmd.add("19");
+                    if (!hwFlippedVideo) {
+                        cmd.add("-vf"); cmd.add("vflip");
                     }
+                    appendLiveEncoderFlags(cmd, enc.id, 18, 19);
                     cmd.add("-pix_fmt"); cmd.add("yuv420p");
                     cmd.add("-g"); cmd.add(Integer.toString(activeFps * 2));
                     cmd.add("-force_key_frames"); cmd.add("expr:gte(t,n_forced*2)");
@@ -456,7 +451,7 @@ public final class ReplaySession {
                     pb.redirectErrorStream(true);
                     ffmpegProcess = pb.start();
                     StudioExporter.drainAsync(ffmpegProcess);
-                    ffmpegStdin = new BufferedOutputStream(ffmpegProcess.getOutputStream(), 2 * 1024 * 1024);
+                    ffmpegStdin = new BufferedOutputStream(ffmpegProcess.getOutputStream(), 4 * 1024 * 1024);
                     usingFfmpeg = true;
                 }
                 buffering = true;
@@ -696,9 +691,11 @@ public final class ReplaySession {
 
         byte[] rgb = null;
         try {
-            if (capW == srcW && capH == srcH) {
+            boolean bgra = usingFfmpeg;
+            boolean flipOnGpu = bgra && hwFlippedVideo;
+            if (!flipOnGpu && capW == srcW && capH == srcH) {
                 main.bindFramebuffer(false);
-                rgb = framePool.captureBoundFramebuffer(capW, capH);
+                rgb = framePool.captureBoundFramebuffer(capW, capH, bgra);
             } else {
                 if (captureFbo == null || captureFboW != capW || captureFboH != capH) {
                     if (captureFbo != null) captureFbo.deleteFramebuffer();
@@ -708,10 +705,13 @@ public final class ReplaySession {
                 }
                 GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.framebufferObject);
                 GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, captureFbo.framebufferObject);
-                GL30.glBlitFramebuffer(0, 0, srcW, srcH, 0, 0, capW, capH,
-                    GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
+                int sy0 = flipOnGpu ? srcH : 0;
+                int sy1 = flipOnGpu ? 0 : srcH;
+                int filter = (capW == srcW && capH == srcH) ? GL11.GL_NEAREST : GL11.GL_LINEAR;
+                GL30.glBlitFramebuffer(0, sy0, srcW, sy1, 0, 0, capW, capH,
+                    GL11.GL_COLOR_BUFFER_BIT, filter);
                 captureFbo.bindFramebuffer(false);
-                rgb = framePool.captureBoundFramebuffer(capW, capH);
+                rgb = framePool.captureBoundFramebuffer(capW, capH, bgra);
                 main.bindFramebuffer(false);
             }
         } catch (Throwable ignored) {
@@ -725,22 +725,13 @@ public final class ReplaySession {
             return;
         }
         long ts = System.currentTimeMillis() - startMs;
-        int count = Math.min(due, videoQueue.remainingCapacity());
-        // Keep the original readback private until all duplicates have been copied.
-        // The encoder can release any published buffer immediately.
-        for (int i = 1; i < count; i++) {
-            byte[] duplicate = framePool.acquire(rgb.length);
-            System.arraycopy(rgb, 0, duplicate, 0, rgb.length);
-            if (!videoQueue.offer(new RawVideoFrame(ts, capW, capH, duplicate))) {
-                framePool.release(duplicate);
-                framePacer.recordDrop();
-            }
-        }
-        if (count == 0 || !videoQueue.offer(new RawVideoFrame(ts, capW, capH, rgb))) {
+        int repeats = usingFfmpeg ? Math.min(4, due) : 1;
+        if (!videoQueue.offer(new RawVideoFrame(ts, capW, capH, rgb, repeats))) {
             framePool.release(rgb);
-            if (count > 0) framePacer.recordDrop();
+            for (int i = 0; i < due; i++) framePacer.recordDrop();
+        } else {
+            for (int i = repeats; i < due; i++) framePacer.recordDrop();
         }
-        for (int i = count; i < due; i++) framePacer.recordDrop();
     }
 
     public LifecycleState state() { return state; }
@@ -876,7 +867,7 @@ public final class ReplaySession {
             try {
                 fileOut.writeInt(rec.payload.length);
                 fileOut.write(rec.payload);
-                synchronized (lock) { bytesWritten += 4L + rec.payload.length; }
+                bytesWritten += 4L + rec.payload.length;
             } catch (IOException e) {
                 writeFailed = true;
                 break;
@@ -897,9 +888,11 @@ public final class ReplaySession {
                 OutputStream out = ffmpegStdin;
                 if (out != null) {
                     try {
-                        out.write(raw.rgb);
-                        encodedFrames++;
-                        synchronized (lock) { bytesWritten += raw.rgb.length; }
+                        for (int r = 0; r < raw.repeatCount; r++) {
+                            out.write(raw.rgb);
+                            encodedFrames++;
+                            bytesWritten += raw.rgb.length;
+                        }
                     } catch (IOException ignored) {
                         writeFailed = true;
                         ffmpegStdin = null;
@@ -950,6 +943,39 @@ public final class ReplaySession {
             } catch (IOException ignored) {
                 writeFailed = true;
             }
+        }
+    }
+
+    private static boolean supportsFboBlit() {
+        try {
+            return org.lwjgl.opengl.GLContext.getCapabilities().OpenGL30;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void appendLiveEncoderFlags(List<String> cmd, String encId, int x264Crf, int hwCq) {
+        cmd.add("-c:v"); cmd.add(encId);
+        if ("libx264".equals(encId)) {
+            cmd.add("-preset"); cmd.add("ultrafast");
+            cmd.add("-tune"); cmd.add("zerolatency");
+            cmd.add("-crf"); cmd.add(Integer.toString(x264Crf));
+            cmd.add("-threads"); cmd.add("0");
+        } else if (encId.contains("nvenc")) {
+            cmd.add("-preset"); cmd.add("p2");
+            cmd.add("-rc"); cmd.add("vbr");
+            cmd.add("-cq"); cmd.add(Integer.toString(hwCq));
+            cmd.add("-bf"); cmd.add("0");
+        } else if (encId.contains("amf")) {
+            cmd.add("-quality"); cmd.add("speed");
+            cmd.add("-rc"); cmd.add("cqp");
+            cmd.add("-qp_i"); cmd.add(Integer.toString(hwCq));
+            cmd.add("-qp_p"); cmd.add(Integer.toString(hwCq));
+            cmd.add("-bf"); cmd.add("0");
+        } else if (encId.contains("qsv")) {
+            cmd.add("-preset"); cmd.add("veryfast");
+            cmd.add("-global_quality"); cmd.add(Integer.toString(hwCq));
+            cmd.add("-bf"); cmd.add("0");
         }
     }
 
