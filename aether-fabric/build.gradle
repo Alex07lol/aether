@@ -22,6 +22,8 @@ loom {
             // Astatine reaches Vulkan through the FFM API and its own native library.
             vmArgs '--enable-native-access=ALL-UNNAMED',
                    '-XX:+UseZGC',
+                   '-XX:+UseCompactObjectHeaders',
+                   '-XX:+UseStringDeduplication',
                    '-XX:+UnlockExperimentalVMOptions',
                    '-XX:+DisableExplicitGC',
                    '--add-opens', 'java.base/java.nio=ALL-UNNAMED',

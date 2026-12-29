@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -29,11 +28,7 @@ public final class StudioThumbs {
     private static final Map<String, BufferedImage> CACHE = new ConcurrentHashMap<String, BufferedImage>();
     private static final Set<String> IN_FLIGHT = Collections.synchronizedSet(new HashSet<String>());
     private static final AtomicInteger VERSION = new AtomicInteger();
-    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "Aether-Studio-Thumbs");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService WORKER = dev.aether.fabric.util.AetherExecutors.io();
 
     private StudioThumbs() {}
 

@@ -860,6 +860,8 @@ fn launch_game(
         .arg(format!("-Xmx{}M", settings.heap_mb))
         .args([
             "-XX:+UseZGC",
+            "-XX:+UseCompactObjectHeaders",
+            "-XX:+UseStringDeduplication",
             "-XX:+UnlockExperimentalVMOptions",
             "-XX:+ParallelRefProcEnabled",
             "-XX:+DisableExplicitGC",

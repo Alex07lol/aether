@@ -104,7 +104,8 @@ public final class GuiAetherStudio extends GuiScreen {
 
     private void scanInputs() {
         java.util.concurrent.CompletableFuture.supplyAsync(
-                dev.aether.fabric.studio.audio.AudioTrackManager::listCaptureDevices)
+                dev.aether.fabric.studio.audio.AudioTrackManager::listCaptureDevices,
+                dev.aether.fabric.util.AetherExecutors.io())
                 .thenAccept(names -> inputs = names);
     }
 
