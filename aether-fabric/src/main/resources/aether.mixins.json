@@ -4,6 +4,13 @@
   "compatibilityLevel": "JAVA_8",
   "minVersion": "0.7.11",
   "client": [
+    "WindowResize",
+    "TreeQualityMixin",
+    "TerrainSortMixin",
+    "BlendMixin",
+    "MovingLightMixin",
+    "AmbientLightMixin",
+    "TerrainLightMixin",
     "ServerAddressMixin",
     "DirectConnectMixin",
     "HandshakeHostMixin",

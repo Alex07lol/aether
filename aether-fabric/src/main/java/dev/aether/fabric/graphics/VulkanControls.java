@@ -51,7 +51,7 @@ public final class VulkanControls {
     public static void frame(Minecraft mc) {
         if (AetherFabricClient.isGlRendering()) return;
         int percent = AdaptiveModule.worldPercent();
-        scale(percent == 100 ? 100 : WorldScale.safePercent(mc.displayWidth,mc.displayHeight,percent));
+        scale(VideoProfile.scale(percent,mc.displayWidth,mc.displayHeight));
     }
 
     static void resolve(Class<?> api) throws ReflectiveOperationException {

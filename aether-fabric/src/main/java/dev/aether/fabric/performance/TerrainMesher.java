@@ -25,7 +25,7 @@ public final class TerrainMesher {
 
     private TerrainMesher() {}
 
-    public static void invalidate() { generation++; }
+    public static void invalidate() { generation++; dev.aether.fabric.graphics.TerrainDetails.invalidate(); }
 
     private static final class Cache {
         int version = generation;

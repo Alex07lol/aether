@@ -1,5 +1,7 @@
 package dev.aether.fabric.mixin;
 
+import static dev.aether.fabric.graphics.VideoProfile.Option.*;
+
 import dev.aether.fabric.effect.ItemPhysics;
 import dev.aether.fabric.effect.ItemTweaks;
 import net.minecraft.block.Block;
@@ -83,5 +85,10 @@ public abstract class RenderEntityItemMixin {
     private static boolean aether$isBlock(EntityItem item) {
         ItemStack stack = item.getEntityItem();
         return stack != null && stack.getItem() != null && Block.getBlockFromItem(stack.getItem()) != null;
+    }
+
+    @Inject(method="m_03196414", at=@At("HEAD"), cancellable=true, require=1)
+    private void aether$singleCopy(ItemStack stack, CallbackInfoReturnable<Integer> result) {
+        if (ITEMS.get()==1) result.setReturnValue(1);
     }
 }

@@ -1,5 +1,8 @@
 package dev.aether.fabric.mixin;
 
+import static dev.aether.fabric.graphics.VideoProfile.Option.*;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
+
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.ui.AetherHud;
 import dev.aether.module.AbstractModule;
@@ -204,5 +207,16 @@ public abstract class GuiIngameMixin {
                 mc.fontRendererObj.drawStringWithShadow(line, 6, 5, 0xFFF0F2F5);
             }
         }
+    }
+
+    @Redirect(method="renderGameOverlay", at=@At(value="INVOKE",
+        target="Lnet/minecraft/client/Minecraft;isFancyGraphicsEnabled()Z"),require=1)
+    private boolean aether$vignette() {
+        return VIGNETTE.get()==0 ? net.minecraft.client.Minecraft.isFancyGraphicsEnabled() : VIGNETTE.get()>=2;
+    }
+
+    @ModifyVariable(method="renderVignette", at=@At("HEAD"), argsOnly=true,require=1)
+    private float aether$lightVignette(float brightness) {
+        return VIGNETTE.get()==2 ? 0.8f : brightness;
     }
 }

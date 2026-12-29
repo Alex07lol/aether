@@ -52,7 +52,7 @@ public final class CloudRenderer {
             + ticks * 0.029999999329447746D) / 12.0D;
         double cloudZ = (view.prevPosZ + (view.posZ - view.prevPosZ) * (double)partialTicks) / 12.0D
             + 0.33000001311302185D;
-        float cloudY = world.provider.getCloudHeight() - viewY + 0.33F;
+        float cloudY = world.provider.getCloudHeight() + dev.aether.fabric.graphics.VideoProfile.Option.HEIGHT.get() - viewY + 0.33F;
 
         int wrapX = MathHelper.floor_double(cloudX / 2048.0D);
         int wrapZ = MathHelper.floor_double(cloudZ / 2048.0D);

@@ -1976,7 +1976,7 @@ impl ModMenu {
             cape_page: 0,
             quick: false,
             aether_category: 0,
-            aether_sort: 0,
+            aether_sort: 4,
             aether_filter: 0,
             locker_only: false,
             locker_from_editor: false,
@@ -3530,8 +3530,9 @@ impl ModMenu {
             self.focus.and_then(|f| focusable.get(f).copied())
             && let Some(position) = self.visible.iter().position(|&v| v == i)
         {
-            let top = (position / self.columns.max(1)) as f32 * (CARD_H + GAP);
-            self.grid_scroll.reveal(top, top + CARD_H, self.grid_view);
+            let scale = self.grid_view / 422.;
+            let top = (position / self.columns.max(1)) as f32 * 217. * scale;
+            self.grid_scroll.reveal(top, top + 205. * scale, self.grid_view);
         }
         Outcome::default()
     }
@@ -3637,7 +3638,7 @@ impl ModMenu {
                 self.grid_scroll.reset();
             }
             Hit::AetherSort => {
-                self.aether_sort = (self.aether_sort + 1) % 4;
+                self.aether_sort = (self.aether_sort + 1) % 5;
                 self.grid_scroll.reset();
             }
             Hit::AetherFilter => {
@@ -7323,6 +7324,8 @@ mod tests {
 
         menu.open(Page::Mods);
         draw(&mut menu, &mods, &fixture);
+        assert_eq!(BUILTIN[menu.visible[0]].id, mako_mods::KEYSTROKES);
+        click(&mut menu, &mut mods, &fixture, Hit::AetherSort);
         let mut order = menu.visible.clone();
         assert!(
             order
@@ -7335,6 +7338,23 @@ mod tests {
         mods.toggle(mako_mods::FPS);
         click(&mut menu, &mut mods, &fixture, Hit::AetherSort);
         assert!(mods.active(BUILTIN[menu.visible[0]].id));
+    }
+
+    #[test]
+    fn favorites_only_shows_saved_cards_and_removal_does_not_toggle_them() {
+        let fixture = Fixture::new();
+        let mut mods = Mods::new(ModConfig::default(), None);
+        let mut menu = ModMenu::new();
+        menu.open(Page::Mods);
+        draw(&mut menu, &mods, &fixture);
+        let first = menu.visible[0];
+        let before = mods.config.enabled(BUILTIN[first].id);
+        click(&mut menu, &mut mods, &fixture, Hit::Favorite(first));
+        click(&mut menu, &mut mods, &fixture, Hit::CategoryTab(aether::CATEGORIES.len()));
+        assert_eq!(menu.visible, vec![first]);
+        click(&mut menu, &mut mods, &fixture, Hit::Favorite(first));
+        assert!(menu.visible.is_empty());
+        assert_eq!(mods.config.enabled(BUILTIN[first].id), before);
     }
 
     #[test]

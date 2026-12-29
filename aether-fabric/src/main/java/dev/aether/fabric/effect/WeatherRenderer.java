@@ -67,7 +67,7 @@ public final class WeatherRenderer {
         double camY = view.lastTickPosY + (view.posY - view.lastTickPosY) * (double)partialTicks;
         double camZ = view.lastTickPosZ + (view.posZ - view.lastTickPosZ) * (double)partialTicks;
         int cameraY = MathHelper.floor_double(camY);
-        int radius = mc.gameSettings.fancyGraphics ? 10 : 5;
+        int radius = dev.aether.fabric.graphics.VideoProfile.fancyRain(mc.gameSettings.fancyGraphics) ? 10 : 5;
         long refreshNanos = Math.max(50_000_000L, (long)refreshMs * 1_000_000L);
         ensureCache(world, centerX, centerY, centerZ, cameraY, radius, refreshNanos);
 

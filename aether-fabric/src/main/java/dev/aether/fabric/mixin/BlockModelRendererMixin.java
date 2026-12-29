@@ -80,4 +80,13 @@ public abstract class BlockModelRendererMixin {
         }
         renderer.addVertexData(data);
     }
+
+    @org.spongepowered.asm.mixin.injection.ModifyVariable(
+        method="renderModel(Lnet/minecraft/world/IBlockAccess;Lnet/minecraft/client/resources/model/IBakedModel;Lnet/minecraft/block/state/IBlockState;Lnet/minecraft/util/BlockPos;Lnet/minecraft/client/renderer/WorldRenderer;Z)Z",
+        at=@At("HEAD"),argsOnly=true,require=1)
+    private IBakedModel aether$grass(IBakedModel model,IBlockAccess world,IBakedModel original,
+                                     IBlockState state,BlockPos pos,WorldRenderer renderer,boolean check) {
+        return state.getBlock()==net.minecraft.init.Blocks.grass ?
+            dev.aether.fabric.graphics.TerrainDetails.model(model,world,pos) : model;
+    }
 }

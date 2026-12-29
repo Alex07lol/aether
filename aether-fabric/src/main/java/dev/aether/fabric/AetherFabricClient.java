@@ -199,6 +199,8 @@ public final class AetherFabricClient implements ClientModInitializer {
         // Motion blur is off on a fresh install; a saved preference still overrides this.
         dev.aether.fabric.font.AetherFontManager.discover(Minecraft.getMinecraft().mcDataDir);
         dev.aether.fabric.config.FabricModuleConfig.load(Minecraft.getMinecraft().mcDataDir);
+        dev.aether.fabric.graphics.VideoProfile.load(Minecraft.getMinecraft().mcDataDir);
+        dev.aether.fabric.graphics.TerrainDetails.register();
         syncSettings();
         System.out.println("[Aether] client initialised: renderer="
             + (glRendering ? "OpenGL" : "Vulkan (Astatine)")
@@ -226,7 +228,14 @@ public final class AetherFabricClient implements ClientModInitializer {
         dev.aether.fabric.config.FabricModuleConfig.switchServer(mc != null && mc.theWorld != null
                 && mc.getCurrentServerData() != null ? mc.getCurrentServerData().serverIP : null);
         dev.aether.fabric.config.FabricModuleConfig.tick();
+        dev.aether.fabric.graphics.TerrainDetails.tick(mc);
         syncSettings();
+        if (Boolean.getBoolean("aether.verifySetup")) dev.aether.fabric.ui.VideoProbe.tick(mc);
+        if (!Boolean.getBoolean("aether.safeMode") && mc.currentScreen instanceof AetherMainMenuScreen && !dev.aether.fabric.graphics.VideoProfile.configured
+                && System.getenv("AETHER_BENCH")==null && System.getenv("AETHER_PROBE")==null) {
+            mc.displayGuiScreen(new dev.aether.fabric.ui.VideoSetup(mc.currentScreen,true));
+            return;
+        }
         // Recover Aether's title screen after a vanilla screen transition.
         if (mc.currentScreen instanceof GuiMainMenu) {
             mc.displayGuiScreen(new AetherMainMenuScreen());

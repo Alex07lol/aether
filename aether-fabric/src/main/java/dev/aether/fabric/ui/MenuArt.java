@@ -25,7 +25,7 @@ import org.lwjgl.opengl.GL11;
 
 /** Rasterize each distinct menu control once, at its actual framebuffer size. */
 final class MenuArt {
-    enum Style { TRAY, CAPE, GLASS, MAIN, MODS, STUDIO, PACKS, GEAR, PERSON, CLOSE, ACCOUNT, PANEL, INPUT, ROW, MUTED, HEADING, TEXT, ON, OFF, BRAND, FOOTER, HIGHLIGHT }
+    enum Style { TITLE, TRAY, CAPE, GLASS, MAIN, MODS, STUDIO, PACKS, GEAR, PERSON, CLOSE, ACCOUNT, PANEL, INPUT, ROW, MUTED, HEADING, TEXT, ON, OFF, BRAND, FOOTER, HIGHLIGHT }
 
     private static final Font REGULAR = loadFont("Regular");
     private static final Font MEDIUM = loadFont("Medium");
@@ -159,9 +159,9 @@ final class MenuArt {
             icon(g, style);
         } else if (!label.isEmpty()) {
             boolean toggle = style == Style.ON || style == Style.OFF;
-            float size = style == Style.GLASS ? 13f : style == Style.MAIN ? 12f : style == Style.BRAND ? 14f :
+            float size = style == Style.TITLE ? 18f : style == Style.GLASS ? 13f : style == Style.MAIN ? 12f : style == Style.BRAND ? 14f :
                 style == Style.FOOTER ? 8f : style == Style.HEADING ? 8.3f : 9.8f;
-            Font font = (style == Style.GLASS || style == Style.MAIN || style == Style.BRAND || style == Style.HEADING ? SEMIBOLD : MEDIUM)
+            Font font = (style == Style.TITLE || style == Style.GLASS || style == Style.MAIN || style == Style.BRAND || style == Style.HEADING ? SEMIBOLD : MEDIUM)
                 .deriveFont(size * scale);
             if (style == Style.BRAND) font = font.deriveFont(Collections.singletonMap(TextAttribute.TRACKING, .24f));
             TextLayout run = new TextLayout(label, font, g.getFontRenderContext());

@@ -636,7 +636,7 @@ async function loadState() {
   } else if (!state.installingClient) {
     $("#launch").disabled = false;
   }
-  if (!data.runtimes.length && !data.installProblems.length) toast("Install Java 25 or newer, then reopen the launcher.");
+  if (data.settings.versionId !== "1.8.9-rust" && !data.runtimes.length && !data.installProblems.length) toast("Install Java 25 or newer, then reopen the launcher.");
   return data;
 }
 

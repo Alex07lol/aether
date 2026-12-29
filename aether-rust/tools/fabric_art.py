@@ -14,7 +14,7 @@ menu=menu[menu.index('import java.'):menu.index('import net.')]+menu[menu.index(
 ward=(src/'ui/WardrobeArt.java').read_text().split('final class WardrobeArt')[1]
 ward=ward.replace('int finish()', 'BufferedImage finish()').replace('MenuArt.upload(canvas)','canvas')
 patterns=(src/'cosmetic/CapePatterns.java').read_text().split('final class CapePatterns')[1]
-mods=(src/'ui/AetherModsScreen.java').read_text()
+mods=(src/'ui/AetherModsScreen.java').read_text(encoding='utf8')
 icon=mods[mods.index('    private void icon('):mods.index('    private static void text(')]
 icon=icon.replace('private void icon','static void icon').replace('AbstractModule module','String name')
 icon=icon.replace('String name = module.metadata().name().toLowerCase(Locale.ROOT);','')
@@ -62,7 +62,7 @@ code=r'''
         panel.icon(330,170,0);
         put(0,448,panel.finish());
         for(i=0;i<3;i++)put(i*150,842,paint(Style.FOOTER,new String[]{"Cosmetics","Mods","Studio"}[i],null,false,i==0?136:104,32,2));
-        for(String type:"fps hit clock sky fire zoom sound block default".split(" ")){
+        for(String type:"fps hit clock sky fire zoom sound block keystrokes cps armor potion coordinates sprint freelook default".split(" ")){
             BufferedImage symbol=new BufferedImage(96,96,BufferedImage.TYPE_INT_ARGB);
             Graphics2D g=symbol.createGraphics();
             g.scale(4,4);

@@ -168,32 +168,6 @@ public final class UiProbe {
         }
         Minecraft mc = Minecraft.getMinecraft();
         tick++;
-        if ("join-check".equals(MODE)) {
-            if(tick==15) {
-                mc.gameSettings.pauseOnLostFocus=false;
-                String name=System.getenv("AETHER_TEST_NAME");
-                if(!AetherAccounts.switchOffline(mc,name) || !mc.getSession().getProfile().getName().equals(name)) throw new IllegalStateException("Offline switch failed");
-                System.out.println("[Aether][probe] switched profile="+mc.getSession().getProfile().getName());
-                net.minecraft.client.multiplayer.ServerList list=new net.minecraft.client.multiplayer.ServerList(mc);
-                list.addServerData(new net.minecraft.client.multiplayer.ServerData("RankedBW",System.getenv("AETHER_TEST_HOST"),false));
-                list.addServerData(new net.minecraft.client.multiplayer.ServerData("RankedBW Play","play.rankedbw.com",false));
-                list.saveServerList();
-                mc.displayGuiScreen(new net.minecraft.client.gui.GuiMultiplayer(mc.currentScreen));
-            }
-            if(tick==95) shoot(mc,"list");
-            if(tick==100 && mc.currentScreen instanceof net.minecraft.client.gui.GuiMultiplayer) {
-                net.minecraft.client.gui.GuiMultiplayer gui=(net.minecraft.client.gui.GuiMultiplayer)mc.currentScreen;
-                server=gui.getServerList().getServerData(0);
-                System.out.println("[Aether][probe] ping="+server.pingToServer+" protocol="+server.version+" motd="+server.serverMOTD);
-                System.out.println("[Aether][probe] play ping="+gui.getServerList().getServerData(1).pingToServer);
-                gui.selectServer(1);
-
-            }
-            if(tick==165 || tick==240) System.out.println("[Aether][probe] player="+(mc.thePlayer==null?"none":mc.thePlayer.getName()));
-            if(tick==165 || tick==240) shoot(mc,"check"+tick);
-            if(tick>=115) mc.shutdown();
-            return;
-        }
         if ("server-status".equals(MODE)) {
             if (tick==12) {
                 String host=System.getenv("AETHER_TEST_HOST");

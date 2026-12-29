@@ -1,5 +1,8 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.graphics.VideoProfile;
+import static dev.aether.fabric.graphics.VideoProfile.Option.*;
+
 import dev.aether.fabric.debug.UiProbe;
 import dev.aether.fabric.graphics.BlurRenderer;
 import dev.aether.fabric.graphics.UiBlurRenderer;
@@ -51,7 +54,7 @@ public abstract class EntityRendererMixin {
     @Inject(method = "renderRainSnow(F)V", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$hidePrecipitation(float partialTicks, CallbackInfo ci) {
         AbstractModule sky = AbstractModule.getModule(SkyCustomizationModule.ID);
-        if (sky != null && sky.isEnabled() && !sky.boolValue("precipitation", true)) {
+        if (WEATHER.get()==1 || (WEATHER.get()==0 && sky != null && sky.isEnabled() && !sky.boolValue("precipitation", true))) {
             IrisPhaseCompat.finishSkippedWeather();
             ci.cancel();
             return;
@@ -93,8 +96,16 @@ public abstract class EntityRendererMixin {
     @Inject(method = "setupFog(IF)V", at = @At("RETURN"), require = 1)
     private void aether$hideFog(int startCoords, float partialTicks, CallbackInfo ci) {
         AbstractModule sky = AbstractModule.getModule(SkyCustomizationModule.ID);
-        if (sky != null && sky.isEnabled() && !sky.boolValue("fog", true)) {
+        if (FOG.get()==0 || (FOG.get()==3 && sky != null && sky.isEnabled() && !sky.boolValue("fog", true))) {
             GlStateManager.disableFog();
+        } else if (FOG.get()==1 && startCoords>=0) {
+            Minecraft game=Minecraft.getMinecraft();
+            net.minecraft.entity.Entity view=game.getRenderViewEntity();
+            if (view != null && game.thePlayer != null && !view.isInsideOfMaterial(net.minecraft.block.material.Material.water)
+                    && !view.isInsideOfMaterial(net.minecraft.block.material.Material.lava)
+                    && !game.thePlayer.isPotionActive(net.minecraft.potion.Potion.blindness)) {
+                GlStateManager.setFogStart(game.gameSettings.renderDistanceChunks*14.0F);
+            }
         }
     }
 
@@ -304,5 +315,16 @@ public abstract class EntityRendererMixin {
         if (recVideo && mc.currentScreen == null) {
             dev.aether.fabric.studio.ReplaySession.instance().captureVideoFrame(mc);
         }
+    }
+
+    @Inject(method="addRainParticles",at=@At("HEAD"),cancellable=true,require=1)
+    private void aether$rainParticles(CallbackInfo ci) {
+        if (WEATHER.get()==1) ci.cancel();
+    }
+
+    @Redirect(method={"addRainParticles","renderRainSnow"},at=@At(value="FIELD",
+        target="Lnet/minecraft/client/settings/GameSettings;fancyGraphics:Z"),require=2)
+    private boolean aether$rainQuality(net.minecraft.client.settings.GameSettings g) {
+        return VideoProfile.fancyRain(g.fancyGraphics);
     }
 }

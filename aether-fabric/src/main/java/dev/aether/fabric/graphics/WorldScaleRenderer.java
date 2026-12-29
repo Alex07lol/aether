@@ -15,10 +15,11 @@ public final class WorldScaleRenderer {
     private static int fbo, color, depth, width, height, destination, displayW, displayH;
     private static boolean active, failed, shade, shadows;
     private WorldScaleRenderer() {}
+    public static int worldWidth() { return fbo==0 ? 0 : width; }
 
     public static void begin(int pass) {
         if (active || failed || pass != 2 || !AetherFabricClient.isGlRendering()) return;
-        int requested = AdaptiveModule.worldPercent();
+        int requested = Math.min(VideoProfile.Option.SCALE.get(), AdaptiveModule.worldPercent());
         shade = WorldShader.requested();
         shadows = ContactShadows.requested();
         if (requested >= 100 && !shade && !shadows) {
@@ -31,7 +32,7 @@ public final class WorldScaleRenderer {
                 || !OpenGlHelper.isFramebufferEnabled()) return;
         displayW = mc.displayWidth;
         displayH = mc.displayHeight;
-        int scale = WorldScale.safePercent(displayW, displayH, requested);
+        int scale = VideoProfile.scale(requested, displayW, displayH);
         if ((scale >= 100 && !shade && !shadows) || displayW <= 0 || displayH <= 0) return;
         try {
             if (!GLContext.getCapabilities().OpenGL30) { failed = true; return; }
