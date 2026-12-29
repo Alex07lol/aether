@@ -166,13 +166,13 @@ namespace at {
     }
 
     void Renderer::finishFrame() {
-        static const u64 lead = std::getenv("ASTATINE_TEST_ZERO") ? 0 : FRAMES_AHEAD;
         framesSubmitted++;
         publish();
         if (threaded) {
             std::unique_lock guard(queueLock);
             queueIdle.wait(guard, [this] {
-                return framesSubmitted - framesPresented <= lead || !threadError.empty() ||
+                return (paceInput ? framesSubmitted <= inputReadyThrough :
+                       framesSubmitted - framesPresented <= FRAMES_AHEAD) || !threadError.empty() ||
                        (queue.empty() && !executing);
             });
         }
@@ -372,13 +372,14 @@ namespace at {
                 if (prof::enabled) {
                     const auto start = load<u64>(data);
                     if (start) {
-                        prof::total[47] += prof::now() - start;
-                        prof::calls[47]++;
+                        prof::total[prof::LOOP_TO_PRESENT] += prof::now() - start;
+                        prof::calls[prof::LOOP_TO_PRESENT]++;
                     }
                 }
                 {
                     std::lock_guard guard(queueLock);
                     framesPresented++;
+                    paceInput = inputReadyThrough == framesPresented;
                 }
                 prof::frame();
                 queueIdle.notify_all();

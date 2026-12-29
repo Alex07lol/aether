@@ -82,6 +82,7 @@ namespace at {
         driverVersion = properties.driverVersion;
         apiVersion = properties.apiVersion;
         vendorId = properties.vendorID;
+        integrated = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
         maxImageDimension = limits.maxImageDimension2D;
         maxSamplerLodBias = limits.maxSamplerLodBias;
         maxAnisotropy = limits.maxSamplerAnisotropy;

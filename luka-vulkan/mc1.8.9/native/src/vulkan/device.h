@@ -43,6 +43,7 @@ namespace at {
         std::vector<std::string> enabledExtensions;
         std::vector<std::string> enabledFeatures;
         u32 vendorId = 0;
+        bool integrated = false;
         VkFormat depthFormat = VK_FORMAT_UNDEFINED;
         VkImageAspectFlags depthAspect = 0;
         VkFormat packDepthFormat = VK_FORMAT_UNDEFINED;

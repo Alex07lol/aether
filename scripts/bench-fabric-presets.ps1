@@ -2,6 +2,7 @@ param(
     [ValidateRange(5, 120)][int]$Seconds = 12,
     [ValidateSet('Baseline','MAX','COMPETITIVE','BALANCED','QUALITY','Setup','Torch','Menu')][string]$Preset='MAX',
     [switch]$NativeScale,
+    [ValidateSet('Both','Vulkan','OpenGL')][string]$Renderer='Both',
     [string]$FabricJar='aether-fabric/build/libs/aether-fabric-0.1.0.jar',
     [string]$VulkanJar='luka-vulkan/mc1.8.9/build/libs/astatine-0.1.0+mc1.8.9.jar'
 )
@@ -14,10 +15,10 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $out = Join-Path $repo "bench/renderers-$stamp"
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 
-$runs = @('vulkan','opengl')
+$runs = if ($Renderer -eq 'Both') { @('vulkan','opengl') } else { $Renderer.ToLowerInvariant() }
 $results = @()
 $previous=@{}
-foreach ($key in 'AETHER_BENCH','AETHER_BENCH_CFG','AETHER_BENCH_SCENARIO','AETHER_VIDEO_PRESET','AETHER_NATIVE_SCALE') {
+foreach ($key in 'AETHER_BENCH','AETHER_BENCH_CFG','AETHER_BENCH_SCENARIO','AETHER_VIDEO_PRESET','AETHER_NATIVE_SCALE','AETHER_BENCH_CSV') {
     $previous[$key]=[Environment]::GetEnvironmentVariable($key)
     Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
 }
@@ -54,6 +55,7 @@ foreach ($name in $runs) {
     if ($Preset -eq 'Torch') { $env:AETHER_VIDEO_PRESET='QUALITY' }
     elseif ($Preset -notin 'Baseline','Setup','Menu') { $env:AETHER_VIDEO_PRESET=$Preset.ToUpperInvariant() }
     $env:AETHER_BENCH_SCENARIO = 'flight'
+    $env:AETHER_BENCH_CSV = Join-Path $out "$name-frames.csv"
     $log = Join-Path $out "$name.log"
     $arguments = @('-Xmx2G',"-Daether.verifyMenu=$($Preset -eq 'Menu')","-Daether.verifySetup=$($Preset -eq 'Setup')","-Daether.verifyTerrain=$($Preset -eq 'Torch')", '--enable-native-access=ALL-UNNAMED',
         "-Djava.library.path=$(Join-Path $dist 'natives')",
@@ -79,6 +81,11 @@ foreach ($name in $runs) {
     $result = Select-String -LiteralPath $log -Pattern $pattern |
         Select-Object -Last 1
     if (-not $result) { throw "No benchmark result for $name; see $log" }
+    $timing = Select-String -LiteralPath $log -SimpleMatch '[Aether][timing]' | Select-Object -Last 1
+    if ($timing) {
+        Write-Host $timing.Line
+        $results += "$name $($timing.Line)"
+    }
     Write-Host $result.Line
     $results += "$name $($result.Line)"
 }

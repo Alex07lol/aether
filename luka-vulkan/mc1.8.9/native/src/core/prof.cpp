@@ -73,7 +73,7 @@ namespace at::prof {
                           static_cast<double>(calls[bucket]) / n);
             line += part;
         };
-        add("loopToPresent", 47);
+        add("loopToPresent", LOOP_TO_PRESENT);
         add("idle", IDLE);
         add("execute", EXECUTE);
         add("submit", SUBMIT);

@@ -17,6 +17,7 @@ namespace at::prof {
         ACQUIRE = 43,       // swapchain image acquire
         GPU_GAP = 45,       // GPU clock between the end of one frame and the start of the next
         SUBMIT_TO_DONE = 46, // CPU time from vkQueueSubmit until the fence wait returned
+        LOOP_TO_PRESENT = 47, // previous game-loop return to current present return, not display scanout
         GPU = 44,           // GPU time of one frame (timestamp at the start of setup to the end of main)
         ZONE = 24,          // ZONE + kind: GPU time per kind of work (see Zone), from timestamps between kinds
         PART = 48,          // PART + n: pieces of the terrain commands (see Part), each inside its command's bucket

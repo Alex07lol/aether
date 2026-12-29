@@ -480,6 +480,8 @@ namespace at {
         bool threaded = false;
         u64 framesSubmitted = 0;
         u64 framesPresented = 0;
+        u64 inputReadyThrough = 0;
+        bool paceInput = false;
         std::string threadError;
         std::thread renderThread;
 

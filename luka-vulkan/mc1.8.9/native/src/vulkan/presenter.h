@@ -47,6 +47,7 @@ namespace at {
 
         VkFormat format = VK_FORMAT_B8G8R8A8_UNORM;
         VkImageLayout layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        bool paceImmediate = false; // render thread only
         std::atomic<bool> blitTarget{false};
         // Whether the window's images can be copied from (a reader of a frame drawn straight into the window needs it)
         std::atomic<bool> readSource{false};

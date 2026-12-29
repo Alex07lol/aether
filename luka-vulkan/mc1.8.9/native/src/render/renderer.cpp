@@ -1144,15 +1144,23 @@ namespace at {
         submitWhy = "present";
         submit(sync);
         if (acquired) {
-            // Keep the GPU busy with the new submission while the previous frame completes.
-            // On AMD's Windows driver back-to-back immediate presents can block for multiple frames.
-            static const char *pacing = std::getenv("ASTATINE_TEST_PACING");
-            if (pacing && !surface->vsyncEnabled()) {
-                prof::Scope waiting(prof::FENCE_WAIT);
-                if (*pacing == '1')
+            // Submit first so the GPU can already work on this frame. Retire the previous
+            // submission before entering the immediate present path, without changing the
+            // swapchain image count, submitting dummy work or waiting on this frame.
+            if (presenter->paceImmediate && !surface->vsyncEnabled()) {
+                {
+                    prof::Scope waiting(prof::FENCE_WAIT);
                     frames[(frameIndex + FRAMES - 1) % FRAMES]->awaitFence("the prior presentation");
-                if (*pacing == '2')
-                    frame->awaitFence("the current presentation");
+                }
+                // The GPU has retired the previous frame. The game can sample fresh input
+                // while this frame is being presented instead of queueing another frame early.
+                if (threaded) {
+                    {
+                        std::lock_guard guard(queueLock);
+                        inputReadyThrough = framesPresented + 1;
+                    }
+                    queueIdle.notify_all();
+                }
             }
             prof::Scope timed(prof::QUEUE_PRESENT);
             surface->present();

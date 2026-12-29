@@ -79,6 +79,14 @@ namespace at {
         destroyViews();
         if (old) vkDestroySwapchainKHR(device.handle, old, nullptr);
         handle = created;
+#ifdef _WIN32
+        // Only the Windows Radeon integrated driver in immediate mode exhibited present bursts.
+        const char *overridePacing = std::getenv("ASTATINE_PRESENT_PACING");
+        const bool automatic = device.vendorId == 0x1002 && device.integrated;
+        paceImmediate = info.presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR &&
+                        (overridePacing ? overridePacing[0] == '1' : automatic);
+        log::info("Immediate present pacing: %s", paceImmediate ? "on" : "off");
+#endif
         width = extentWidth;
         height = extentHeight;
 
