@@ -51,11 +51,36 @@ jobs:
         working-directory: aether-fabric
         run: ./gradlew build downloadAssets --console=plain
 
-      - name: Setup Vulkan SDK
-        uses: humbletim/install-vulkan-sdk@v1.2
+      - name: Resolve Vulkan SDK version
+        id: vulkan-ver
+        shell: pwsh
+        run: |
+          $ver = (Invoke-RestMethod -Uri 'https://vulkan.lunarg.com/sdk/latest/windows.txt').Trim()
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Cache Vulkan SDK
+        uses: actions/cache@v4
         with:
-          version: latest
-          cache: true
+          path: C:\VulkanSDK
+          key: windows-vulkan-sdk-${{ steps.vulkan-ver.outputs.version }}
+
+      - name: Setup Vulkan SDK
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.vulkan-ver.outputs.version }}"
+          $sdkDir = "C:\VulkanSDK\$ver"
+          if (-not (Test-Path "$sdkDir\Lib\vulkan-1.lib")) {
+            $installer = "$env:RUNNER_TEMP\vulkan_sdk.exe"
+            Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkan_sdk.exe?Human=true" -OutFile $installer
+            $proc = Start-Process -FilePath $installer -ArgumentList "--root", $sdkDir, "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw "Vulkan SDK installer exited with code $($proc.ExitCode)" }
+            Remove-Item $installer -Force -ErrorAction SilentlyContinue
+          }
+          if (-not (Test-Path "$sdkDir\Include\vulkan\vulkan.h")) { throw "Missing vulkan.h in $sdkDir" }
+          if (-not (Test-Path "$sdkDir\Lib\vulkan-1.lib")) { throw "Missing vulkan-1.lib in $sdkDir" }
+          if (-not (Test-Path "$sdkDir\Bin\glslc.exe")) { throw "Missing glslc.exe in $sdkDir" }
+          "VULKAN_SDK=$sdkDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "$sdkDir\Bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Build Astatine Vulkan renderer
         shell: bash
