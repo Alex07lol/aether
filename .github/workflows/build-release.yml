@@ -54,7 +54,7 @@ jobs:
       - name: Setup Vulkan SDK
         uses: humbletim/setup-vulkan-sdk@v1.2.1
         with:
-          vulkan-query: latest
+          vulkan-query-version: latest
 
       - name: Build Astatine Vulkan renderer
         shell: bash
