@@ -36,11 +36,25 @@ public final class AetherFontManager {
 
     private AetherFontManager() {}
 
+    private static void registerBundled(String name, String fileName) {
+        try (java.io.InputStream in = AetherFontManager.class.getResourceAsStream("/assets/aether/fonts/" + fileName)) {
+            if (in != null) {
+                REGISTERED_FONTS.put(name, Font.createFont(Font.TRUETYPE_FONT, in).deriveFont(18.0F));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static synchronized void discover(File gameDir) {
         if (discovered) return;
         discovered = true;
         REGISTERED_FONTS.put("SansSerif", new Font("SansSerif", Font.PLAIN, 18));
         REGISTERED_FONTS.put("Monospaced", new Font("Monospaced", Font.PLAIN, 18));
+        registerBundled("Plus Jakarta Sans", "PlusJakartaSans-Medium.ttf");
+        registerBundled("Poppins", "Poppins-SemiBold.ttf");
+        registerBundled("Tektur", "Tektur-SemiBold.ttf");
+        registerBundled("JetBrains Mono", "JetBrainsMono-Medium.ttf");
+        registerBundled("Inter", "Inter-Medium.ttf");
         if (gameDir == null) return;
         File fontsDir = new File(new File(gameDir, "aether"), "fonts");
         if (!fontsDir.isDirectory()) {

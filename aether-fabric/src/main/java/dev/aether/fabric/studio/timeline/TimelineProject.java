@@ -175,6 +175,26 @@ public final class TimelineProject {
         return true;
     }
 
+    public void beginEditTransaction() {
+        pushUndo();
+    }
+
+    public boolean trimClip(String clipId, boolean leftEdge, long newSourceMs, long sourceDurationMs) {
+        Clip target = find(clipId);
+        if (target == null) return false;
+        if (leftEdge) {
+            long clamped = Math.max(0L, Math.min(target.outMs - 100L, newSourceMs));
+            if (clamped == target.inMs) return false;
+            target.inMs = clamped;
+        } else {
+            long maxOut = Math.max(target.inMs + 100L, sourceDurationMs);
+            long clamped = Math.max(target.inMs + 100L, Math.min(maxOut, newSourceMs));
+            if (clamped == target.outMs) return false;
+            target.outMs = clamped;
+        }
+        return true;
+    }
+
     public Clip duplicateClip(String clipId) {
         Clip target = find(clipId);
         if (target == null) return null;

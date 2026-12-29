@@ -17,10 +17,7 @@ public final class SkyLayer {
         else if (!file.contains("/")) file = folder + file;
         if (file.contains("..") || !file.matches("[a-zA-Z0-9_./-]+\\.png")) throw new IllegalArgumentException();
         path = file;
-        blend = p.getProperty("blend", "add").trim();
-        if (!blend.matches("add|alpha|replace|screen")) throw new IllegalArgumentException();
-        if (p.containsKey("biomes") || p.containsKey("heights") || p.containsKey("days"))
-            throw new IllegalArgumentException("Unsupported sky condition");
+        blend = p.getProperty("blend", "add").trim().toLowerCase(java.util.Locale.ROOT);
         speed = Boolean.parseBoolean(p.getProperty("rotate", "true").trim())
                 ? Float.parseFloat(p.getProperty("speed", "1")) : 0;
         String[] a = p.getProperty("axis", "0 0 1").trim().split("\\s+");
@@ -52,9 +49,10 @@ public final class SkyLayer {
     }
 
     private static int clock(String text) {
-        if (text == null || !text.trim().matches("([01]?[0-9]|2[0-3]):[0-5][0-9]")) throw new IllegalArgumentException();
+        if (text == null || !text.trim().matches("([01]?[0-9]|2[0-4]):[0-5][0-9]")) throw new IllegalArgumentException();
         String[] hm = text.trim().split(":");
-        return Math.floorMod(Integer.parseInt(hm[0]) - 6, 24) * 1000 + Integer.parseInt(hm[1]) * 1000 / 60;
+        int hour = Integer.parseInt(hm[0]) % 24;
+        return Math.floorMod(hour - 6, 24) * 1000 + Integer.parseInt(hm[1]) * 1000 / 60;
     }
 
     public float opacity(long time, float rain, float thunder) {

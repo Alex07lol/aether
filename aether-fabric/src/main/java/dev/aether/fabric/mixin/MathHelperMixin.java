@@ -23,4 +23,11 @@ public abstract class MathHelperMixin {
             cir.setReturnValue(FastMathModule.cos(value));
         }
     }
+
+    @Inject(method = "atan2(DD)D", at = @At("HEAD"), cancellable = true, require = 0)
+    private static void aether$fastAtan2(double y, double x, CallbackInfoReturnable<Double> cir) {
+        if (FastMathModule.isFastMathActive()) {
+            cir.setReturnValue(FastMathModule.atan2(y, x));
+        }
+    }
 }

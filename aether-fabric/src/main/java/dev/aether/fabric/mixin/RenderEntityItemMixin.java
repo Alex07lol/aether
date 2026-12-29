@@ -91,4 +91,24 @@ public abstract class RenderEntityItemMixin {
     private void aether$singleCopy(ItemStack stack, CallbackInfoReturnable<Integer> result) {
         if (ITEMS.get()==1) result.setReturnValue(1);
     }
+
+    @Inject(method = "doRender(Lnet/minecraft/entity/item/EntityItem;DDDFF)V", at = @At("HEAD"), require = 0)
+    private void aether$suppressDistantGlint(EntityItem entity, double x, double y, double z,
+                                             float entityYaw, float partialTicks,
+                                             org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (x * x + y * y + z * z > 256.0D) {
+            dev.aether.module.AbstractModule cull = dev.aether.module.AbstractModule.getModule(
+                dev.aether.module.impl.performance.EntityCullingModule.ID);
+            if (cull != null && cull.isEnabled()) {
+                dev.aether.fabric.effect.GlintTint.setSuppressed(true);
+            }
+        }
+    }
+
+    @Inject(method = "doRender(Lnet/minecraft/entity/item/EntityItem;DDDFF)V", at = @At("RETURN"), require = 0)
+    private void aether$restoreGlint(EntityItem entity, double x, double y, double z,
+                                     float entityYaw, float partialTicks,
+                                     org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        dev.aether.fabric.effect.GlintTint.setSuppressed(false);
+    }
 }

@@ -31,6 +31,7 @@ public abstract class TextureMapMixin {
     @Unique private boolean aether$portal = true;
     @Unique private boolean aether$other = true;
     @Unique private boolean aether$throttleSkipTick;
+    @Unique private boolean aether$smartAnimations;
     @Unique private int aether$animTick;
 
     @Inject(method = "loadTextureAtlas(Lnet/minecraft/client/resources/IResourceManager;)V",
@@ -50,9 +51,11 @@ public abstract class TextureMapMixin {
     private void aether$refreshAnimationFlags(CallbackInfo ci) {
         aether$animTick++;
         AbstractModule module = AbstractModule.getModule(TextureAnimationsModule.ID);
+        AbstractModule smart = AbstractModule.getModule(dev.aether.module.impl.performance.SmartAnimationsModule.ID);
+        aether$smartAnimations = smart != null && smart.isEnabled();
         int adaptive = dev.aether.module.impl.performance.AdaptiveModule.animationInterval();
         if (module == null || !module.isEnabled()) {
-            aether$animationsOn = adaptive > 1;
+            aether$animationsOn = adaptive > 1 || aether$smartAnimations;
             aether$water = aether$lava = aether$fire = aether$portal = aether$other = true;
             aether$throttleSkipTick = adaptive > 1 && aether$animTick % adaptive != 0;
             return;
@@ -86,6 +89,17 @@ public abstract class TextureMapMixin {
         if (aether$throttleSkipTick) {
             PerfDiagnostics.recordSpriteUpload(true);
             return;
+        }
+        if (aether$smartAnimations) {
+            boolean isOther = !(name.endsWith("/water_still") || name.endsWith("/water_flow")
+                || name.endsWith("/lava_still") || name.endsWith("/lava_flow")
+                || name.endsWith("/fire_layer_0") || name.endsWith("/fire_layer_1")
+                || name.endsWith("/portal"));
+            int step = isOther ? 4 : 2;
+            if ((aether$animTick % step) != 0) {
+                PerfDiagnostics.recordSpriteUpload(true);
+                return;
+            }
         }
         boolean allowed;
         if (name.endsWith("/water_still") || name.endsWith("/water_flow")) {

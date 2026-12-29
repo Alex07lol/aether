@@ -13,17 +13,32 @@ import java.awt.geom.RoundRectangle2D;
  */
 final class StudioArt {
 
-    static final int C_BG = 0xF5101216;
-    static final int C_SIDEBAR = 0xFF15171C;
-    static final int C_CARD = 0xFF1C1F26;
-    static final int C_CARD_HOVER = 0xFF252932;
-    static final int C_BORDER = 0xFF2C3039;
-    static final int C_TEXT = 0xFFF0F2F5;
-    static final int C_TEXT_SEC = 0xFFB0BAC8;
-    static final int C_TEXT_MUTED = 0xFF929CAC;
-    static final int C_ACCENT = 0xFF6495ED;
-    static final int C_ERROR = 0xFFEF6464;
-    static final int C_SUCCESS = 0xFF76DC91;
+    static int C_BG = 0xF5101216;
+    static int C_SIDEBAR = 0xFF15171C;
+    static int C_CARD = 0xFF1C1F26;
+    static int C_CARD_HOVER = 0xFF252932;
+    static int C_BORDER = 0xFF2C3039;
+    static int C_TEXT = 0xFFF0F2F5;
+    static int C_TEXT_SEC = 0xFFB0BAC8;
+    static int C_TEXT_MUTED = 0xFF929CAC;
+    static int C_ACCENT = 0xFF6495ED;
+    static int C_ERROR = 0xFFEF6464;
+    static int C_SUCCESS = 0xFF76DC91;
+
+    static void syncTheme() {
+        AetherTheme t = AetherTheme.current();
+        C_BG = t.bg;
+        C_SIDEBAR = t.sidebar;
+        C_CARD = t.card;
+        C_CARD_HOVER = t.cardHover;
+        C_BORDER = t.border;
+        C_TEXT = t.text;
+        C_TEXT_SEC = t.textSec;
+        C_TEXT_MUTED = t.textMuted;
+        C_ACCENT = t.accent;
+        C_ERROR = t.error;
+        C_SUCCESS = t.success;
+    }
 
     static final Font F_BRAND;
     static final Font F_HEADING;
@@ -33,11 +48,11 @@ final class StudioArt {
     static final Font F_TINY;
 
     static {
-        Font reg = MenuArt.font("Regular");
-        Font med = MenuArt.font("Medium");
-        Font semi = MenuArt.font("SemiBold");
-        F_BRAND = semi.deriveFont(16F);
-        F_HEADING = semi.deriveFont(18F);
+        Font reg = MenuArt.fontResource("PlusJakartaSans-Regular.ttf", MenuArt.font("Regular"));
+        Font med = MenuArt.fontResource("PlusJakartaSans-Medium.ttf", MenuArt.font("Medium"));
+        Font display = MenuArt.fontResource("Tektur-SemiBold.ttf", MenuArt.font("SemiBold"));
+        F_BRAND = display.deriveFont(16F);
+        F_HEADING = display.deriveFont(18F);
         F_TITLE = med.deriveFont(13F);
         F_BODY = reg.deriveFont(12F);
         F_SMALL = reg.deriveFont(11F);

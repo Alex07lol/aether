@@ -40,9 +40,12 @@ public final class AudioTrackManager {
         return gameTrack;
     }
 
-    /** Enumerate real capture mixers on a worker thread. Never synthesize a default device. */
+    /** Enumerate real capture mixers on a worker thread, plus Windows WASAPI loopback. */
     public static List<String> listCaptureDevices() {
         List<String> names = new ArrayList<String>();
+        if (GameStream.isWindows()) {
+            names.add(RecordingAudio.DESKTOP_WIN);
+        }
 
         try {
             for (Mixer.Info info : AudioSystem.getMixerInfo()) {

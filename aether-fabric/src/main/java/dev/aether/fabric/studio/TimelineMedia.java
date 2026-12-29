@@ -7,10 +7,10 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /** FFmpeg input seeking and selectable MP4 tracks for single-recording timelines. */
-final class TimelineMedia {
+public final class TimelineMedia {
     private TimelineMedia() {}
 
-    static boolean hasAudio(String ffmpeg, File source, int track) throws IOException, InterruptedException {
+    public static boolean hasAudio(String ffmpeg, File source, int track) throws IOException, InterruptedException {
         // Use the installed encoder directly. Bundled distributions may omit ffprobe.
         Process probe = new ProcessBuilder(ffmpeg, "-nostdin", "-loglevel", "quiet",
                 "-i", source.getAbsolutePath(), "-map", "0:a:" + track, "-frames:a", "1",

@@ -565,22 +565,7 @@ public final class AetherHud {
     }
 
     private static void drawNotifications(ScaledResolution resolution, FontRenderer font) {
-        List<NotificationService.Entry> list = NotificationService.active();
-        if (list.isEmpty()) return;
-        int y = resolution.getScaledHeight() - 32;
-        for (int i = list.size() - 1; i >= 0; i--) {
-            NotificationService.Entry e = list.get(i);
-            String text = e.title + ": " + e.message;
-            int w = font.getStringWidth(text) + 12;
-            int x = resolution.getScaledWidth() - w - 8;
-            int accent = e.level == NotificationService.Level.ERROR ? 0xFFEF6464
-                : e.level == NotificationService.Level.WARNING ? 0xFFE5C07B
-                : e.level == NotificationService.Level.SUCCESS ? 0xFF76DC91 : 0xFF6495ED;
-            Gui.drawRect(x, y, x + w, y + 16, 0xCC15171C);
-            Gui.drawRect(x, y, x + 2, y + 16, accent);
-            font.drawStringWithShadow(text, x + 6, y + 4, 0xFFF0F2F5);
-            y -= 20;
-        }
+        AetherToastRenderer.render(resolution);
     }
 
     private static int drawToggleLine(Minecraft mc, FontRenderer font, String moduleId,

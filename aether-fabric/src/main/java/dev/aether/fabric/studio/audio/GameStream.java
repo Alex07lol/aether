@@ -4,11 +4,19 @@ import com.google.gson.*;
 import java.io.*;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
-/** Select only one local PulseAudio sink input belonging to this game process. */
+/** Select only one local PulseAudio sink input or Windows WASAPI loopback stream belonging to this game process. */
 final class GameStream {
+    private static volatile Path cachedWinHelper;
+
     private GameStream() {}
+
+    static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
 
     static int find(String json, String pid) throws IOException {
         int selected = -1;
@@ -33,12 +41,54 @@ final class GameStream {
     }
 
     static Process start() throws IOException, InterruptedException {
+        return start(true);
+    }
+
+    static Process start(boolean processOnly) throws IOException, InterruptedException {
+        if (isWindows()) {
+            return startWindowsWasapi(processOnly);
+        }
         String pid = ManagementFactory.getRuntimeMXBean().getName().split("@",2)[0];
         JsonObject server = new JsonParser().parse(query("pactl","-f","json","info")).getAsJsonObject();
         if (!server.has("server_name") || !"pulseaudio".equalsIgnoreCase(server.get("server_name").getAsString()))
             throw new IOException("Game-only recording requires native PulseAudio");
         int id = find(query("pactl","-f","json","list","sink-inputs"),pid);
         return new ProcessBuilder(command(id)).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    }
+
+    private static synchronized Path ensureWindowsHelper() throws IOException {
+        if (cachedWinHelper != null && Files.isRegularFile(cachedWinHelper)) {
+            return cachedWinHelper;
+        }
+        try (InputStream in = GameStream.class.getResourceAsStream("/assets/aether/native/win64/aether-audio.exe")) {
+            if (in == null) throw new IOException("Bundled WASAPI audio helper missing");
+            Path tmpDir = Paths.get(System.getProperty("java.io.tmpdir"), "aether-audio");
+            Files.createDirectories(tmpDir);
+            Path exe = tmpDir.resolve("aether-audio-win64-v2.exe");
+            if (!Files.isRegularFile(exe) || Files.size(exe) == 0L) {
+                Path part = tmpDir.resolve("aether-audio-win64-v2.tmp");
+                Files.copy(in, part, StandardCopyOption.REPLACE_EXISTING);
+                try {
+                    Files.move(part, exe, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException fallback) {
+                    Files.move(part, exe, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            cachedWinHelper = exe;
+            return exe;
+        }
+    }
+
+    private static Process startWindowsWasapi(boolean processOnly) throws IOException {
+        Path exe = ensureWindowsHelper();
+        String pid = ManagementFactory.getRuntimeMXBean().getName().split("@", 2)[0];
+        ProcessBuilder pb;
+        if (processOnly && pid.matches("[1-9][0-9]*")) {
+            pb = new ProcessBuilder(exe.toString(), "--pid", pid);
+        } else {
+            pb = new ProcessBuilder(exe.toString());
+        }
+        return pb.start();
     }
 
     private static String query(String... args) throws IOException, InterruptedException {

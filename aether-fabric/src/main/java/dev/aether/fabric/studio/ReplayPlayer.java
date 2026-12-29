@@ -73,6 +73,7 @@ public final class ReplayPlayer {
     private List<Frame> frames = Collections.emptyList();
     private List<VideoFrame> videoFrames = Collections.emptyList();
     private final BoundedPreviewCache previewCache = new BoundedPreviewCache();
+    private final dev.aether.fabric.studio.audio.AudioPreviewPlayer audioPreview = new dev.aether.fabric.studio.audio.AudioPreviewPlayer();
     private volatile Process previewProc;
     private final List<CameraPathMath.Keyframe> keyframes = new ArrayList<CameraPathMath.Keyframe>();
     private CameraPathMath.Curve curve = CameraPathMath.Curve.SMOOTHSTEP;
@@ -147,25 +148,34 @@ public final class ReplayPlayer {
         File vid = ReplaySession.videoFileFor(file);
         if (vid != null && vid.isFile()) {
             this.videoFrames = loadVideoFrames(vid);
+            audioPreview.load(file.getParentFile() != null ? file.getParentFile().getParentFile() : null, null);
         } else {
             File mp4 = ReplaySession.mp4FileFor(file);
             if (mp4 != null && mp4.isFile()) {
                 List<VideoFrame> liveList = new CopyOnWriteArrayList<VideoFrame>();
                 this.videoFrames = liveList;
                 startMp4PreviewDecoder(mp4, liveList);
+                audioPreview.load(file.getParentFile() != null ? file.getParentFile().getParentFile() : null, mp4);
             } else {
                 this.videoFrames = Collections.emptyList();
+                audioPreview.load(null, null);
             }
         }
         return !parsed.isEmpty();
     }
 
     private void stopPreviewDecoder() {
+        audioPreview.stop();
         Process p = previewProc;
         previewProc = null;
         if (p != null) {
             p.destroyForcibly();
         }
+    }
+
+    public synchronized void stopAudioPreview() {
+        playing = false;
+        audioPreview.stop();
     }
 
     private void startMp4PreviewDecoder(File mp4File, List<VideoFrame> target) {
@@ -346,6 +356,7 @@ public final class ReplayPlayer {
         if (playheadMs >= dur) {
             playheadMs = dur;
             playing = false;
+            audioPreview.stop();
         }
     }
 
@@ -395,6 +406,11 @@ public final class ReplayPlayer {
         if (play && playheadMs >= durationMs()) playheadMs = 0L;
         this.playing = play;
         this.lastTickMs = System.currentTimeMillis();
+        if (play) {
+            audioPreview.start(playheadMs, speed);
+        } else {
+            audioPreview.stop();
+        }
     }
 
     public synchronized boolean isPlaying() { return playing; }
@@ -405,6 +421,9 @@ public final class ReplayPlayer {
         else if (speed < 2.0F) speed = 2.0F;
         else if (speed < 4.0F) speed = 4.0F;
         else speed = 0.25F;
+        if (playing) {
+            audioPreview.start(playheadMs, speed);
+        }
     }
 
     public synchronized CameraPathMath.Curve curve() { return curve; }
@@ -416,6 +435,9 @@ public final class ReplayPlayer {
     public synchronized long playheadMs() { return playheadMs; }
     public synchronized void seekMs(long ms) {
         playheadMs = Math.max(0L, Math.min(durationMs(), ms));
+        if (playing) {
+            audioPreview.start(playheadMs, speed);
+        }
     }
 
     public synchronized long durationMs() {

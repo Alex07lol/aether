@@ -239,6 +239,12 @@ public class AetherMainMenuScreen extends GuiScreen {
             float cover = Math.max(w / (float) bgW, h / (float) bgH);
             int bw = Math.round(bgW * cover), bh = Math.round(bgH * cover);
             MenuArt.blit(backdrop, (w-bw)/2, (h-bh)/2, bw, bh);
+            AetherTheme theme = AetherTheme.current();
+            if (theme != AetherTheme.GRAPHITE) {
+                drawRect(0, 0, w, h, (theme.bg & 0x00FFFFFF) | 0x88000000);
+                GlStateManager.enableBlend();
+                GlStateManager.color(1, 1, 1, 1);
+            }
             MenuArt.blit(crest, (w-logoW)/2, top(100), logoW, logoH);
             art.draw(Style.BRAND, "AETHER", false, (w-px(200))/2, top(193), px(200), px(26), k);
             for (Button button : buttons) {

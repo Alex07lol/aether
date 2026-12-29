@@ -7,12 +7,19 @@ import java.awt.image.BufferedImage;
 
 /** Framebuffer-scaled artwork for the compact cape picker. */
 final class WardrobeArt {
-    static final int WHITE = 0xf3f8ff, MUTED = 0xb8cde2, BLUE = 0x29aeff, DIM = 0x7991a8;
+    static int WHITE = 0xf3f8ff, MUTED = 0xb8cde2, BLUE = 0x29aeff, DIM = 0x7991a8;
     private static final Font NORMAL = MenuArt.font("Medium"), BOLD = MenuArt.font("SemiBold");
     private final Graphics2D g;
     private final BufferedImage canvas;
 
     WardrobeArt(float scale, int width, int height) {
+        AetherTheme t = AetherTheme.current();
+        boolean custom = t != AetherTheme.GRAPHITE;
+        WHITE = custom ? (t.text & 0x00FFFFFF) : 0xf3f8ff;
+        MUTED = custom ? (t.textSec & 0x00FFFFFF) : 0xb8cde2;
+        BLUE = custom ? (t.modsAccent & 0x00FFFFFF) : 0x29aeff;
+        DIM = custom ? (t.textMuted & 0x00FFFFFF) : 0x7991a8;
+
         canvas = new BufferedImage(width,height,BufferedImage.TYPE_INT_ARGB_PRE);
         g = canvas.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -20,9 +27,16 @@ final class WardrobeArt {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         g.scale(scale,scale);
         RoundRectangle2D panel = new RoundRectangle2D.Float(1,1,354,192,26,26);
-        g.setPaint(new GradientPaint(0,0,new Color(12,33,54,238),0,194,new Color(3,15,29,235)));
-        g.fill(panel);
-        g.setColor(new Color(142,204,255,95));
+        if (custom) {
+            g.setPaint(new GradientPaint(0,0,new Color((t.sidebar & 0x00FFFFFF) | (242 << 24), true),
+                0,194,new Color((t.bg & 0x00FFFFFF) | (242 << 24), true)));
+            g.fill(panel);
+            g.setColor(new Color((t.border & 0x00FFFFFF) | (200 << 24), true));
+        } else {
+            g.setPaint(new GradientPaint(0,0,new Color(12,33,54,238),0,194,new Color(3,15,29,235)));
+            g.fill(panel);
+            g.setColor(new Color(142,204,255,95));
+        }
         g.draw(panel);
     }
 

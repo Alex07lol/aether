@@ -4,6 +4,7 @@ import dev.aether.fabric.debug.UiProbe;
 import dev.aether.fabric.performance.ParticleCull;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.ParticleDetailsModule;
+import dev.aether.module.impl.graphics.ParticleModifierModule;
 import net.minecraft.client.particle.EffectRenderer;
 import net.minecraft.client.particle.EntityCrit2FX;
 import net.minecraft.client.particle.EntityCritFX;
@@ -17,8 +18,11 @@ import net.minecraft.client.particle.EntityPortalFX;
 import net.minecraft.client.particle.EntityRainFX;
 import net.minecraft.client.particle.EntityReddustFX;
 import net.minecraft.client.particle.EntitySmokeFX;
+import net.minecraft.entity.Entity;
+import net.minecraft.util.EnumParticleTypes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -30,6 +34,40 @@ import java.util.List;
 @Mixin(EffectRenderer.class)
 public abstract class EffectRendererMixin {
     @Shadow private List<EntityFX>[][] fxLayers;
+    @Shadow public abstract void emitParticleAtEntity(Entity entityHit, EnumParticleTypes particleTypes);
+    @Unique private boolean aether$multiplyingHitParticles;
+
+    @Inject(method = "emitParticleAtEntity(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/EnumParticleTypes;)V",
+        at = @At("HEAD"), cancellable = true, require = 0)
+    private void aether$multiplyHitParticles(Entity entityHit, EnumParticleTypes particleTypes, CallbackInfo ci) {
+        if (aether$multiplyingHitParticles || entityHit == null || particleTypes == null) return;
+        AbstractModule module = AbstractModule.getModule(ParticleModifierModule.ID);
+        if (module == null || !module.isEnabled()) return;
+        int extra = 0;
+        if (particleTypes == EnumParticleTypes.CRIT) {
+            if (!module.boolValue("showCriticals", true)) {
+                ci.cancel();
+                return;
+            }
+            extra = Math.max(0, Math.min(9, module.intValue("critMultiplier", 1) - 1));
+        } else if (particleTypes == EnumParticleTypes.CRIT_MAGIC) {
+            if (!module.boolValue("showSharpness", true)) {
+                ci.cancel();
+                return;
+            }
+            extra = Math.max(0, Math.min(9, module.intValue("sharpnessMultiplier", 1) - 1));
+        }
+        if (extra > 0) {
+            aether$multiplyingHitParticles = true;
+            try {
+                for (int i = 0; i < extra; i++) {
+                    emitParticleAtEntity(entityHit, particleTypes);
+                }
+            } finally {
+                aether$multiplyingHitParticles = false;
+            }
+        }
+    }
 
     @Inject(method = "addEffect(Lnet/minecraft/client/particle/EntityFX;)V", at = @At("HEAD"), cancellable = true, require = 1)
     private void aether$filterParticle(EntityFX effect, CallbackInfo ci) {
@@ -71,7 +109,6 @@ public abstract class EffectRendererMixin {
         else if (effect instanceof EntityFirework.SparkFX || effect instanceof EntityFirework.OverlayFX
             || effect instanceof EntityFirework.StarterFX) setting = "fireworks";
         else if (effect instanceof EntityRainFX) setting = "rain";
-        else if (effect instanceof EntityCritFX || effect instanceof EntityCrit2FX) setting = "critical";
         if (setting != null && !module.boolValue(setting, true)) ci.cancel();
     }
 

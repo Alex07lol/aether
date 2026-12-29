@@ -36,18 +36,37 @@ public final class AetherModsScreen extends GuiScreen {
     private static final int H = 600;
     private static final int SS = 2;
 
-    /** Centralized Graphite colour tokens. */
-    private static final int C_BG = 0xF5101216;          // #101216 @ 96%
-    private static final int C_SIDEBAR = 0xFF15171C;     // #15171C
-    private static final int C_CARD = 0xFF1C1F26;        // #1C1F26
-    private static final int C_CARD_HOVER = 0xFF252932;  // #252932
-    private static final int C_BORDER = 0xFF2C3039;      // #2C3039
-    private static final int C_TEXT = 0xFFF0F2F5;        // #F0F2F5
-    private static final int C_TEXT_SEC = 0xFFB0BAC8; // #B0BAC8
-    private static final int C_TEXT_MUTED = 0xFF929CAC; // #929CAC
-    private static final int C_ACCENT = 0xFF56D5FF;
-    private static final int C_TOGGLE_OFF = 0xFF383D46;  // #383D46
-    private static final int C_ERROR = 0xFFEF6464;       // #EF6464
+    /** Centralized theme colour tokens (synced from AetherTheme). */
+    private static int C_BG = 0xF5101216;
+    private static int C_SIDEBAR = 0xFF15171C;
+    private static int C_CARD = 0xFF1C1F26;
+    private static int C_CARD_HOVER = 0xFF252932;
+    private static int C_BORDER = 0xFF2C3039;
+    private static int C_TEXT = 0xFFF0F2F5;
+    private static int C_TEXT_SEC = 0xFFB0BAC8;
+    private static int C_TEXT_MUTED = 0xFF929CAC;
+    private static int C_ACCENT = 0xFF56D5FF;
+    private static int C_TOGGLE_OFF = 0xFF383D46;
+    private static int C_ERROR = 0xFFEF6464;
+
+    private static int withAlpha(int argb, int alpha) {
+        return (argb & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
+    }
+
+    private static void applyTheme() {
+        AetherTheme t = AetherTheme.current();
+        C_BG = t.bg;
+        C_SIDEBAR = t.sidebar;
+        C_CARD = t.card;
+        C_CARD_HOVER = t.cardHover;
+        C_BORDER = t.border;
+        C_TEXT = t.text;
+        C_TEXT_SEC = t.textSec;
+        C_TEXT_MUTED = t.textMuted;
+        C_ACCENT = t.modsAccent;
+        C_TOGGLE_OFF = t.toggleOff;
+        C_ERROR = t.error;
+    }
 
     /** Structural layout metrics. */
     private static final int TOP_H = 64;
@@ -78,11 +97,12 @@ public final class AetherModsScreen extends GuiScreen {
     private static final Font F_TINY;
 
     static {
-        Font reg = MenuArt.font("Regular");
-        Font med = MenuArt.font("Medium");
-        Font semi = MenuArt.font("SemiBold");
-        F_BRAND = semi.deriveFont(17F);
-        F_HEADING = semi.deriveFont(22F);
+        Font display = MenuArt.fontResource("Tektur-SemiBold.ttf", MenuArt.font("SemiBold"));
+        Font reg = MenuArt.fontResource("PlusJakartaSans-Regular.ttf", MenuArt.font("Regular"));
+        Font med = MenuArt.fontResource("PlusJakartaSans-Medium.ttf", MenuArt.font("Medium"));
+        Font semi = MenuArt.fontResource("PlusJakartaSans-SemiBold.ttf", MenuArt.font("SemiBold"));
+        F_BRAND = display.deriveFont(17F);
+        F_HEADING = display.deriveFont(22F);
         F_SUBHEAD = semi.deriveFont(13F);
         F_CARD_TITLE = semi.deriveFont(15F);
         F_BODY = med.deriveFont(14F);
@@ -170,7 +190,13 @@ public final class AetherModsScreen extends GuiScreen {
             System.err.println("[Aether] Could not load favorites: " + error);
         }
         available.clear();
-        available.addAll(AbstractModule.modules());
+        for (AbstractModule module : AbstractModule.modules()) {
+            if (module.metadata().category() == ModuleCategory.COSMETICS
+                || dev.aether.module.impl.graphics.CapeModule.ID.equals(module.metadata().id())) {
+                continue;
+            }
+            available.add(module);
+        }
         tabs.clear();
         for (ModuleCategory value : ModuleCategory.values()) {
             for (AbstractModule module : available) {
@@ -197,13 +223,14 @@ public final class AetherModsScreen extends GuiScreen {
             hoveredCard = hovered;
             dirty();
         }
+        applyTheme();
         int state = stateHash();
         if (texture < 0 || state != drawnState) {
             drawImage();
             drawnState = state;
         }
 
-        if (mc.theWorld == null) Gui.drawRect(0, 0, width, height, 0xFF0A0C10);
+        if (mc.theWorld == null) Gui.drawRect(0, 0, width, height, withAlpha(C_BG, 0xFF));
 
         GlStateManager.enableTexture2D();
         GlStateManager.enableBlend();
@@ -230,11 +257,11 @@ public final class AetherModsScreen extends GuiScreen {
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
 
-        g.setColor(new Color(0xEF101C2B, true));
+        g.setColor(new Color(withAlpha(C_BG, 0xF2), true));
         g.fillRoundRect(0, 0, W - 1, H - 1, 36, 36);
-        g.setColor(new Color(0x10CDDFFF, true));
+        g.setColor(new Color(withAlpha(C_SIDEBAR, 0xCC), true));
         g.fillRoundRect(16, 84, 184, 472, 24, 24);
-        g.setColor(new Color(0x28FFFFFF, true));
+        g.setColor(new Color(withAlpha(C_BORDER, 0xCC), true));
         g.drawLine(0, TOP_H, W - 1, TOP_H);
         g.drawRoundRect(0, 0, W - 1, H - 1, 36, 36);
 
@@ -262,7 +289,7 @@ public final class AetherModsScreen extends GuiScreen {
             AetherMainMenuScreen.resourceImage("aether-emblem.png")), 46 * SS, 44 * SS);
     }
 
-    private static final String[] NAV = {"Mods", "HUD Editor", "Cosmetics", "Video Settings"};
+    private static final String[] NAV = {"Mods", "HUD Editor", "Video Settings"};
     private boolean favoritesOnly;
     private final java.util.Set<String> favorites = new java.util.HashSet<String>();
 
@@ -285,10 +312,26 @@ public final class AetherModsScreen extends GuiScreen {
         g.drawImage(Emblem.IMAGE, 85, 10, 46, 44, null);
         for (int i = 0; i < NAV.length; i++) {
             int x = CONTENT_X + i * 144;
-            g.setColor(new Color(i == 0 ? 0x29CDDFFF : 0x10CDDFFF, true));
+            g.setColor(new Color(i == 0 ? withAlpha(C_ACCENT, 0x36) : withAlpha(C_CARD, 0xCC), true));
             g.fillRoundRect(x, 15, 136, 34, 14, 14);
             textCentered(g, NAV[i], x + 68, 37, F_CARD_TITLE, i == 0 ? C_TEXT : C_TEXT_SEC);
         }
+        ClientProfiles prof = ClientProfiles.current();
+        g.setColor(new Color(withAlpha(C_CARD, 0xCC), true));
+        g.fillRoundRect(654, 15, 134, 34, 14, 14);
+        g.setColor(new Color(withAlpha(C_BORDER, 0xCC), true));
+        g.drawRoundRect(654, 15, 134, 34, 14, 14);
+        textCentered(g, "Profile: " + prof.label, 721, 37, F_SMALL,
+            prof == ClientProfiles.CUSTOM ? C_TEXT_SEC : C_ACCENT);
+
+        AetherTheme theme = AetherTheme.current();
+        g.setColor(new Color(withAlpha(C_CARD, 0xCC), true));
+        g.fillRoundRect(796, 15, 166, 34, 14, 14);
+        g.setColor(new Color(withAlpha(C_BORDER, 0xCC), true));
+        g.drawRoundRect(796, 15, 166, 34, 14, 14);
+        g.setColor(new Color(theme.modsAccent, true));
+        g.fillOval(810, 27, 10, 10);
+        text(g, "Theme: " + theme.label, 826, 37, F_SMALL, C_TEXT);
         textCentered(g, "\u00d7", 998, 40, F_HEADING, C_TEXT);
     }
 
@@ -319,7 +362,7 @@ public final class AetherModsScreen extends GuiScreen {
     }
 
     private void drawHeader(Graphics2D g) {
-        g.setColor(new Color(0x79000510, true));
+        g.setColor(new Color(withAlpha(C_SIDEBAR, 0xE6), true));
         g.fillRoundRect(CONTENT_X, 84, 548, 38, 16, 16);
         g.setColor(new Color(searchFocused ? C_ACCENT : C_TEXT_SEC, true));
         g.setStroke(new BasicStroke(2F));
@@ -329,7 +372,7 @@ public final class AetherModsScreen extends GuiScreen {
         text(g, search.isEmpty() ? "Search mods" : fit(g, search, 462, F_BODY),
             258, 108, F_BODY, search.isEmpty() ? C_TEXT_SEC : C_TEXT);
         if (!search.isEmpty()) textCentered(g, "\u00d7", 745, 109, F_BRAND, C_TEXT_SEC);
-        g.setColor(new Color(0x15FFFFFF, true));
+        g.setColor(new Color(withAlpha(C_CARD, 0xCC), true));
         g.fillRoundRect(776, 84, 114, 38, 16, 16);
         g.fillRoundRect(902, 84, 114, 38, 16, 16);
         textCentered(g, "Filter: " + filterMode.label, 833, 108, F_SUBHEAD,
@@ -421,9 +464,9 @@ public final class AetherModsScreen extends GuiScreen {
                 boolean isSelected = m == selected;
 
                 g.setStroke(new BasicStroke(1F));
-                g.setColor(new Color(hover ? 0x20E3EFFF : 0x0AE3EFFF, true));
+                g.setColor(new Color(hover ? withAlpha(C_CARD_HOVER, 0xCC) : withAlpha(C_CARD, 0x99), true));
                 g.fillRoundRect(cx, cy, cw, CARD_H, 26, 26);
-                g.setColor(new Color(isSelected ? C_ACCENT : 0x24FFFFFF, true));
+                g.setColor(new Color(isSelected ? C_ACCENT : withAlpha(C_BORDER, 0xCC), true));
                 g.drawRoundRect(cx, cy, cw, CARD_H - 1, 26, 26);
                 text(g, fit(g, m.metadata().name(), cw - 54, F_CARD_TITLE), cx + 14, cy + 29, F_CARD_TITLE, C_TEXT);
                 drawHeart(g, cx + cw - 22, cy + 23, favorites.contains(m.metadata().id()));
@@ -434,7 +477,7 @@ public final class AetherModsScreen extends GuiScreen {
                 symbol.dispose();
                 boolean settings = !m.settings().isEmpty();
                 int width = cw - (settings ? 63 : 26);
-                g.setColor(new Color(enabled ? 0x3B38C4FF : 0x85030911, true));
+                g.setColor(new Color(enabled ? withAlpha(C_ACCENT, 0x38) : withAlpha(C_TOGGLE_OFF, 0x88), true));
                 g.fillRoundRect(cx + 13, cy + 159, width, 33, 14, 14);
                 textCentered(g, enabled ? "ENABLED" : "DISABLED", cx + 13 + width / 2, cy + 180,
                     F_SUBHEAD, enabled ? C_ACCENT : C_TEXT_SEC);
@@ -643,7 +686,7 @@ public final class AetherModsScreen extends GuiScreen {
         int popX = bounds[0];
         int popY = bounds[1];
 
-        g.setColor(new Color(0xFA15171C, true));
+        g.setColor(new Color(withAlpha(C_SIDEBAR, 0xFA), true));
         g.fillRoundRect(popX, popY, PICKER_W, PICKER_H, 10, 10);
         g.setColor(new Color(C_ACCENT, true));
         g.drawRoundRect(popX, popY, PICKER_W, PICKER_H, 10, 10);
@@ -656,7 +699,7 @@ public final class AetherModsScreen extends GuiScreen {
         float r = pickerSat * (WHEEL_SIZE / 2.0F - 2.0F);
         int sx = Math.round(wx + WHEEL_SIZE / 2.0F + (float) Math.cos(angle) * r);
         int sy = Math.round(wy + WHEEL_SIZE / 2.0F + (float) Math.sin(angle) * r);
-        g.setColor(new Color(0xFF101216, true));
+        g.setColor(new Color(withAlpha(C_BG, 0xFF), true));
         g.fillOval(sx - 5, sy - 5, 10, 10);
         g.setColor(Color.WHITE);
         g.drawOval(sx - 4, sy - 4, 8, 8);
@@ -971,13 +1014,23 @@ public final class AetherModsScreen extends GuiScreen {
             if (x >= 726) { search = ""; resetGridScroll(); }
             return;
         }
+        if ((button == 0 || button == 1) && y >= 15 && y < 49 && x >= 654 && x < 788) {
+            ClientProfiles.cycle(button == 1 ? -1 : 1);
+            dirty();
+            return;
+        }
+        if ((button == 0 || button == 1) && y >= 15 && y < 49 && x >= 796 && x < 962) {
+            AetherTheme.cycle(button == 1 ? -1 : 1);
+            applyTheme();
+            dirty();
+            return;
+        }
         if (button == 0 && y >= 15 && y < 49 && x >= CONTENT_X && x < CONTENT_X + NAV.length * 144) {
             if ((x - CONTENT_X) % 144 >= 136) return;
             switch ((x - CONTENT_X) / 144) {
                 case 0: selectCategory(0); break;
                 case 1: mc.displayGuiScreen(new GuiAetherHudEditor(this)); break;
-                case 2: mc.displayGuiScreen(new GuiAetherCosmetics(this)); break;
-                case 3: mc.displayGuiScreen(new GuiAetherVideoSettings(this)); break;
+                case 2: mc.displayGuiScreen(new GuiAetherVideoSettings(this)); break;
             }
             return;
         }
@@ -1305,6 +1358,8 @@ public final class AetherModsScreen extends GuiScreen {
         hash = 31 * hash + (searchFocused ? 1 : 0);
         hash = 31 * hash + sortMode.ordinal();
         hash = 31 * hash + filterMode.ordinal();
+        hash = 31 * hash + AetherTheme.current().ordinal();
+        hash = 31 * hash + ClientProfiles.current().ordinal();
         hash = 31 * hash + (category == null ? 0 : category.ordinal());
         hash = 31 * hash + (selected == null ? 0 : selected.hashCode());
         hash = 31 * hash + editText.hashCode();

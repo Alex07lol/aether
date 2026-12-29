@@ -2,6 +2,7 @@ package dev.aether.fabric.graphics;
 
 import dev.aether.fabric.AetherFabricClient;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.util.ResourceLocation;
@@ -23,7 +24,7 @@ public final class PackSky {
     public static void reload(IResourceManager resources) {
         List<PackSky> found = new ArrayList<>();
         for (String root : new String[]{"optifine", "mcpatcher"}) {
-            for (int i = 1; i <= 8; i++) {
+            for (int i = 0; i <= 32; i++) {
                 ResourceLocation key = new ResourceLocation(root + "/sky/world0/sky" + i + ".properties");
                 try (InputStream in = resources.getResource(key).getInputStream()) {
                     byte[] bytes = new byte[16385];
@@ -36,8 +37,7 @@ public final class PackSky {
                     try (DataInputStream png = new DataInputStream(resources.getResource(sky.texture).getInputStream())) {
                         if (png.readLong() != 0x89504e470d0a1a0aL || png.readInt() != 13 || png.readInt() != 0x49484452) continue;
                         int width = png.readInt(), height = png.readInt();
-                        if (width > 0 && width <= 6144 && height > 0 && height <= 4096
-                                && width * 2 == height * 3) found.add(sky);
+                        if (width > 0 && width <= 8192 && height > 0 && height <= 8192) found.add(sky);
                     }
                 } catch (IOException | IllegalArgumentException ignored) {
                     // Missing or malformed layers never replace the vanilla sky.
@@ -57,46 +57,63 @@ public final class PackSky {
         float angle = mc.theWorld.getCelestialAngle(partial);
         float rain = mc.theWorld.getRainStrength(partial);
         float thunder = mc.theWorld.getThunderStrength(partial);
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT);
-        GL11.glPushMatrix();
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+        GlStateManager.pushMatrix();
         try {
-            GL11.glRotatef(-angle * 360, 1, 0, 0);
-            GL11.glDisable(GL11.GL_ALPHA_TEST);
-            GL11.glDisable(GL11.GL_CULL_FACE);
+            GlStateManager.rotate(-angle * 360.0F, 1.0F, 0.0F, 0.0F);
+            GlStateManager.enableTexture2D();
+            GlStateManager.disableAlpha();
+            GlStateManager.disableCull();
+            GlStateManager.disableFog();
+            GlStateManager.depthMask(false);
             for (PackSky sky : current) {
                 SkyLayer l = sky.layer;
                 float a = l.opacity(time, rain, thunder);
                 if (a <= .001F) continue;
                 manager.bindTexture(sky.texture);
-                GL11.glEnable(GL11.GL_BLEND);
-                GL11.glColor4f(1, 1, 1, a);
+                GlStateManager.enableBlend();
+                GlStateManager.color(1.0F, 1.0F, 1.0F, a);
                 switch (l.blend) {
-                    case "replace": GL11.glDisable(GL11.GL_BLEND); GL11.glColor4f(1,1,1,1); break;
-                    case "alpha": GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA); break;
+                    case "replace":
+                        GlStateManager.disableBlend();
+                        GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+                        break;
+                    case "alpha":
+                        GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
+                        break;
+                    case "multiply":
+                        GlStateManager.color(a, a, a, a);
+                        GlStateManager.tryBlendFuncSeparate(GL11.GL_DST_COLOR, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
+                        break;
+                    case "dodge":
                     case "screen":
-                        GL11.glColor4f(a,a,a,1);
-                        GL11.glBlendFunc(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_COLOR); break;
-                    default: GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+                        GlStateManager.color(a, a, a, 1.0F);
+                        GlStateManager.tryBlendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_COLOR, 1, 0);
+                        break;
+                    default:
+                        GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE, 1, 0);
                 }
-                GL11.glPushMatrix();
+                GlStateManager.pushMatrix();
                 try {
                     double cycles = Math.floorDiv(time - 6000L, 24000L) + (double)angle;
-                    GL11.glRotatef((float)((cycles * l.speed % 1) * 360), l.x, l.y, l.z);
-                    GL11.glRotatef(90, 1, 0, 0);
-                    GL11.glRotatef(-90, 0, 0, 1);
+                    GlStateManager.rotate((float)((cycles * l.speed % 1) * 360), l.x, l.y, l.z);
+                    GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F);
+                    GlStateManager.rotate(-90.0F, 0.0F, 0.0F, 1.0F);
                     face(4);
-                    GL11.glRotatef(90, 1, 0, 0); face(1);
-                    GL11.glRotatef(90, 1, 0, 0); face(0);
-                    GL11.glRotatef(90, 1, 0, 0); face(5);
-                    GL11.glRotatef(90, 1, 0, 0);
-                    GL11.glRotatef(90, 0, 0, 1); face(2);
-                    GL11.glRotatef(180, 0, 0, 1); face(3);
+                    GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F); face(1);
+                    GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F); face(0);
+                    GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F); face(5);
+                    GlStateManager.rotate(90.0F, 1.0F, 0.0F, 0.0F);
+                    GlStateManager.rotate(90.0F, 0.0F, 0.0F, 1.0F); face(2);
+                    GlStateManager.rotate(180.0F, 0.0F, 0.0F, 1.0F); face(3);
                 } finally {
-                    GL11.glPopMatrix();
+                    GlStateManager.popMatrix();
                 }
             }
         } finally {
-            GL11.glPopMatrix();
+            GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
+            GlStateManager.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE, 1, 0);
+            GlStateManager.popMatrix();
             GL11.glPopAttrib();
         }
     }

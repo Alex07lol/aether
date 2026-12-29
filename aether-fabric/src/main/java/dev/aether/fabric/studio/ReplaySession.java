@@ -280,7 +280,7 @@ public final class ReplaySession {
     }
 
     public void start(Minecraft mc) {
-        start(mc, null, null);
+        start(mc, dev.aether.fabric.studio.audio.RecordingAudio.defaultOutput(), null);
     }
 
     public void start(Minecraft mc, String desktop, String microphone) {

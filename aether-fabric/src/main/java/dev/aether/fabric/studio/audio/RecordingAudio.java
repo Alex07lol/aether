@@ -10,7 +10,8 @@ import java.util.concurrent.TimeUnit;
 
 /** One manual recording. Device I/O and final muxing never run on the render thread. */
 public final class RecordingAudio {
-    public static final String GAME = "Game only (Pulse)";
+    public static final String GAME = GameStream.isWindows() ? "Game audio (WASAPI)" : "Game only (Pulse)";
+    public static final String DESKTOP_WIN = "Desktop (WASAPI)";
     private final List<Track> tracks = new ArrayList<>(2);
     private final String ffmpeg;
     private final Path video;
@@ -21,6 +22,10 @@ public final class RecordingAudio {
     private final Devices devices;
     private volatile boolean stopping;
 
+    public static String defaultOutput() {
+        return GAME;
+    }
+
     public RecordingAudio(String ffmpeg, File video, String desktop, String microphone) {
         this(ffmpeg, video, desktop, microphone, RecordingAudio::open);
     }
@@ -30,7 +35,10 @@ public final class RecordingAudio {
         this.ffmpeg = ffmpeg;
         this.video = video.toPath().toAbsolutePath();
         origin = System.nanoTime();
-        if (desktop != null) tracks.add(new Track(GAME.equals(desktop) ? "Game" : "Desktop", desktop));
+        if (desktop != null) {
+            String trackLabel = GAME.equals(desktop) ? "Game" : "Desktop";
+            tracks.add(new Track(trackLabel, desktop));
+        }
         if (microphone != null && !microphone.equals(desktop)) tracks.add(new Track("Microphone", microphone));
         for (Track track : tracks) track.start();
     }
@@ -97,10 +105,10 @@ public final class RecordingAudio {
             setDaemon(true);
         }
 
-        private void captureGame() throws IOException, InterruptedException {
+        private void captureLoopback(boolean processOnly) throws IOException, InterruptedException {
             format = new AudioFormat(48000,16,2,true,false);
             pcm = Files.createTempFile(video.getParent(), ".aether-audio-", ".pcm");
-            Process source = GameStream.start();
+            Process source = GameStream.start(processOnly);
             try (InputStream in = source.getInputStream();
                     OutputStream out = new BufferedOutputStream(Files.newOutputStream(pcm),65536)) {
                 byte[] bytes = new byte[8192];
@@ -109,12 +117,12 @@ public final class RecordingAudio {
                     int n = Math.min(bytes.length, in.available());
                     if (n == 0) {
                         if (!source.isAlive() || (!live && System.nanoTime() > deadline))
-                            throw new IOException("No game samples");
+                            throw new IOException("No audio samples");
                         Thread.sleep(5);
                         continue;
                     }
                     n = in.read(bytes,0,n);
-                    if (n <= 0) throw new IOException("Game input closed");
+                    if (n <= 0) throw new IOException("Audio input closed");
                     if (!live) {
                         offset = Math.max(0, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - origin) - n / 192);
                         live = true;
@@ -131,7 +139,9 @@ public final class RecordingAudio {
             try {
                 if (stopping) return;
                 if (label.equals("Game")) {
-                    captureGame();
+                    captureLoopback(true);
+                } else if (DESKTOP_WIN.equals(device)) {
+                    captureLoopback(false);
                 } else try (TargetDataLine line = devices.open(device, label.equals("Desktop"))) {
                     if (stopping) return;
                     format = line.getFormat();

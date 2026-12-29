@@ -71,9 +71,9 @@ public final class AetherFabricClient implements ClientModInitializer {
         enableDefault(new dev.aether.module.impl.performance.FastMathModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.FastRenderModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.SmoothFpsModule());
-        AbstractModule.registerModule(new dev.aether.module.impl.performance.RenderRegionsModule());
+        enableDefault(new dev.aether.module.impl.performance.RenderRegionsModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.LazyChunkLoadingModule());
-        AbstractModule.registerModule(new dev.aether.module.impl.performance.SmartAnimationsModule());
+        enableDefault(new dev.aether.module.impl.performance.SmartAnimationsModule());
         dev.aether.module.impl.performance.PriorityBoostModule priorityBoost =
             new dev.aether.module.impl.performance.PriorityBoostModule();
         if (dev.aether.fabric.performance.WindowsPriorityBoost.isSupported()) {
@@ -185,9 +185,10 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new ItemTweaksModule());
         AbstractModule.registerModule(new NameTagModule());
         AbstractModule.registerModule(new TimeChangerModule());
-        AbstractModule.registerModule(new SkyCustomizationModule());
+        enableDefault(new SkyCustomizationModule());
         AbstractModule.registerModule(new dev.aether.module.impl.graphics.PackTextModule());
         AbstractModule.registerModule(new ParticleDetailsModule());
+        AbstractModule.registerModule(new ParticleModifierModule());
         AbstractModule.registerModule(new TextureAnimationsModule());
         AbstractModule.registerModule(new TextureQualityModule());
         AbstractModule.registerModule(new EdgeSmoothingModule());

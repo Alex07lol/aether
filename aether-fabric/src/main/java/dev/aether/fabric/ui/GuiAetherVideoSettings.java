@@ -103,20 +103,14 @@ public final class GuiAetherVideoSettings extends GuiScreen {
         allOffBtn = null;
 
         if (page == null) {
-            addToggle("Presets", () -> "Choose...", () -> pending=() -> mc.displayGuiScreen(new VideoSetup(this, false)),
-                "Maximum FPS, Competitive, Balanced or Quality.");
-            addToggle("Resolution", () -> mc.displayWidth+" x "+mc.displayHeight, () -> pending=() -> {
-                page="Display"; scroll=0; initGui();
-            }, "Choose an available display size and test it for 15 seconds.");
             buildMainPage();
-            if (cells.size() % 2 == 1) cells.add(null);
             for (int i = 0; i < PAGES.length; i++) {
                 cells.add(new TipButton(PAGE_BASE + i, PAGES[i][0] + "...",
                     "Open " + PAGES[i][1].toLowerCase() + ".", null));
             }
-            // Keep navigation directly below display, graphics and world scale on small GUI sizes.
-            cells.add(null);
-            java.util.Collections.rotate(cells.subList(6,cells.size()), PAGES.length+1);
+            addToggle("Resolution", () -> mc.displayWidth+" x "+mc.displayHeight, () -> pending=() -> {
+                page="Display"; scroll=0; initGui();
+            }, "Choose an available display size and test it for 15 seconds.");
         } else if ("Display".equals(page)) {
             buildDisplayPage();
         } else if ("Quality".equals(page)) {
@@ -163,17 +157,6 @@ public final class GuiAetherVideoSettings extends GuiScreen {
         addToggle("Graphics", () -> g.fancyGraphics ? "Fancy" : "Fast",
             () -> { g.fancyGraphics = !g.fancyGraphics; if (mc.theWorld!=null) mc.renderGlobal.loadRenderers(); g.saveOptions(); },
             "Default tree, weather and vignette quality. Individual overrides take priority.");
-        addToggle("Clouds", () -> cloudsLabel(g.clouds),
-            () -> {
-                g.clouds = (g.clouds + 1) % 3;
-                if (g.clouds==2) VideoProfile.cloudWalls();
-                g.saveOptions();
-            },
-            "Flat or 3D clouds. Hidden below 4 chunks and by some shader packs.");
-        detail(Option.TREES,"Trees",true,"Fast uses opaque leaves. Smart removes hidden faces. Fancy keeps transparent layers.",
-            "Default","Fast","Smart","Fancy");
-        addSlider("World Resolution",25,100,5,()->(float)Option.SCALE.get(),v->Option.SCALE.set(Math.round(v)),
-            v->Math.round(v)+"%","Scales the 3D world only. Shader packs can require native resolution.");
         addSlider("Render Distance", 2, 32, 1, () -> (float) g.renderDistanceChunks,
             v -> { g.renderDistanceChunks = Math.round(v); mc.renderGlobal.setDisplayListEntitiesDirty(); g.saveOptions(); },
             v -> Math.round(v) + " chunks",
@@ -185,21 +168,6 @@ public final class GuiAetherVideoSettings extends GuiScreen {
             v -> { g.limitFramerate = Math.round(v); g.saveOptions(); },
             v -> Math.round(v) >= 260 ? "Unlimited" : (Math.round(v) + " FPS"),
             "Frame rate cap. All the way right is Unlimited.");
-        addToggle("VSync", () -> boolStr(g.enableVsync),
-            () -> { g.enableVsync = !g.enableVsync; org.lwjgl.opengl.Display.setVSyncEnabled(g.enableVsync); g.saveOptions(); },
-            "Matches monitor refresh rate. Prevents tearing but adds input latency.");
-        addToggle("View Bobbing", () -> boolStr(g.viewBobbing),
-            () -> { g.viewBobbing = !g.viewBobbing; g.saveOptions(); },
-            "Camera bobs while walking.");
-        addToggle("Dynamic FOV", () -> {
-                AbstractModule m = AbstractModule.getModule(ZoomModule.ID);
-                return boolStr(m == null || m.boolValue("dynamicFov", true));
-            },
-            () -> {
-                AbstractModule m = AbstractModule.getModule(ZoomModule.ID);
-                if (m != null) m.setBoolValue("dynamicFov", !m.boolValue("dynamicFov", true));
-            },
-            "Sprinting, speed effects, and bows widen or narrow FOV.");
         addToggle("GUI Scale", () -> guiScaleLabel(g.guiScale),
             () -> {
                 g.guiScale = (g.guiScale + 1) % 4;
@@ -212,15 +180,43 @@ public final class GuiAetherVideoSettings extends GuiScreen {
             v -> { g.gammaSetting = v / 100F; g.saveOptions(); },
             v -> Math.round(v) == 0 ? "Moody" : (Math.round(v) >= 100 ? "Bright" : ("+" + Math.round(v) + "%")),
             "Vanilla gamma brightness.");
+        addToggle("View Bobbing", () -> boolStr(g.viewBobbing),
+            () -> { g.viewBobbing = !g.viewBobbing; g.saveOptions(); },
+            "Camera bobs while walking.");
         addToggle("Use VBOs", () -> boolStr(g.useVbo),
             () -> { g.useVbo = !g.useVbo; mc.renderGlobal.loadRenderers(); g.saveOptions(); },
             "Vertex Buffer Objects: usually faster on modern GPUs.");
-        addToggle("Alternate Blocks", () -> boolStr(g.allowBlockAlternatives),
-            () -> { g.allowBlockAlternatives = !g.allowBlockAlternatives; mc.renderGlobal.loadRenderers(); g.saveOptions(); },
-            "Randomly rotated block variants from resource packs.");
+        addToggle("Clouds", () -> cloudsLabel(g.clouds),
+            () -> {
+                g.clouds = (g.clouds + 1) % 3;
+                if (g.clouds==2) VideoProfile.cloudWalls();
+                g.saveOptions();
+            },
+            "Flat or 3D clouds. Hidden below 4 chunks and by some shader packs.");
+        addToggle("Dynamic FOV", () -> {
+                AbstractModule m = AbstractModule.getModule(ZoomModule.ID);
+                return boolStr(m == null || m.boolValue("dynamicFov", true));
+            },
+            () -> {
+                AbstractModule m = AbstractModule.getModule(ZoomModule.ID);
+                if (m != null) m.setBoolValue("dynamicFov", !m.boolValue("dynamicFov", true));
+            },
+            "Sprinting, speed effects, and bows widen or narrow FOV.");
+        addToggle("VSync", () -> boolStr(g.enableVsync),
+            () -> { g.enableVsync = !g.enableVsync; org.lwjgl.opengl.Display.setVSyncEnabled(g.enableVsync); g.saveOptions(); },
+            "Matches monitor refresh rate. Prevents tearing but adds input latency.");
         addChoice(DynamicLightsModule.ID, "mode", "Dynamic Lights",
             new String[] { "Off", "Fast", "Fancy" },
             "Held torches, glowstone, and burning entities emit client-side light.");
+        addSlider("World Resolution",25,100,5,()->(float)Option.SCALE.get(),v->Option.SCALE.set(Math.round(v)),
+            v->Math.round(v)+"%","Scales the 3D world only. Shader packs can require native resolution.");
+        detail(Option.TREES,"Trees",true,"Fast uses opaque leaves. Smart removes hidden faces. Fancy keeps transparent layers.",
+            "Default","Fast","Smart","Fancy");
+        addToggle("Alternate Blocks", () -> boolStr(g.allowBlockAlternatives),
+            () -> { g.allowBlockAlternatives = !g.allowBlockAlternatives; mc.renderGlobal.loadRenderers(); g.saveOptions(); },
+            "Randomly rotated block variants from resource packs.");
+        addToggle("Presets", () -> "Choose...", () -> pending=() -> mc.displayGuiScreen(new VideoSetup(this, false)),
+            "Maximum FPS, Competitive, Balanced or Quality.");
     }
 
     private void buildQualityPage() {
@@ -269,8 +265,8 @@ public final class GuiAetherVideoSettings extends GuiScreen {
         addChoice(BetterGrassModule.ID, "mode", "Better Grass",
             new String[] { "Off", "Fast", "Fancy" },
             "Extends top grass texture onto grass block sides.");
-        addModuleToggle(SkyCustomizationModule.ID, "Custom Sky",
-            "Enables custom skybox & celestial customization.");
+        addModuleSetting(SkyCustomizationModule.ID, "packSky", "Custom Sky",
+            "Enables OptiFine and MCPatcher custom sky layers from resource packs.");
     }
 
     private void buildDetailsPage() {
@@ -374,11 +370,32 @@ public final class GuiAetherVideoSettings extends GuiScreen {
         }
         addModuleToggle(ParticleDetailsModule.ID, "Particle Details",
             "Master switch for Aether particle filters.");
-        String[] pNames = { "Smoke", "Flame", "Portal", "Redstone", "Explosions", "Fireworks", "Rain Splashes", "Critical Hits" };
-        String[] pKeys = { "smoke", "flame", "portal", "redstone", "explosions", "fireworks", "rain", "critical" };
+        String[] pNames = { "Smoke", "Flame", "Portal", "Redstone", "Explosions", "Fireworks", "Rain Splashes" };
+        String[] pKeys = { "smoke", "flame", "portal", "redstone", "explosions", "fireworks", "rain" };
         for (int i = 0; i < pKeys.length; i++) {
             addModuleSetting(ParticleDetailsModule.ID, pKeys[i], pNames[i],
                 "Toggle " + pNames[i].toLowerCase() + " particles.");
+        }
+        addModuleToggle(dev.aether.module.impl.graphics.ParticleModifierModule.ID, "Particle Modifier",
+            "Master switch for combat hit particle modifications.");
+        addModuleSetting(dev.aether.module.impl.graphics.ParticleModifierModule.ID, "showCriticals", "Show Criticals",
+            "Toggle critical hit particles.");
+        addModuleSetting(dev.aether.module.impl.graphics.ParticleModifierModule.ID, "showSharpness", "Show Sharpness",
+            "Toggle sharpness hit particles.");
+        addModuleSetting(dev.aether.module.impl.graphics.ParticleModifierModule.ID, "alwaysSharpness", "Always Sharpness",
+            "Emit blue sharpness stars on every hit even without a Sharpness weapon.");
+        addModuleSetting(dev.aether.module.impl.graphics.ParticleModifierModule.ID, "alwaysCriticals", "Always Criticals",
+            "Emit critical hit stars on every melee hit.");
+        AbstractModule parts = AbstractModule.getModule(dev.aether.module.impl.graphics.ParticleModifierModule.ID);
+        if (parts != null) {
+            addSlider("Crit Multiplier", 1, 10, 1, () -> (float) parts.intValue("critMultiplier", 1),
+                v -> { parts.setNumberValue("critMultiplier", Math.round(v)); FabricModuleConfig.changed(); },
+                v -> Math.round(v) + "x",
+                "Multiplies critical hit particle bursts (1x-10x).");
+            addSlider("Sharpness Mult", 1, 10, 1, () -> (float) parts.intValue("sharpnessMultiplier", 1),
+                v -> { parts.setNumberValue("sharpnessMultiplier", Math.round(v)); FabricModuleConfig.changed(); },
+                v -> Math.round(v) + "x",
+                "Multiplies sharpness hit particle bursts (1x-10x).");
         }
     }
 
@@ -597,7 +614,7 @@ public final class GuiAetherVideoSettings extends GuiScreen {
         AbstractModule parts = AbstractModule.getModule(ParticleDetailsModule.ID);
         if (parts != null) {
             if (on) parts.enable(); else parts.disable();
-            for (String k : new String[] { "smoke", "flame", "portal", "redstone", "explosions", "fireworks", "rain", "critical" }) {
+            for (String k : new String[] { "smoke", "flame", "portal", "redstone", "explosions", "fireworks", "rain" }) {
                 parts.setBoolValue(k, on);
             }
         }
@@ -682,10 +699,11 @@ public final class GuiAetherVideoSettings extends GuiScreen {
         int boxH = lines.size() * 10 + 8;
         int tx = Math.min(mouseX + 8, width - boxW - 14);
         int ty = Math.min(mouseY + 12, height - boxH - 6);
-        Gui.drawRect(tx, ty, tx + boxW + 10, ty + boxH, 0xE810141C);
-        Gui.drawRect(tx, ty, tx + boxW + 10, ty + 1, 0xFF6495ED);
+        AetherTheme theme = AetherTheme.current();
+        Gui.drawRect(tx, ty, tx + boxW + 10, ty + boxH, (theme.bg & 0x00FFFFFF) | 0xE8000000);
+        Gui.drawRect(tx, ty, tx + boxW + 10, ty + 1, theme.accent);
         for (int i = 0; i < lines.size(); i++) {
-            fontRendererObj.drawStringWithShadow(lines.get(i), tx + 5, ty + 5 + i * 10, 0xE0E4EC);
+            fontRendererObj.drawStringWithShadow(lines.get(i), tx + 5, ty + 5 + i * 10, theme.text);
         }
     }
 
