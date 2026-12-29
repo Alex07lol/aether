@@ -859,22 +859,20 @@ fn launch_game(
         .arg(format!("-Xms{}M", settings.heap_mb.min(1024).max(256)))
         .arg(format!("-Xmx{}M", settings.heap_mb))
         .args([
-            "-XX:+UseG1GC",
+            "-XX:+UseZGC",
             "-XX:+UnlockExperimentalVMOptions",
-            "-XX:MaxGCPauseMillis=10",
             "-XX:+ParallelRefProcEnabled",
-            "-XX:G1NewSizePercent=20",
-            "-XX:G1ReservePercent=20",
-            "-XX:InitiatingHeapOccupancyPercent=15",
             "-XX:+DisableExplicitGC",
             "-XX:+PerfDisableSharedMem",
             "-XX:+AlwaysPreTouch",
+            "--enable-native-access=ALL-UNNAMED",
+            "--add-opens",
+            "java.base/java.nio=ALL-UNNAMED",
+            "--add-opens",
+            "java.base/java.lang=ALL-UNNAMED",
             "-Dfml.ignoreInvalidMinecraftCertificates=true",
             "-Dfml.ignorePatchDiscrepancies=true",
         ]);
-    if cfg!(windows) {
-        command.arg("--enable-native-access=ALL-UNNAMED");
-    }
     command
         .arg(format!(
             "-Djava.library.path={}",

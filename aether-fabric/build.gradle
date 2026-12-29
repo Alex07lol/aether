@@ -20,7 +20,12 @@ loom {
     runs {
         client {
             // Astatine reaches Vulkan through the FFM API and its own native library.
-            vmArgs '--enable-native-access=ALL-UNNAMED'
+            vmArgs '--enable-native-access=ALL-UNNAMED',
+                   '-XX:+UseZGC',
+                   '-XX:+UnlockExperimentalVMOptions',
+                   '-XX:+DisableExplicitGC',
+                   '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
+                   '--add-opens', 'java.base/java.lang=ALL-UNNAMED'
             // Renderer comparisons need different JVM flags per run (scripts/bench-vulkan.sh).
             def extraJvmArgs = System.getenv('AETHER_JVM_ARGS')
             if (extraJvmArgs) {
