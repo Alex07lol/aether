@@ -68,7 +68,7 @@ public final class BlurRuntimeManager {
     private volatile boolean workerRunning;
     private volatile String cachedCliPath;
     private volatile String cachedStatus = "Not checked";
-    private int jobSeq;
+    private final java.util.concurrent.atomic.AtomicInteger jobSeq = new java.util.concurrent.atomic.AtomicInteger();
 
     private BlurRuntimeManager() {}
 
@@ -171,7 +171,7 @@ public final class BlurRuntimeManager {
             NotificationService.push(NotificationService.Level.ERROR, "Blur Config Invalid", errs.get(0), 3500L);
             return null;
         }
-        BlurJob job = new BlurJob("blur-" + (++jobSeq), inputFile, configName, config.copy());
+        BlurJob job = new BlurJob("blur-" + jobSeq.incrementAndGet(), inputFile, configName, config.copy());
         boolean defer = AutoClipConfig.instance().deferProcessingUntilIdle && isPlayerInWorld();
         job.status = defer ? JobStatus.DEFERRED : JobStatus.QUEUED;
         job.statusDetail = defer ? "Deferred until gameplay ends" : "Queued";
@@ -237,19 +237,28 @@ public final class BlurRuntimeManager {
         try {
             while (true) {
                 BlurJob next = null;
-                for (int i = jobs.size() - 1; i >= 0; i--) {
-                    BlurJob candidate = jobs.get(i);
-                    if (candidate.status == JobStatus.QUEUED) {
-                        next = candidate;
-                        break;
-                    }
+                // Iterate a stable snapshot even while the UI removes jobs.
+                for (BlurJob candidate : jobs) {
+                    if (candidate.status == JobStatus.QUEUED) next = candidate;
                 }
                 if (next == null) break;
-                executeJob(gameDir, next);
+                try {
+                    executeJob(gameDir, next);
+                } catch (RuntimeException ex) {
+                    next.status = JobStatus.FAILED;
+                    next.statusDetail = ex.toString();
+                }
             }
         } finally {
             synchronized (workerLock) {
                 workerRunning = false;
+                // An enqueue between the empty scan and this lock saw a running worker.
+                for (BlurJob job : jobs) {
+                    if (job.status == JobStatus.QUEUED) {
+                        ensureWorker(gameDir);
+                        break;
+                    }
+                }
             }
         }
     }

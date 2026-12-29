@@ -20,7 +20,7 @@ public abstract class NetHandlerPlayClientMixin {
 
     @Shadow private Minecraft gameController;
 
-    @Inject(method = "handleEntityStatus", at = @At("HEAD"), require = 0)
+    @Inject(method = "handleEntityStatus", at = @At("RETURN"), require = 0)
     private void aether$entityStatus(S19PacketEntityStatus packetIn, CallbackInfo ci) {
         if (gameController == null || gameController.theWorld == null || packetIn == null) return;
         Entity target = packetIn.getEntity(gameController.theWorld);
@@ -29,19 +29,19 @@ public abstract class NetHandlerPlayClientMixin {
         }
     }
 
-    @Inject(method = "handleChat", at = @At("HEAD"), require = 0)
+    @Inject(method = "handleChat", at = @At("RETURN"), require = 0)
     private void aether$serverChat(S02PacketChat packetIn, CallbackInfo ci) {
         if (packetIn == null || packetIn.getChatComponent() == null) return;
         AutoClipService.instance().onChatMessage(
             packetIn.getChatComponent().getFormattedText(), packetIn.getType());
     }
 
-    @Inject(method = "handleRespawn", at = @At("HEAD"), require = 0)
+    @Inject(method = "handleRespawn", at = @At("RETURN"), require = 0)
     private void aether$respawn(S07PacketRespawn packetIn, CallbackInfo ci) {
         AutoClipService.instance().onWorldOrConnectionChange();
     }
 
-    @Inject(method = "handleDisconnect", at = @At("HEAD"), require = 0)
+    @Inject(method = "handleDisconnect", at = @At("RETURN"), require = 0)
     private void aether$disconnect(S40PacketDisconnect packetIn, CallbackInfo ci) {
         AutoClipService.instance().onWorldOrConnectionChange();
     }

@@ -26,7 +26,8 @@ public final class PendingHighlightManager {
         public int maxCombo;
         public final List<HighlightKind> events = new ArrayList<HighlightKind>();
         public final List<String> opponents = new ArrayList<String>();
-        public final List<String> pinnedKeys = new ArrayList<String>();
+        File source;
+        final List<String> pinnedKeys = new ArrayList<String>();
         public volatile File savedFile;
         public volatile String processingStatus = "Pending";
         public volatile String blurConfigName = "";
@@ -84,7 +85,7 @@ public final class PendingHighlightManager {
         if (cfg.overlapMerging && !pending.isEmpty()) {
             long mergeWindowMs = (long) cfg.mergeIntervalSec * 1000L;
             HighlightEntry tail = pending.get(pending.size() - 1);
-            if ((eventEpochMs - tail.eventEpochMs) <= mergeWindowMs && clipStartEpochMs <= tail.clipEndEpochMs) {
+            if (tail.source == bufferDir && (eventEpochMs - tail.eventEpochMs) <= mergeWindowMs && clipStartEpochMs <= tail.clipEndEpochMs) {
                 long maxCombinedMs = (long) cfg.maxCandidateDurationSec * 1000L;
                 long proposedEnd = Math.max(tail.clipEndEpochMs, clipEndEpochMs);
                 long proposedStart = Math.min(tail.clipStartEpochMs, clipStartEpochMs);
@@ -97,11 +98,7 @@ public final class PendingHighlightManager {
                     if (opponent != null && !opponent.isEmpty() && !tail.opponents.contains(opponent)) {
                         tail.opponents.add(opponent);
                     }
-                    List<String> moreKeys = segmentBuffer.retainRange(gameDir, bufferDir, proposedStart, proposedEnd, cfg);
-                    for (String k : moreKeys) {
-                        if (!tail.pinnedKeys.contains(k)) tail.pinnedKeys.add(k);
-                        else segmentBuffer.releaseKeys(java.util.Collections.singletonList(k));
-                    }
+                    segmentBuffer.pin(gameDir, tail, cfg);
                     return tail;
                 }
             }
@@ -109,13 +106,13 @@ public final class PendingHighlightManager {
 
         if (pending.size() >= cfg.maxPendingHighlights) {
             HighlightEntry dropped = pending.remove(0);
-            segmentBuffer.releaseKeys(dropped.pinnedKeys);
+            segmentBuffer.discard(dropped);
         }
 
         HighlightEntry entry = new HighlightEntry("hl-" + (++seq), nowMs, eventEpochMs, serverHost,
             clipStartEpochMs, clipEndEpochMs, expiresAt, kind, opponent, combo);
-        List<String> keys = segmentBuffer.retainRange(gameDir, bufferDir, clipStartEpochMs, clipEndEpochMs, cfg);
-        entry.pinnedKeys.addAll(keys);
+        entry.source = bufferDir;
+        segmentBuffer.pin(gameDir, entry, cfg);
         pending.add(entry);
         selectedIndex = pending.size() - 1;
         return entry;
@@ -127,7 +124,7 @@ public final class PendingHighlightManager {
         while (it.hasNext()) {
             HighlightEntry e = it.next();
             if (e.expiresEpochMs <= nowMs) {
-                segmentBuffer.releaseKeys(e.pinnedKeys);
+                segmentBuffer.discard(e);
                 it.remove();
                 removed = true;
             }
@@ -185,7 +182,7 @@ public final class PendingHighlightManager {
         while (accepted.size() > 50) accepted.remove(accepted.size() - 1);
         NotificationService.push(NotificationService.Level.INFO, "AutoClip Accepted",
             "Saving " + entry.primaryLabel(), 2200L);
-        segmentBuffer.exportAcceptedAsync(gameDir, bufferDir, entry, cfg, onSaved);
+        segmentBuffer.accept(gameDir, entry, onSaved);
         return entry;
     }
 
@@ -194,7 +191,7 @@ public final class PendingHighlightManager {
         if (pending.isEmpty()) return null;
         int idx = Math.max(0, Math.min(pending.size() - 1, selectedIndex));
         HighlightEntry removed = pending.remove(idx);
-        segmentBuffer.releaseKeys(removed.pinnedKeys);
+        segmentBuffer.discard(removed);
         if (selectedIndex >= pending.size()) selectedIndex = Math.max(0, pending.size() - 1);
         NotificationService.push(NotificationService.Level.INFO, "AutoClip Discarded",
             removed.primaryLabel(), 1800L);
@@ -205,7 +202,7 @@ public final class PendingHighlightManager {
         for (int i = 0; i < pending.size(); i++) {
             if (pending.get(i).id.equals(id)) {
                 HighlightEntry removed = pending.remove(i);
-                segmentBuffer.releaseKeys(removed.pinnedKeys);
+                segmentBuffer.discard(removed);
                 if (selectedIndex >= pending.size()) selectedIndex = Math.max(0, pending.size() - 1);
                 return removed;
             }
@@ -215,7 +212,7 @@ public final class PendingHighlightManager {
 
     public synchronized void clearPending() {
         for (HighlightEntry e : pending) {
-            segmentBuffer.releaseKeys(e.pinnedKeys);
+            segmentBuffer.discard(e);
         }
         pending.clear();
         selectedIndex = 0;

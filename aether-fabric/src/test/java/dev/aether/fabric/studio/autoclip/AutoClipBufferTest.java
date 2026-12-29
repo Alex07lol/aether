@@ -14,6 +14,7 @@ public final class AutoClipBufferTest {
         testRetentionOverlapMergeAndRejectionCleanup();
         testBoundedQueueAndExpirationCleanup();
         testDisabledAutoClipZeroOverhead();
+        testDisableClearsPendingAndReplayKeyIsFree();
         System.out.println("AutoClipBufferTest passed");
     }
 
@@ -34,6 +35,9 @@ public final class AutoClipBufferTest {
         writeSeg(bufDir, "seg_0003.ts", 4096, base + 4000L);
         writeSeg(bufDir, "seg_0004.ts", 4096, base + 6000L);
 
+        Files.write(new File(bufDir, "list.csv").toPath(), java.util.Arrays.asList(
+            "seg_0001.ts,0,2", "seg_0002.ts,2,4", "seg_0003.ts,4,6"));
+        assertTrue(SegmentIndex.read(bufDir).size() == 3, "exclude unclosed fourth segment");
         AutoClipConfig cfg = new AutoClipConfig();
         cfg.enabled = true;
         cfg.confirmationTimeoutSec = 15;
@@ -50,6 +54,7 @@ public final class AutoClipBufferTest {
         HighlightEntry e1 = mgr.offerHighlight(gameDir, bufDir, HighlightKind.BED_DESTRUCTION,
             "", 0, base - 500L, base + 2000L, "mc.hypixel.net", cfg, base + 2100L);
         assertTrue(e1 != null && mgr.pendingSnapshot(base + 2200L).size() == 1, "first highlight queued");
+        mgr.segmentBuffer().awaitIdle();
         assertTrue(mgr.segmentBuffer().pinnedSegmentCount() > 0, "segments retained");
 
         // Highlight 2 overlaps within merge interval -> merges into 1 highlight sharing retained segments!
@@ -61,6 +66,7 @@ public final class AutoClipBufferTest {
         // Rejecting discards retained segments cleanly and creates ZERO permanent highlight files
         mgr.rejectActive(base + 5000L);
         assertTrue(mgr.pendingSnapshot(base + 5000L).isEmpty(), "pending cleared after reject");
+        mgr.segmentBuffer().awaitIdle();
         assertTrue(mgr.segmentBuffer().pinnedSegmentCount() == 0, "all retained segments released");
         assertTrue(mgr.segmentBuffer().retainedBytes() == 0L, "retained byte count returned to 0");
         File hlDir = new File(gameDir, "aether/replays/highlights");
@@ -87,16 +93,40 @@ public final class AutoClipBufferTest {
         mgr.clearPending();
         mgr.segmentBuffer().clearAll();
 
+        Files.write(new File(bufDir, "list.csv").toPath(), java.util.Collections.singletonList("seg_0001.ts,0,2"));
         mgr.offerHighlight(gameDir, bufDir, HighlightKind.NORMAL_KILL, "A", 4, base - 500L, base, "s", cfg, base);
         mgr.offerHighlight(gameDir, bufDir, HighlightKind.NORMAL_KILL, "B", 4, base - 500L, base + 100L, "s", cfg, base + 100L);
         mgr.offerHighlight(gameDir, bufDir, HighlightKind.NORMAL_KILL, "C", 5, base - 500L, base + 200L, "s", cfg, base + 200L);
         assertTrue(mgr.pendingSnapshot(base + 500L).size() == 2, "queue bounded to maxPendingHighlights=2");
 
+        mgr.segmentBuffer().awaitIdle();
+        assertTrue(mgr.segmentBuffer().pinnedSegmentCount() == 1, "overlapping pins share one file");
         // Advance past confirmation timeout (10s) -> automatically expires & releases segments
         assertTrue(mgr.pendingSnapshot(base + 15_000L).isEmpty(), "expired highlights cleaned automatically");
+        mgr.segmentBuffer().awaitIdle();
         assertTrue(mgr.segmentBuffer().pinnedSegmentCount() == 0, "expired retained segments freed");
 
         deleteTree(gameDir);
+    }
+
+    private static void testDisableClearsPendingAndReplayKeyIsFree() {
+        AutoClipConfig cfg = AutoClipConfig.instance();
+        boolean previous = cfg.enabled;
+        try {
+            if (new AutoClipConfig().rejectKey == org.lwjgl.input.Keyboard.KEY_F9)
+                throw new AssertionError("Default reject conflicts with Studio replay");
+            AutoClipService service = AutoClipService.instance();
+            PendingHighlightManager manager = PendingHighlightManager.instance();
+            cfg.enabled = true;
+            service.onClientTick(null, false);
+            manager.offerHighlight(null, null, HighlightKind.MANUAL, "", 0, 100L, 200L, "test", cfg, 200L);
+            cfg.enabled = false;
+            service.onClientTick(null, false);
+            assertTrue(manager.activePending(201L) == null, "disabled prompt survived");
+            manager.segmentBuffer().awaitIdle();
+        } finally {
+            cfg.enabled = previous;
+        }
     }
 
     private static void testDisabledAutoClipZeroOverhead() {

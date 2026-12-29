@@ -31,6 +31,8 @@ public final class HighlightVerifier {
         HighlightKind(String label) { this.label = label; }
     }
 
+    static final VerificationResult WAITING = VerificationResult.reject("Awaiting independent evidence");
+
     public static final class VerificationResult {
         public final boolean qualified;
         public final HighlightKind kind;
@@ -156,6 +158,12 @@ public final class HighlightVerifier {
         return false;
     }
 
+    // A counter or death packet can arrive after chat. Only the bounded retry queue calls this.
+    synchronized void allowEvidenceRetry(String raw) {
+        String clean = CombatTracker.stripFormatting(raw);
+        recentMessages.removeIf(m -> m.text.equals(clean));
+    }
+
     private synchronized boolean isDuplicateMessage(String cleanMsg, long nowMs) {
         Iterator<RecentMessage> it = recentMessages.iterator();
         while (it.hasNext()) {
@@ -185,6 +193,7 @@ public final class HighlightVerifier {
             return VerificationResult.reject("No local identity");
         }
         String clean = CombatTracker.stripFormatting(rawMessage);
+        if (chatType != 0 && chatType != 1) return VerificationResult.reject("Not chat");
         if (clean.isEmpty() || isDuplicateMessage(clean, nowMs)) {
             return VerificationResult.reject("Empty or duplicate message");
         }
@@ -202,15 +211,22 @@ public final class HighlightVerifier {
             return VerificationResult.reject("Local player not attributed");
         }
 
+        String lower = clean.toLowerCase(Locale.ROOT);
+        if (CombatTracker.containsExactUsername(clean, "assist") || lower.contains("assisted by ")
+                || hasOtherPlayerAttribution(clean, localPlayerName, localNickname)) {
+            return VerificationResult.reject("Other player credited");
+        }
         // 1. Check Bed Destruction (requires recent local bed-breaking activity or bed counter bump)
         if (cfg.bedDestruction) {
             boolean recentBedBreak = combat.hadRecentBedBreakAttempt(nowMs, 3000L);
             boolean bedCounter = lastBedCounterBumpMs > 0L && (nowMs - lastBedCounterBumpMs) <= 2500L;
-            if ((recentBedBreak || bedCounter) && !mentionsCombatKillAgainstOpponent(clean, combat, nowMs)) {
-                if (!hasOtherPlayerAttribution(clean, localPlayerName, localNickname, "")) {
-                    long startMs = Math.max(0L, nowMs - (long) cfg.preCombatSec * 1000L);
-                    return VerificationResult.accept(HighlightKind.BED_DESTRUCTION, "", 0, startMs, nowMs);
-                }
+            if ((recentBedBreak || bedCounter) && CombatTracker.containsExactUsername(clean, "bed")
+                    && (lower.contains("destroy") || lower.contains("broken") || lower.contains("broke")
+                        || lower.contains("smash") || lower.contains("break"))
+                    && (lower.contains(" by ") || firstTokenIndex(clean, localPlayerName, localNickname) == 0)) {
+                lastBedCounterBumpMs = 0L;
+                long startMs = Math.max(0L, nowMs - (long) cfg.preCombatSec * 1000L);
+                return VerificationResult.accept(HighlightKind.BED_DESTRUCTION, "", 0, startMs, nowMs);
             }
         }
 
@@ -226,16 +242,6 @@ public final class HighlightVerifier {
             }
         }
         if (matched == null) {
-            // Delay-tolerant fallback: only accept mostRecentCombatant if death was directly observed
-            // OR a personal kill/final-kill counter bumped right now.
-            CombatRecord recent = combat.mostRecentCombatant(nowMs, 3500L);
-            boolean killBump = (nowMs - Math.max(lastKillCounterBumpMs, lastFinalKillCounterBumpMs)) <= 2000L;
-            if (recent != null && (recent.deathObserved || killBump)
-                    && !hasOtherPlayerAttribution(clean, localPlayerName, localNickname, recent.username)) {
-                matched = recent;
-            }
-        }
-        if (matched == null) {
             return VerificationResult.reject("No matching local combat record");
         }
 
@@ -244,21 +250,25 @@ public final class HighlightVerifier {
             return VerificationResult.reject("Contradictory attribution (local player is victim)");
         }
 
-        // Check independent death/kill confirmation signals (not solely chat)
-        boolean deathConfirmed = matched.deathObserved && (nowMs - matched.deathObservedMs) <= 5000L;
-        boolean killCounterBumped = (nowMs - Math.max(lastKillCounterBumpMs, lastFinalKillCounterBumpMs)) <= 2500L;
-        boolean isSystemMessage = (chatType == 0 || chatType == 1);
-        if (!isSystemMessage && !deathConfirmed && !killCounterBumped) {
-            return VerificationResult.reject("Insufficient non-chat verification signals");
+        // Do not attach a later death to a team announcement or another unrelated mention.
+        if (lower.contains("teammate") || lower.contains("joined") || lower.contains("invited")
+                || lower.contains("party invite") || lower.contains("friend request")) {
+            return VerificationResult.reject("Social message");
         }
-
-        // Mandatory uninterrupted consecutive-hit qualification
         if (matched.consecutiveHits < cfg.minConsecutiveHits) {
-            return VerificationResult.reject("Combo too short (" + matched.consecutiveHits + " < " + cfg.minConsecutiveHits + ")");
+            return VerificationResult.reject("Combo too short");
+        }
+        // Check independent death/kill confirmation signals (not solely chat)
+        boolean deathConfirmed = matched.deathObserved && matched.deathObservedMs >= matched.firstConfirmedHitMs
+            && (nowMs - matched.deathObservedMs) <= 5000L;
+        long bump = Math.max(lastKillCounterBumpMs, lastFinalKillCounterBumpMs);
+        boolean killCounterBumped = bump > 0L && bump >= matched.firstConfirmedHitMs && nowMs - bump <= 2500L;
+        if (!deathConfirmed && !killCounterBumped) {
+            return WAITING;
         }
 
         // Final kill classification (strictly requires independent final-kill evidence)
-        boolean finalCounter = (nowMs - lastFinalKillCounterBumpMs) <= 2500L;
+        boolean finalCounter = killCounterBumped && lastFinalKillCounterBumpMs == bump;
         boolean finalSignal = isFinalKillSignal(clean, serverHost, cfg.serverDetectionMode);
         boolean isFinal = finalCounter || finalSignal;
 
@@ -269,6 +279,7 @@ public final class HighlightVerifier {
         if (isFinal && cfg.finalKills) {
             int combo = matched.consecutiveHits;
             String opp = matched.username;
+            lastKillCounterBumpMs = lastFinalKillCounterBumpMs = 0L;
             combat.removeRecord(matched.entityId);
             return VerificationResult.accept(HighlightKind.FINAL_KILL, opp, combo, clipStartMs, nowMs);
         }
@@ -279,6 +290,7 @@ public final class HighlightVerifier {
         if (!isFinal && cfg.normalKills) {
             int combo = matched.consecutiveHits;
             String opp = matched.username;
+            lastKillCounterBumpMs = lastFinalKillCounterBumpMs = 0L;
             combat.removeRecord(matched.entityId);
             return VerificationResult.accept(HighlightKind.NORMAL_KILL, opp, combo, clipStartMs, nowMs);
         }
@@ -290,29 +302,15 @@ public final class HighlightVerifier {
         return nick != null && !nick.isEmpty() && CombatTracker.containsExactUsername(clean, nick);
     }
 
-    private static boolean mentionsCombatKillAgainstOpponent(String clean, CombatTracker combat, long nowMs) {
-        for (CombatRecord rec : combat.activeCandidates()) {
-            if (!rec.username.isEmpty()
-                    && (nowMs - rec.lastConfirmedHitMs) <= 4000L
-                    && CombatTracker.containsExactUsername(clean, rec.username)) {
-                return true;
-            }
+    private static boolean hasOtherPlayerAttribution(String clean, String localName, String localNick) {
+        int by = clean.toLowerCase(Locale.ROOT).lastIndexOf(" by ");
+        if (by < 0) return false;
+        String tail = clean.substring(by + 4).trim();
+        // Ignore server ranks but require the first credited name to be ours.
+        while (tail.startsWith("[") && tail.indexOf(']') >= 0) {
+            tail = tail.substring(tail.indexOf(']') + 1).trim();
         }
-        return false;
-    }
-
-    private static boolean hasOtherPlayerAttribution(String clean, String localName, String localNick, String oppName) {
-        // Common server pattern: "<Victim> ... by <Killer>." -> if " by <Word>" is neither localName nor localNick, reject
-        String lower = clean.toLowerCase(Locale.ROOT);
-        int byIdx = lower.lastIndexOf(" by ");
-        if (byIdx >= 0) {
-            String tail = clean.substring(byIdx + 4);
-            if (!mentionsLocalIdentity(tail, localName, localNick)
-                    && (oppName == null || !CombatTracker.containsExactUsername(tail, oppName))) {
-                return true;
-            }
-        }
-        return false;
+        return firstTokenIndex(tail, localName, localNick) != 0;
     }
 
     private static boolean isLocalVictimPattern(String clean, String localName, String localNick, String oppName) {

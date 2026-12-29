@@ -62,6 +62,8 @@ public final class CombatTracker {
     private String lastBedPosKey;
 
     public synchronized void clear() {
+        lastLocalDeathMs = lastBedBreakAttemptMs = 0L;
+        lastBedPosKey = null;
         records.clear();
         recentKillTimestamps.clear();
     }
@@ -71,6 +73,7 @@ public final class CombatTracker {
         if (entityId < 0) return;
         pruneExpired(nowMs, cfg);
         CombatRecord rec = records.get(entityId);
+        if (rec != null && uuid != null && rec.uuid != null && !uuid.equals(rec.uuid)) rec = null;
         if (rec == null) {
             if (records.size() >= 24) {
                 Iterator<Integer> it = records.keySet().iterator();
@@ -202,8 +205,8 @@ public final class CombatTracker {
     }
 
     public synchronized void recordLocalDeath(long nowMs) {
-        lastLocalDeathMs = nowMs;
         clear();
+        lastLocalDeathMs = nowMs;
     }
 
     public synchronized long lastLocalDeathMs() {

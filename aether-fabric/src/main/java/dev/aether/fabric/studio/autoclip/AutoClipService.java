@@ -32,6 +32,19 @@ public final class AutoClipService {
     private int lastWorldHash;
     private String lastServerHost = "";
     private boolean initialized;
+    private boolean wasEnabled;
+    private final java.util.ArrayDeque<DelayedChat> delayed = new java.util.ArrayDeque<>();
+
+    private static final class DelayedChat {
+        final String text;
+        final int type;
+        final long time;
+        DelayedChat(String text, int type, long time) {
+            this.text = text;
+            this.type = type;
+            this.time = time;
+        }
+    }
 
     private AutoClipService() {}
 
@@ -96,21 +109,27 @@ public final class AutoClipService {
 
     public void onLocalDeath() {
         if (!AutoClipConfig.instance().enabled) return;
+        delayed.clear();
         combat.recordLocalDeath(System.currentTimeMillis());
     }
 
     public void onWorldOrConnectionChange() {
+        delayed.clear();
+        PendingHighlightManager.instance().clearPending();
         combat.clear();
         verifier.reset();
     }
 
     public void onChatMessage(String formattedText, int chatType) {
         AutoClipConfig cfg = AutoClipConfig.instance();
-        if (!cfg.enabled || formattedText == null || formattedText.isEmpty()) return;
+        if (!cfg.enabled || formattedText == null || formattedText.isEmpty()
+                || ReplaySession.instance().bufferDirectory() == null) return;
         Minecraft mc = Minecraft.getMinecraft();
         if (mc == null || mc.thePlayer == null || mc.theWorld == null) return;
-        pollSidebarScoreboard(mc);
+        verify(mc, formattedText, chatType, System.currentTimeMillis(), cfg);
+    }
 
+    private void verify(Minecraft mc, String formattedText, int chatType, long sent, AutoClipConfig cfg) {
         String name = mc.thePlayer.getName();
         String nick = dev.aether.module.impl.interface_.NickHiderModule.mask(name);
         if (name != null && name.equals(nick)) nick = null;
@@ -119,8 +138,12 @@ public final class AutoClipService {
         long now = System.currentTimeMillis();
         VerificationResult res = verifier.evaluateChatEvent(
             formattedText, chatType, name, nick, serverHost, combat, cfg, now);
+        if (res == HighlightVerifier.WAITING && now - sent < 1250L) {
+            if (delayed.size() >= 8) delayed.removeFirst();
+            delayed.addLast(new DelayedChat(formattedText, chatType, sent));
+        }
         if (res.qualified) {
-            triggerHighlight(res.kind, res.opponentName, res.comboHits, res.clipStartMs, res.eventMs);
+            triggerHighlight(res.kind, res.opponentName, res.comboHits, res.clipStartMs, sent);
             if (cfg.multiKills && (res.kind == HighlightKind.NORMAL_KILL || res.kind == HighlightKind.FINAL_KILL)) {
                 int multi = combat.recordMultiKillWindow(now, 8000L);
                 if (multi >= 2) {
@@ -137,7 +160,7 @@ public final class AutoClipService {
         if (mc == null) return;
         File gd = mc.mcDataDir;
         ReplaySession session = ReplaySession.instance();
-        if (!session.isBuffering() && !session.isRecording()) {
+        if (session.bufferDirectory() == null) {
             NotificationService.push(NotificationService.Level.WARNING, "AutoClip",
                 "Replay buffer is not active", 2500L);
             return;
@@ -153,6 +176,7 @@ public final class AutoClipService {
     }
 
     private void triggerHighlight(HighlightKind kind, String opponent, int combo, long clipStartMs, long eventMs) {
+        if (ReplaySession.instance().bufferDirectory() == null) return;
         Minecraft mc = Minecraft.getMinecraft();
         File gd = mc != null ? mc.mcDataDir : null;
         String host = (mc != null && mc.getCurrentServerData() != null)
@@ -165,7 +189,12 @@ public final class AutoClipService {
 
     public void onClientTick(Minecraft mc, boolean inGameplay) {
         AutoClipConfig cfg = AutoClipConfig.instance();
-        if (!cfg.enabled) return;
+        if (!cfg.enabled) {
+            if (wasEnabled) onWorldOrConnectionChange();
+            wasEnabled = false;
+            return;
+        }
+        wasEnabled = true;
         if (mc == null) return;
 
         int wh = mc.theWorld != null ? System.identityHashCode(mc.theWorld) : 0;
@@ -182,15 +211,24 @@ public final class AutoClipService {
             lastTickCheckMs = now;
             PendingHighlightManager.instance().pruneExpired(now);
             combat.pruneExpired(now, cfg);
-            if (mc.theWorld != null) pollSidebarScoreboard(mc);
+            if (mc.theWorld != null && mc.thePlayer != null && session.bufferDirectory() != null) {
+                pollSidebarScoreboard(mc);
+                for (int n = delayed.size(); n > 0; n--) {
+                    DelayedChat msg = delayed.removeFirst();
+                    if (now - msg.time > 1500L) continue;
+                    verifier.allowEvidenceRetry(msg.text);
+                    verify(mc, msg.text, msg.type, msg.time, cfg);
+                }
+            }
         }
 
         // Non-intrusive keybind handling without stealing focus
         if (inGameplay) {
-            if (cfg.acceptKey > 0 && KeyState.pressed(cfg.acceptKey)) {
+            boolean pending = PendingHighlightManager.instance().activePending(now) != null;
+            if (pending && cfg.acceptKey > 0 && KeyState.pressed(cfg.acceptKey)) {
                 PendingHighlightManager.instance().acceptActive(mc.mcDataDir, session.bufferDirectory(),
                     cfg, now, saved -> maybeQueueBlur(mc.mcDataDir, saved, cfg.blurConfigName));
-            } else if (cfg.rejectKey > 0 && KeyState.pressed(cfg.rejectKey)) {
+            } else if (pending && cfg.rejectKey > 0 && KeyState.pressed(cfg.rejectKey)) {
                 PendingHighlightManager.instance().rejectActive(now);
             } else if (cfg.manualClipKey > 0 && KeyState.pressed(cfg.manualClipKey)) {
                 triggerManualHighlight();
@@ -214,7 +252,7 @@ public final class AutoClipService {
         }
     }
 
-    private static void maybeQueueBlur(File gameDir, File savedClip, String blurConfigName) {
+    public static void maybeQueueBlur(File gameDir, File savedClip, String blurConfigName) {
         AutoClipConfig cfg = AutoClipConfig.instance();
         if (!cfg.autoProcessWithBlur || savedClip == null || !savedClip.isFile()) return;
         if (blurConfigName == null || blurConfigName.trim().isEmpty()) {

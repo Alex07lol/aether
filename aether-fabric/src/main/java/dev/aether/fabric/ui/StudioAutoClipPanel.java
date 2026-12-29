@@ -321,7 +321,8 @@ final class StudioAutoClipPanel {
                 HighlightEntry e = list.get(i);
                 if (py >= ry + 13 && py <= ry + 39) {
                     if (px >= rx + rw - 168 && px <= rx + rw - 94) {
-                        PendingHighlightManager.instance().acceptById(e.id, gameDir, ReplaySession.instance().bufferDirectory(), cfg, null);
+                        PendingHighlightManager.instance().acceptById(e.id, gameDir, ReplaySession.instance().bufferDirectory(), cfg,
+                            saved -> dev.aether.fabric.studio.autoclip.AutoClipService.maybeQueueBlur(gameDir, saved, e.blurConfigName));
                         return null;
                     }
                     if (px >= rx + rw - 86 && px <= rx + rw - 12) {

@@ -7,8 +7,11 @@ import java.util.concurrent.TimeUnit;
 /** Simulate an encoder finishing slowly without a game, GPU or FFmpeg installation. */
 public final class StudioShutdownTest {
     public static void main(String[] args) throws Exception {
-        if (ReplaySession.queueCapacity(3840, 2160) != 5 || ReplaySession.queueCapacity(1920, 1080) != 16)
-            throw new AssertionError("Expected a bounded 4K queue and the original 1080p depth");
+        long budget = 128L << 20;
+        if (ReplaySession.queueCapacity(3840, 2160, budget) != 3
+                || ReplaySession.queueCapacity(1920, 1080, budget) != 15
+                || ReplaySession.queueCapacity(1920, 1080, 32L << 20) != 3)
+            throw new AssertionError("BGRA queue must reserve one encoder frame within the configured budget");
         ReplaySession session = ReplaySession.instance();
         CountDownLatch release = new CountDownLatch(1);
         Thread encoder = new Thread(() -> {

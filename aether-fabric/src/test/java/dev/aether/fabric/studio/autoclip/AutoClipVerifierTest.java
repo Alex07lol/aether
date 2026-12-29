@@ -14,6 +14,7 @@ public final class AutoClipVerifierTest {
         testCustomAndNonEnglishKillMessagesWithCombat();
         testExactUsernameBoundariesAndVictimRejection();
         testPlayerChatAndFakeMessagesRejected();
+        testUnrelatedMessagesAndStaleEvidence();
         testFinalKillAndNormalKillClassification();
         testBedDestructionRequiresLocalActivity();
         testFourHitPlusKillingHitAndDuplicateMsgDedup();
@@ -84,6 +85,29 @@ public final class AutoClipVerifierTest {
         // Disappearance alone (no chat or death + kill signal): nothing triggers unless verified
         assertTrue(!CombatTracker.containsExactUsername("Alex123 joined", "Alex"), "exact boundary helper");
         assertTrue(CombatTracker.containsExactUsername("[MVP+] Alex killed Steve!", "Alex"), "bounded match");
+    }
+
+    private static void testUnrelatedMessagesAndStaleEvidence() {
+        AutoClipConfig c = cfg();
+        CombatTracker combat = new CombatTracker();
+        HighlightVerifier verifier = new HighlightVerifier();
+        buildFourHits(combat, 1, "Steve", 30000L, c);
+        assertTrue(!verifier.evaluateChatEvent("Alex and Steve are now teammates!", 0, "Alex", null,
+                "test", combat, c, 31100L).qualified, "unrelated message");
+        combat.recordEntityDeath(1, 31150L);
+        assertTrue(!verifier.evaluateChatEvent("Steve was smashed by Bob (assist Alex)", 1, "Alex", null,
+                "test", combat, c, 31200L).qualified, "assist is not a kill");
+        assertTrue(!verifier.evaluateChatEvent("Steve was smashed by Bob near Alex", 1, "Alex", null,
+                "test", combat, c, 31250L).qualified, "wrong killer");
+        assertTrue(verifier.evaluateChatEvent("Steve was smashed by Alex!", 1, "Alex", null,
+                "test", combat, c, 31300L).qualified, "custom wording");
+        combat.recordLocalBedBreakAttempt(1, 2, 3, 32000L);
+        assertTrue(!verifier.evaluateChatEvent("Alex earned 10 coins", 0, "Alex", null,
+                "test", combat, c, 32100L).qualified, "unrelated coins");
+        combat.clear();
+        assertTrue(!combat.hadRecentBedBreakAttempt(32200L, 3000L), "clear bed evidence");
+        assertTrue(!verifier.evaluateChatEvent("Alex joined the game", 0, "Alex", null,
+                "test", combat, c, 32200L).qualified, "join");
     }
 
     private static void testPlayerChatAndFakeMessagesRejected() {

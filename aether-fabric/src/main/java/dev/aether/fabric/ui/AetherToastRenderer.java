@@ -62,7 +62,8 @@ final class AetherToastRenderer {
 
     static void render(ScaledResolution resolution) {
         long now = System.currentTimeMillis();
-        PendingHighlightManager.HighlightEntry pendingHl = PendingHighlightManager.instance().activePending(now);
+        PendingHighlightManager.HighlightEntry pendingHl = AutoClipConfig.instance().enabled
+            ? PendingHighlightManager.instance().activePending(now) : null;
         List<NotificationService.Entry> list = NotificationService.active();
         if (list.isEmpty() && pendingHl == null) return;
 

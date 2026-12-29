@@ -1,6 +1,9 @@
 package dev.aether.fabric.studio;
 
 import dev.aether.fabric.service.NotificationService;
+import dev.aether.fabric.studio.autoclip.AutoClipConfig;
+import dev.aether.fabric.studio.autoclip.PendingHighlightManager;
+import dev.aether.fabric.studio.autoclip.SegmentIndex;
 import dev.aether.fabric.studio.capture.FramePacer;
 import dev.aether.fabric.studio.capture.PboFramePool;
 import dev.aether.fabric.studio.encode.EncoderRegistry;
@@ -88,7 +91,7 @@ public final class ReplaySession {
     private Thread writerThread;
     private Thread videoThread;
     private ArrayBlockingQueue<RawVideoFrame> videoQueue;
-    private final PboFramePool framePool = new PboFramePool(VIDEO_POOL_BUDGET_BYTES);
+    private PboFramePool framePool = new PboFramePool(VIDEO_POOL_BUDGET_BYTES);
     private FramePacer framePacer = new FramePacer(60);
     private Framebuffer captureFbo;
     private int captureFboW;
@@ -97,7 +100,7 @@ public final class ReplaySession {
     private int targetFps = 60;      // 15..240
     private volatile int instantReplaySeconds = 60; // 15..300
     private boolean buffering;
-    private File bufferDir;
+    private volatile File bufferDir;
     private File activeGameDir;
     private final Deque<TelemetryEntry> telemetryRing = new ArrayDeque<TelemetryEntry>();
     private final Deque<BufferedJpegFrame> fallbackVideoRing = new ArrayDeque<BufferedJpegFrame>();
@@ -140,9 +143,10 @@ public final class ReplaySession {
 
     private ReplaySession() {}
 
-    static int queueCapacity(int width, int height) {
-        long rgbBytes = 3L * Math.max(1, width) * Math.max(1, height);
-        return (int) Math.max(1L, Math.min(16L, VIDEO_POOL_BUDGET_BYTES / rgbBytes));
+    static int queueCapacity(int width, int height, long budgetBytes) {
+        // Reserve one BGRA frame for the encoder. Always allow a single queued frame.
+        long bytes = 4L * Math.max(1, width) * Math.max(1, height);
+        return (int) Math.max(1L, Math.min(16L, budgetBytes / bytes - 1L));
     }
 
     public static ReplaySession instance() {
@@ -150,7 +154,9 @@ public final class ReplaySession {
     }
 
     public File bufferDirectory() {
-        return bufferDir;
+        synchronized (lock) {
+            return (recording || buffering) && usingFfmpeg ? bufferDir : null;
+        }
     }
 
     public boolean isRecording() {
@@ -220,6 +226,27 @@ public final class ReplaySession {
         String name = replayFile.getName();
         if (!name.endsWith(".aetherrec")) return null;
         return new File(replayFile.getParentFile(), name.substring(0, name.length() - ".aetherrec".length()) + ".mp4");
+    }
+
+    private int prepareCapture(File dir, boolean replay) {
+        AutoClipConfig cfg = AutoClipConfig.instance();
+        boolean auto = cfg.enabled && (cfg.tempDiskBuffer || replay);
+        long bytes = auto ? (long) cfg.memoryLimitMb << 20 : VIDEO_POOL_BUDGET_BYTES;
+        framePool = new PboFramePool(bytes);
+        bufferDir = null;
+        if (replay || auto) {
+            bufferDir = new File(dir, ".buffer");
+            cleanBufferDir(bufferDir);
+            bufferDir.mkdirs();
+        }
+        return queueCapacity(activeCapW, activeCapH, bytes);
+    }
+
+    private int segmentSeconds(boolean autoOnly) {
+        AutoClipConfig cfg = AutoClipConfig.instance();
+        int seconds = autoOnly ? 0 : instantReplaySeconds;
+        if (cfg.enabled) seconds = Math.max(seconds, Math.min(cfg.maxRetainedSec, cfg.replayBufferSec));
+        return seconds;
     }
 
     public int targetHeight() { return targetHeight; }
@@ -342,6 +369,7 @@ public final class ReplaySession {
                 activeCapW = Math.max(2, desiredW & ~1);
                 activeCapH = Math.max(2, desiredH & ~1);
 
+                int capacity = prepareCapture(dir, false);
                 String ffmpeg = StudioExporter.findFfmpeg(gameDir);
                 if (ffmpeg != null) {
                     hwFlippedVideo = supportsFboBlit();
@@ -360,9 +388,13 @@ public final class ReplaySession {
                     }
                     appendLiveEncoderFlags(cmd, enc.id, 16, 18);
                     cmd.add("-pix_fmt"); cmd.add("yuv420p");
-                    cmd.add("-movflags"); cmd.add("+faststart");
-                    cmd.add(activeMp4File.getAbsolutePath());
-                    ProcessBuilder pb = new ProcessBuilder(cmd);
+                    if (bufferDir != null) {
+                        SegmentIndex.appendOutput(cmd, activeFps, segmentSeconds(true), activeMp4File.getName());
+                    } else {
+                        cmd.add("-movflags"); cmd.add("+faststart");
+                        cmd.add(activeMp4File.getAbsolutePath());
+                    }
+                    ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir);
                     pb.redirectErrorStream(true);
                     ffmpegProcess = pb.start();
                     StudioExporter.drainAsync(ffmpegProcess);
@@ -388,7 +420,7 @@ public final class ReplaySession {
                 writerThread = new Thread(this::drainLoop, "Aether-Studio-Writer");
                 writerThread.setDaemon(true);
                 writerThread.start();
-                videoQueue = new ArrayBlockingQueue<RawVideoFrame>(usingFfmpeg ? queueCapacity(activeCapW, activeCapH) : 16);
+                videoQueue = new ArrayBlockingQueue<RawVideoFrame>(usingFfmpeg ? capacity : 16);
                 videoThread = new Thread(this::videoDrainLoop, "Aether-Studio-Video");
                 videoThread.setDaemon(true);
                 videoThread.start();
@@ -414,10 +446,6 @@ public final class ReplaySession {
             File gameDir = mc != null ? mc.mcDataDir : new File(".");
             activeGameDir = gameDir;
             File dir = replaysDir(gameDir);
-            bufferDir = new File(dir, ".buffer");
-            cleanBufferDir(bufferDir);
-            if (!bufferDir.isDirectory()) bufferDir.mkdirs();
-
             telemetryRing.clear();
             fallbackVideoRing.clear();
             fallbackVideoBytes = 0L;
@@ -439,6 +467,7 @@ public final class ReplaySession {
             try {
                 String ffmpeg = StudioExporter.findFfmpeg(gameDir);
                 // AutoClip exports TS segments only. JPEG fallback would waste CPU and RAM.
+                int capacity = prepareCapture(dir, true);
                 if (autoClipOnly && ffmpeg == null) {
                     state = LifecycleState.FAILED;
                     NotificationService.push(NotificationService.Level.WARNING, "AutoClip",
@@ -462,23 +491,19 @@ public final class ReplaySession {
                     }
                     appendLiveEncoderFlags(cmd, enc.id, 18, 19);
                     cmd.add("-pix_fmt"); cmd.add("yuv420p");
-                    cmd.add("-g"); cmd.add(Integer.toString(activeFps * 2));
-                    cmd.add("-force_key_frames"); cmd.add("expr:gte(t,n_forced*2)");
-                    cmd.add("-f"); cmd.add("segment");
-                    cmd.add("-segment_time"); cmd.add("2");
-                    cmd.add("-segment_wrap"); cmd.add("155");
-                    cmd.add("-reset_timestamps"); cmd.add("1");
-                    cmd.add(new File(bufferDir, "seg_%03d.ts").getAbsolutePath());
-                    ProcessBuilder pb = new ProcessBuilder(cmd);
+                    SegmentIndex.appendOutput(cmd, activeFps, segmentSeconds(autoClipOnly), null);
+                    ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir);
                     pb.redirectErrorStream(true);
                     ffmpegProcess = pb.start();
                     StudioExporter.drainAsync(ffmpegProcess);
                     ffmpegStdin = new BufferedOutputStream(ffmpegProcess.getOutputStream(), 4 * 1024 * 1024);
                     usingFfmpeg = true;
                 }
+                startMs = System.currentTimeMillis();
+                framePacer.reset(System.nanoTime());
                 buffering = true;
                 state = LifecycleState.RECORDING;
-                videoQueue = new ArrayBlockingQueue<RawVideoFrame>(usingFfmpeg ? queueCapacity(activeCapW, activeCapH) : 16);
+                videoQueue = new ArrayBlockingQueue<RawVideoFrame>(usingFfmpeg ? capacity : 16);
                 videoThread = new Thread(this::videoDrainLoop, "Aether-Studio-BufferVideo");
                 videoThread.setDaemon(true);
                 videoThread.start();
@@ -551,18 +576,12 @@ public final class ReplaySession {
             }
 
             boolean videoSaved = false;
-            if (wasBuffering && hadFfmpeg && bufDirSnapshot != null && bufDirSnapshot.isDirectory()) {
+            if (hadFfmpeg && bufDirSnapshot != null && bufDirSnapshot.isDirectory()) {
                 String ffmpeg = StudioExporter.findFfmpeg(gameDir);
-                File[] segs = bufDirSnapshot.listFiles((d, name) -> name.startsWith("seg_") && name.endsWith(".ts"));
-                if (ffmpeg != null && segs != null && segs.length > 0) {
-                    Arrays.sort(segs, Comparator.comparingLong(File::lastModified));
+                if (ffmpeg != null) {
                     List<File> chosen = new ArrayList<File>();
-                    long segCutoff = now - (windowSec + 3L) * 1000L;
-                    int limit = segs.length > 1 ? segs.length - 1 : segs.length;
-                    for (int i = 0; i < limit; i++) {
-                        if (segs[i].length() > 0L && segs[i].lastModified() >= segCutoff) {
-                            chosen.add(segs[i]);
-                        }
+                    for (SegmentIndex segment : SegmentIndex.read(bufDirSnapshot)) {
+                        if (segment.endMs >= cutoffMs && segment.startMs <= now) chosen.add(segment.file);
                     }
                     if (!chosen.isEmpty()) {
                         File listFile = new File(bufDirSnapshot, "concat-" + stamp + ".txt");
@@ -578,11 +597,12 @@ public final class ReplaySession {
                                 "-c", "copy", "-movflags", "+faststart", outMp4.getAbsolutePath());
                             pb.redirectErrorStream(true);
                             Process p = pb.start();
-                            StudioExporter.drainAsync(p);
-                            if (!p.waitFor(30, TimeUnit.SECONDS)) {
-                                p.destroyForcibly();
-                            } else {
-                                videoSaved = p.exitValue() == 0 && outMp4.isFile() && outMp4.length() > 0L;
+                            try {
+                                StudioExporter.drainAsync(p);
+                                videoSaved = p.waitFor(30, TimeUnit.SECONDS) && p.exitValue() == 0
+                                    && outMp4.isFile() && outMp4.length() > 0L;
+                            } finally {
+                                if (p.isAlive()) p.destroyForcibly();
                             }
                         } catch (Exception ignored) {
                         } finally {
@@ -611,7 +631,7 @@ public final class ReplaySession {
         }, "Aether-Clip-Saver");
         saver.setDaemon(true);
         synchronized (lock) {
-            if (wasBuffering && !buffering) return;
+            if (wasBuffering ? !buffering : !recording) return;
             clipWriters.removeIf(thread -> !thread.isAlive());
             clipWriters.add(saver);
             saver.start();
@@ -814,7 +834,7 @@ public final class ReplaySession {
                 }
                 videoThread.join();
             }
-            if (buffer) {
+            if (bufferDir != null || buffer) {
                 Thread[] pending;
                 synchronized (lock) { pending = clipWriters.toArray(new Thread[0]); }
                 for (Thread saver : pending) saver.join();
@@ -834,9 +854,12 @@ public final class ReplaySession {
             audio = null;
         }
         framePool.clearBuffers();
-        if (buffer) {
+        if (bufferDir != null) {
+            PendingHighlightManager.instance().segmentBuffer().finishSession(bufferDir);
             cleanBufferDir(bufferDir);
-        } else if (manifestFile != null) {
+            bufferDir = null;
+        }
+        if (!buffer && manifestFile != null) {
             try {
                 StudioRecovery.writeManifest(manifestFile, writeFailed ? "FAILED" : "COMPLETE",
                         elapsed, writeFailed || (queue != null && queue.isIncomplete()));

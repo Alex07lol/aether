@@ -95,7 +95,7 @@ public final class AutoClipConfig {
 
     // Confirmation
     public volatile int acceptKey = Keyboard.KEY_F8;
-    public volatile int rejectKey = Keyboard.KEY_F9;
+    public volatile int rejectKey = Keyboard.KEY_F6;
     public volatile int confirmationTimeoutSec = 15;
     public volatile int maxPendingHighlights = 4;
     public volatile NotificationPosition notificationPosition = NotificationPosition.BOTTOM_RIGHT;
