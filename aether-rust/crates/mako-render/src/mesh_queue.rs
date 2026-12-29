@@ -718,7 +718,7 @@ mod tests {
         let eye = Vec3::new(8.0, 8.0, 8.0);
         let mut queue = MeshQueue::default();
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, eye, Duration::ZERO);
+        queue.pump(&world, &mut renderer, eye, Duration::from_secs(1));
         assert!(queue.in_flight.contains_key(&pos));
         assert!(!renderer.contains_section(pos));
 
@@ -745,13 +745,27 @@ mod tests {
     }
 
     #[test]
+    fn zero_budget_leaves_a_loaded_section_pending() {
+        let world = stone_square(1);
+        let mut renderer = noop_renderer();
+        let pos = SectionPos { x: 0, y: 0, z: 0 };
+        let mut queue = MeshQueue::default();
+        queue.push(&[pos]);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        assert!(queue.pending.contains_key(&pos));
+        assert!(queue.in_flight.is_empty());
+        drain(&mut queue, &world, &mut renderer);
+        assert!(renderer.contains_section(pos));
+    }
+
+    #[test]
     fn a_section_waits_for_its_neighbours_then_meshes_anyway() {
         let world = stone_world();
         let mut renderer = noop_renderer();
         let pos = SectionPos { x: 0, y: 0, z: 0 };
         let mut queue = MeshQueue::default();
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::from_secs(1));
         assert!(queue.parked.contains(&pos));
         assert!(queue.in_flight.is_empty());
         drain(&mut queue, &world, &mut renderer);
@@ -765,7 +779,7 @@ mod tests {
         let pos = SectionPos { x: 0, y: 0, z: 0 };
         let mut queue = MeshQueue::default();
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::from_secs(1));
         assert!(queue.parked.is_empty());
         assert!(queue.in_flight.contains_key(&pos));
     }
@@ -777,11 +791,11 @@ mod tests {
         let pos = SectionPos { x: 0, y: 0, z: 0 };
         let mut queue = MeshQueue::default();
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::from_secs(1));
         assert!(queue.parked.contains(&pos));
         let world = stone_square(1);
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::from_secs(1));
         assert!(!queue.parked.contains(&pos));
         assert!(queue.in_flight.contains_key(&pos));
     }
