@@ -1,0 +1,101 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "terrain_worker.glsl"
+
+// The halo covers section boundaries. Explicit material overrides supersede neighbour opacity.
+const int stepTo[6]=int[](-400,400,-20,20,-1,1);
+shared uint solid[2];
+// Input after 8000 material entries: vertical origin, dimension sky flag,
+// loaded/present/sky masks, column height maps and two packed light arrays.
+uint raw(ivec3 p) {
+    int y=int(w[8000])+p.y;
+    uint fallback=w[8001]!=0 ? 240u : 0u;
+    if (y<0 || y>=256) return fallback;
+    ivec3 section=(p+16)/16;
+    int column=section.z*3+section.x;
+    if ((w[8002]&(1u<<column))==0) return fallback;
+    int slot=section.y*9+column;
+    int xz=(p.z&15)*16+(p.x&15);
+    if ((w[8003]&(1u<<slot))==0)
+        return y>=int(w[8005+column*256+xz]) ? fallback : 0u;
+    int idx=(p.y&15)*256+xz;
+    int word=slot*512+idx/8;
+    int shift=(idx%8)*4;
+    uint b=(w[10309+word]>>shift)&15u;
+    if (fallback!=0 && (w[8004]&(1u<<slot))!=0)
+        b|=((w[24133+word]>>shift)&15u)<<4;
+    return b;
+}
+uint light(ivec3 p,int at) {
+    int y=int(w[8000])+p.y;
+    if ((w[at]&(16u<<8))==0 || y<0 || y>=256) return raw(p);
+    uint b=0,s=0;
+    for (int axis=0;axis<3;axis++) {
+        ivec3 offset=ivec3(0);
+        offset[axis]=1;
+        uint a=raw(p+offset), c=raw(p-offset);
+        b=max(b,max(a&15u,c&15u));
+        s=max(s,max(a&240u,c&240u));
+    }
+    return b|s;
+}
+uint emitted(uint rawValue,int at) {
+    return (rawValue&240u)|max(rawValue&15u,(w[at]>>16)&15u);
+}
+float liquidHeight(int at,uint liquid) {
+    precise float total=0;
+    uint count=0;
+    for (int j=0;j<4;j++) {
+        int cell=at-(j&1)-20*(j>>1);
+        if (((w[cell+400]>>20)&3u)==liquid) return 1.0;
+        uint block=w[cell];
+        if (((block>>20)&3u)==liquid) {
+            uint level=(block>>22)&15u;
+            precise float loss=float(level>=8 ? 1 : level+1)/9.0;
+            if (level==0 || level>=8) { total+=loss*10.0; count+=10; }
+            total+=loss;
+            ++count;
+        } else if ((block&32768u)==0) {
+            total+=1.0;
+            ++count;
+        }
+    }
+    return 1.0-total/float(max(count,1u));
+}
+void main() {
+    uint i=gl_GlobalInvocationID.x, lane=gl_LocalInvocationID.x;
+    // A one-block light halo and a second ring of opacity samples cover AO.
+    int index=int(i);
+    ivec3 p=ivec3(index%20,(index/400), (index/20)%20)-2;
+    uint flags=w[index]&0xff00u;
+    uint value=0, fluid=0;
+    if (all(greaterThanEqual(p,ivec3(-1))) && all(lessThanEqual(p,ivec3(16)))) {
+        fluid=light(p,index);
+        value=emitted(fluid,index);
+        if (value==0 && (flags&(32u<<8))!=0)
+            value=emitted(light(p-ivec3(0,1,0),index-400),index-400);
+    }
+    w[pc.dst+4224+i]=flags|((value&15u)<<4)|((value&240u)<<16)|(fluid<<24);
+    if (i>=4096) return;
+    if (lane<2) solid[lane]=0;
+    barrier();
+    int at=2*(400+20+1)+int(i&15)+20*int((i>>4)&15)+400*int(i>>8);
+    uint block=w[at];
+    uint liquid=(block>>20)&3u;
+    if (liquid!=0) {
+        uint start=pc.dst+12230+i*4;
+        w[start]=floatBitsToUint(liquidHeight(at,liquid));
+        w[start+1]=floatBitsToUint(liquidHeight(at+20,liquid));
+        w[start+2]=floatBitsToUint(liquidHeight(at+21,liquid));
+        w[start+3]=floatBitsToUint(liquidHeight(at+1,liquid));
+    }
+    if ((block&64)!=0) atomicOr(solid[lane/32],1u<<(lane%32));
+    uint visible=block&63;
+    if ((block&128)==0) {
+        for (int f=0; f<6; ++f)
+            if ((w[at+stepTo[f]]&64)==0) visible |= 1u<<f;
+    }
+    w[pc.dst+i]=visible;
+    barrier();
+    if (lane<2) w[pc.dst+4096+2*gl_WorkGroupID.x+lane]=solid[lane];
+}

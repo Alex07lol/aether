@@ -1,0 +1,66 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "terrain_worker.glsl"
+
+// A workgroup floods from one boundary. Rows contain 16 X cells.
+// Local propagation is monotone, with a CPU escape for winding mazes.
+shared uint openRow[256], current[256], nextRow[256];
+shared uint changes, blocked, exits;
+uint boundary(uint row,uint face) {
+    if (face==0) return row<16 ? 65535u : 0u;
+    if (face==1) return row>=240 ? 65535u : 0u;
+    if (face==2) return (row&15)==0 ? 65535u : 0u;
+    if (face==3) return (row&15)==15 ? 65535u : 0u;
+    return face==4 ? 1u : 32768u;
+}
+void main() {
+    uint lane=gl_LocalInvocationID.x, face=gl_WorkGroupID.x;
+    uint dst=pc.dst+12224+face;
+    if (lane==0) { blocked=0; exits=0; }
+    barrier();
+    uint occupied=0;
+    for (uint r=lane;r<256;r+=64) {
+        uint mask=(w[pc.dst+4096+r/2]>>((r&1)*16))&65535;
+        occupied+=bitCount(mask);
+        openRow[r]=65535u^mask;
+        current[r]=boundary(r,face)&openRow[r];
+    }
+    atomicAdd(blocked,occupied);
+    barrier();
+    if (blocked<256 || blocked==4096) {
+        if (lane==0) w[dst]=blocked<256 ? 63u : 0u;
+        return;
+    }
+    for (uint wave=0;wave<96;wave++) {
+        if (lane==0) changes=0;
+        barrier();
+        uint diff=0;
+        for (uint r=lane;r<256;r+=64) {
+            uint value=current[r];
+            if (r>=16) value|=current[r-16];
+            if (r<240) value|=current[r+16];
+            if ((r&15)!=0) value|=current[r-1];
+            if ((r&15)!=15) value|=current[r+1];
+            value&=openRow[r];
+            uint span=openRow[r];
+            for (uint distance=1;distance<16;distance*=2) {
+                value|=((value<<distance)&span)|((value&span)>>distance);
+                value&=openRow[r];
+                span&=span<<distance;
+            }
+            nextRow[r]=value;
+            diff|=value^current[r];
+        }
+        atomicOr(changes,diff);
+        barrier();
+        if (changes==0) break;
+        for (uint r=lane;r<256;r+=64) current[r]=nextRow[r];
+        barrier();
+    }
+    uint reached=0;
+    for (uint r=lane;r<256;r+=64)
+        for (uint i=0;i<6;i++) if ((current[r]&boundary(r,i))!=0) reached|=1u<<i;
+    atomicOr(exits,reached);
+    barrier();
+    if (lane==0) w[dst]=changes==0 ? exits : 64u;
+}

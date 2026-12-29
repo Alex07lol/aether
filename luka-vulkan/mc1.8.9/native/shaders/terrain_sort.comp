@@ -1,0 +1,43 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "terrain_worker.glsl"
+#include "terrain_indices.glsl"
+
+// Float bits sort in numeric order for nonnegative squared distances.
+// Complemented source indices keep equal-distance quads in original order.
+shared uvec2 keys[2048];
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint first = gl_WorkGroupID.x * 2048;
+    uint count = min(pc.count-first,2048u);
+    uint size = 1;
+    while (size < count) size *= 2;
+    vec3 eye = uintBitsToFloat(uvec3(w[0],w[1],w[2]));
+    for (uint i=lane; i<size; i+=64) {
+        uvec2 k = uvec2(0);
+        if (i < count) {
+            uint a = 3+(first+i)*3;
+            precise vec3 d = uintBitsToFloat(uvec3(w[a],w[a+1],w[a+2])) - eye;
+            precise float d2 = d.x*d.x + d.y*d.y + d.z*d.z;
+            k = uvec2(floatBitsToUint(d2),~(first+i));
+        }
+        keys[i] = k;
+    }
+    barrier();
+    for (uint width=2; width<=size; width*=2) {
+        for (uint stride=width/2; stride>0; stride/=2) {
+            for (uint i=lane; i<size; i+=64) {
+                uint j = i ^ stride;
+                if (i >= j) continue;
+                uvec2 a = keys[i], b = keys[j];
+                bool less = a.x == b.x ? a.y < b.y : a.x < b.x;
+                if (less == ((i & width)==0)) { keys[i]=b; keys[j]=a; }
+            }
+            barrier();
+        }
+    }
+    for (uint i=lane; i<count; i+=64) {
+        if (pc.count>2048) w[pc.dst+first+i] = ~keys[i].y;
+        else emitOrder(pc.dst,i,~keys[i].y);
+    }
+}
