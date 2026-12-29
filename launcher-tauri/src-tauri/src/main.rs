@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager, State};
 use zip::ZipArchive;
 
 mod native;
-const CLIENT_VERSION: &str = "2.2.7";
+const CLIENT_VERSION: &str = "2.2.9";
 const CLIENT_ASSET_NAME: &str = "AetherClient-win64.zip";
 const CLIENT_SHA_FILE: &str = ".aether-client-sha256";
 const DEFAULT_CLIENT_URL: &str =

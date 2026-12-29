@@ -118,6 +118,9 @@ impl PackInfo {
 
 impl MinecraftDir {
     pub fn resource_pack_dir(&self) -> PathBuf {
+        if let Some(dir) = std::env::var_os("AETHER_GAME_DIR").filter(|d| !d.is_empty()) {
+            return PathBuf::from(dir).join("resourcepacks");
+        }
         self.root().join("resourcepacks")
     }
 

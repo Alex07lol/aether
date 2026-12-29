@@ -171,7 +171,185 @@ pub fn singleplayer_dir() -> Option<PathBuf> {
     config_dir().map(|d| d.join("singleplayer"))
 }
 
+fn shared_servers_dat_path() -> Option<PathBuf> {
+    std::env::var_os("AETHER_GAME_DIR")
+        .filter(|d| !d.is_empty())
+        .map(|d| PathBuf::from(d).join("servers.dat"))
+}
+
+fn read_nbt_string(bytes: &[u8], pos: &mut usize) -> Option<String> {
+    if *pos + 2 > bytes.len() {
+        return None;
+    }
+    let len = u16::from_be_bytes([bytes[*pos], bytes[*pos + 1]]) as usize;
+    *pos += 2;
+    if *pos + len > bytes.len() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&bytes[*pos..*pos + len]).into_owned();
+    *pos += len;
+    Some(s)
+}
+
+fn skip_nbt_payload(tag: u8, bytes: &[u8], pos: &mut usize) -> Option<()> {
+    match tag {
+        1 => *pos += 1,
+        2 => *pos += 2,
+        3 | 5 => *pos += 4,
+        4 | 6 => *pos += 8,
+        7 => {
+            if *pos + 4 > bytes.len() { return None; }
+            let n = i32::from_be_bytes([bytes[*pos], bytes[*pos + 1], bytes[*pos + 2], bytes[*pos + 3]]) as usize;
+            *pos += 4 + n;
+        }
+        8 => { let _ = read_nbt_string(bytes, pos)?; }
+        9 => {
+            if *pos + 5 > bytes.len() { return None; }
+            let elem = bytes[*pos];
+            let count = i32::from_be_bytes([bytes[*pos + 1], bytes[*pos + 2], bytes[*pos + 3], bytes[*pos + 4]]).max(0) as usize;
+            *pos += 5;
+            for _ in 0..count { skip_nbt_payload(elem, bytes, pos)?; }
+        }
+        10 => loop {
+            if *pos >= bytes.len() { return None; }
+            let t = bytes[*pos];
+            *pos += 1;
+            if t == 0 { break; }
+            let _ = read_nbt_string(bytes, pos)?;
+            skip_nbt_payload(t, bytes, pos)?;
+        },
+        11 => {
+            if *pos + 4 > bytes.len() { return None; }
+            let n = i32::from_be_bytes([bytes[*pos], bytes[*pos + 1], bytes[*pos + 2], bytes[*pos + 3]]).max(0) as usize;
+            *pos += 4 + n * 4;
+        }
+        _ => return None,
+    }
+    (*pos <= bytes.len()).then_some(())
+}
+
+fn read_servers_dat(path: &Path) -> Option<Vec<ServerEntry>> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut pos = 0;
+    if bytes.first().copied() != Some(10) { return None; }
+    pos += 1;
+    let _ = read_nbt_string(&bytes, &mut pos)?;
+    let mut out = Vec::new();
+    while pos < bytes.len() {
+        let tag = bytes[pos];
+        pos += 1;
+        if tag == 0 { break; }
+        let key = read_nbt_string(&bytes, &mut pos)?;
+        if tag == 9 && key == "servers" {
+            if pos + 5 > bytes.len() { return None; }
+            let elem = bytes[pos];
+            let count = i32::from_be_bytes([bytes[pos + 1], bytes[pos + 2], bytes[pos + 3], bytes[pos + 4]]).max(0) as usize;
+            pos += 5;
+            if elem != 10 { return Some(out); }
+            for _ in 0..count.min(MAX_SERVERS) {
+                let mut name = String::new();
+                let mut address = String::new();
+                let mut icon = None;
+                let mut packs = PackMode::Prompt;
+                loop {
+                    if pos >= bytes.len() { return None; }
+                    let ftag = bytes[pos];
+                    pos += 1;
+                    if ftag == 0 { break; }
+                    let fkey = read_nbt_string(&bytes, &mut pos)?;
+                    match (ftag, fkey.as_str()) {
+                        (8, "name") => name = read_nbt_string(&bytes, &mut pos)?,
+                        (8, "ip") => address = read_nbt_string(&bytes, &mut pos)?,
+                        (8, "icon") => icon = Some(read_nbt_string(&bytes, &mut pos)?),
+                        (1, "acceptTextures") if pos < bytes.len() => {
+                            packs = match bytes[pos] {
+                                1 => PackMode::Enabled,
+                                0 => PackMode::Disabled,
+                                _ => PackMode::Prompt,
+                            };
+                            pos += 1;
+                        }
+                        _ => skip_nbt_payload(ftag, &bytes, &mut pos)?,
+                    }
+                }
+                if !address.is_empty() {
+                    if name.is_empty() { name = address.clone(); }
+                    out.push(ServerEntry { name, address, icon, packs });
+                }
+            }
+        } else {
+            skip_nbt_payload(tag, &bytes, &mut pos)?;
+        }
+    }
+    Some(out)
+}
+
+fn write_nbt_string(buf: &mut Vec<u8>, s: &str) {
+    let b = s.as_bytes();
+    let len = b.len().min(u16::MAX as usize);
+    buf.extend_from_slice(&(len as u16).to_be_bytes());
+    buf.extend_from_slice(&b[..len]);
+}
+
+fn write_servers_dat(path: &Path, servers: &[ServerEntry]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut buf = Vec::with_capacity(64 + servers.len() * 64);
+    buf.push(10);
+    write_nbt_string(&mut buf, "");
+    buf.push(9);
+    write_nbt_string(&mut buf, "servers");
+    buf.push(10);
+    let count = servers.len().min(MAX_SERVERS);
+    buf.extend_from_slice(&(count as i32).to_be_bytes());
+    for entry in servers.iter().take(count) {
+        buf.push(8);
+        write_nbt_string(&mut buf, "name");
+        write_nbt_string(&mut buf, &entry.name);
+        buf.push(8);
+        write_nbt_string(&mut buf, "ip");
+        write_nbt_string(&mut buf, &entry.address);
+        if let Some(icon) = entry.icon.as_deref() {
+            buf.push(8);
+            write_nbt_string(&mut buf, "icon");
+            write_nbt_string(&mut buf, icon);
+        }
+        match entry.packs {
+            PackMode::Enabled => {
+                buf.push(1);
+                write_nbt_string(&mut buf, "acceptTextures");
+                buf.push(1);
+            }
+            PackMode::Disabled => {
+                buf.push(1);
+                write_nbt_string(&mut buf, "acceptTextures");
+                buf.push(0);
+            }
+            PackMode::Prompt => {}
+        }
+        buf.push(0);
+    }
+    buf.push(0);
+    let tmp = path.with_extension("dat.tmp");
+    std::fs::write(&tmp, buf)?;
+    std::fs::rename(tmp, path)
+}
+
 pub fn load_servers(path: Option<&Path>) -> Vec<ServerEntry> {
+    if let Some(dat) = shared_servers_dat_path().filter(|p| p.is_file()) {
+        let dat_newer = match (
+            std::fs::metadata(&dat).and_then(|m| m.modified()),
+            path.and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()),
+        ) {
+            (Ok(d), Some(j)) => d >= j,
+            (Ok(_), None) => true,
+            _ => false,
+        };
+        if dat_newer && let Some(list) = read_servers_dat(&dat) {
+            return list;
+        }
+    }
     let Some(path) = path else {
         return Vec::new();
     };
@@ -191,18 +369,24 @@ pub fn load_servers(path: Option<&Path>) -> Vec<ServerEntry> {
 }
 
 pub fn save_servers(path: Option<&Path>, servers: &[ServerEntry]) {
-    let Some(path) = path else { return };
-    let result = (|| -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+    if let Some(path) = path {
+        let result = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let text = serde_json::to_string_pretty(servers).map_err(std::io::Error::other)?;
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, text)?;
+            std::fs::rename(tmp, path)
+        })();
+        if let Err(error) = result {
+            log::warn!("cannot save server list {}: {error}", path.display());
         }
-        let text = serde_json::to_string_pretty(servers).map_err(std::io::Error::other)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(tmp, path)
-    })();
-    if let Err(error) = result {
-        log::warn!("cannot save server list {}: {error}", path.display());
+    }
+    if let Some(dat) = shared_servers_dat_path() {
+        if let Err(error) = write_servers_dat(&dat, servers) {
+            log::warn!("cannot save shared server list {}: {error}", dat.display());
+        }
     }
 }
 

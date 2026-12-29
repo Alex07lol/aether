@@ -6,6 +6,9 @@ use winit::event::MouseScrollDelta;
 use crate::smooth_scroll::WheelSteps;
 
 pub fn options_path() -> Option<std::path::PathBuf> {
+    if let Some(game_dir) = std::env::var_os("AETHER_GAME_DIR").filter(|d| !d.is_empty()) {
+        return Some(std::path::PathBuf::from(game_dir).join("options.txt"));
+    }
     config_dir().map(|dir| dir.join("options.txt"))
 }
 
