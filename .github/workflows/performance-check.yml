@@ -30,7 +30,14 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libssl-dev pkg-config
+      - name: Prepare Minecraft 1.8.9 test files
+        shell: bash
+        env:
+          MAKO_GAME_VERSION: "1.8.9"
+        run: bash tools/fetch-minecraft-files.sh "$RUNNER_TEMP/minecraft"
       - name: Test native performance paths
+        env:
+          MAKO_MINECRAFT_DIR: ${{ runner.temp }}/minecraft
         run: cargo test --locked -p mako-world -p mako-render -p mako-client-base -p mako-client --features mako-client/dev --lib
       - name: Check without dev features
         run: cargo check --locked -p mako-client --no-default-features
