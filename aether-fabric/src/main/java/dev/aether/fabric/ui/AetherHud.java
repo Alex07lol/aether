@@ -272,23 +272,27 @@ public final class AetherHud {
             if (count == 0) {
                 font.drawStringWithShadow("Armor", 4, 5, textColor);
             } else {
-                RenderHelper.enableGUIStandardItemLighting();
-                for (int i = 0; i < count; i++) {
-                    ItemStack s = slots[i];
-                    int ry = i * 18 + 1;
-                    mc.getRenderItem().renderItemAndEffectIntoGUI(s, 2, ry);
-                    if (s.isItemStackDamageable() && s.getMaxDamage() > 0) {
-                        int rem = Math.max(0, s.getMaxDamage() - s.getItemDamage());
-                        int pct = rem * 100 / s.getMaxDamage();
-                        int col = pct <= 15 ? 0xFFEF6464 : pct <= 40 ? 0xFFE5C07B : textColor;
-                        font.drawStringWithShadow(rem + " (" + pct + "%)", 20, ry + 4, col);
-                    }
-                }
-                RenderHelper.disableStandardItemLighting();
+                drawArmorRows(mc, font, slots, count, textColor);
             }
             GlStateManager.popMatrix();
         }
         return new HudBounds(x, y, scaledW, scaledH);
+    }
+
+    static void drawArmorRows(Minecraft mc, FontRenderer font, ItemStack[] slots, int count, int textColor) {
+        RenderHelper.enableGUIStandardItemLighting();
+        for (int i = 0; i < count; i++) {
+            ItemStack s = slots[i];
+            int ry = i * 18 + 1;
+            mc.getRenderItem().renderItemAndEffectIntoGUI(s, 2, ry);
+            if (s.isItemStackDamageable() && s.getMaxDamage() > 0) {
+                int rem = Math.max(0, s.getMaxDamage() - s.getItemDamage());
+                int pct = rem * 100 / s.getMaxDamage();
+                int col = pct <= 15 ? 0xFFEF6464 : pct <= 40 ? 0xFFE5C07B : textColor;
+                font.drawStringWithShadow(rem + " (" + pct + "%)", 20, ry + 4, col);
+            }
+        }
+        RenderHelper.disableStandardItemLighting();
     }
 
     private static HudBounds drawTargetHud(Minecraft mc, HudTextModule hud, ScaledResolution resolution,
@@ -595,17 +599,16 @@ public final class AetherHud {
         if (crosshair.boolValue("hideThirdPerson", true) && mc.gameSettings.thirdPersonView != 0) return;
         int cx = resolution.getScaledWidth() / 2;
         int cy = resolution.getScaledHeight() / 2;
-        cx += crosshair.intValue("offsetX", 0);
-        cy += crosshair.intValue("offsetY", 0);
-        int size = crosshair.intValue("size", 8);
-        int gap = crosshair.intValue("gap", 4);
-        int thickness = crosshair.intValue("thickness", 1);
-        int color = crosshair.intValue("color", 0xFFFFFFFF);
-        boolean outline = crosshair.boolValue("outline", false);
-        int outlineColor = crosshair.intValue("outlineColor", 0xFF000000);
-        int dot = crosshair.intValue("dotSize", 0);
+        drawCrosshairAt(cx + crosshair.intValue("offsetX", 0), cy + crosshair.intValue("offsetY", 0),
+            crosshair.intValue("size", 8), crosshair.intValue("gap", 4), crosshair.intValue("thickness", 1),
+            crosshair.intValue("color", 0xFFFFFFFF), crosshair.boolValue("outline", false),
+            crosshair.intValue("outlineColor", 0xFF000000), crosshair.intValue("dotSize", 0),
+            crosshair.stringValue("shape", "Cross"), crosshair.boolValue("showDot", false));
+    }
+
+    static void drawCrosshairAt(int cx, int cy, int size, int gap, int thickness, int color,
+                                boolean outline, int outlineColor, int dot, String shape, boolean showDot) {
         if (dot <= 0) dot = thickness;
-        String shape = crosshair.stringValue("shape", "Cross");
         int half = thickness / 2;
         int remainder = thickness % 2;
         if ("Dot".equalsIgnoreCase(shape)) {
@@ -627,7 +630,7 @@ public final class AetherHud {
             if (!"T".equalsIgnoreCase(shape)) drawCrosshairRect(cx - half, cy - size - gap, cx + half + remainder, cy - gap, color, outline, outlineColor);
             drawCrosshairRect(cx - half, cy + gap, cx + half + remainder, cy + size + gap, color, outline, outlineColor);
         }
-        if (crosshair.boolValue("showDot", false)) {
+        if (showDot) {
             drawCrosshairDot(cx, cy, dot, color, outline, outlineColor);
         }
     }
