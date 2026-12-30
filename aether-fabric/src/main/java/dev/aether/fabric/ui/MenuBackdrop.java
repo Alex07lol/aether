@@ -69,6 +69,7 @@ final class MenuBackdrop {
                 BufferedImage next=new BufferedImage(960,540,BufferedImage.TYPE_3BYTE_BGR);
                 in.readFully(((DataBufferByte)next.getRaster().getDataBuffer()).getData());
                 frame=next;
+                if (a.duration == 0) break;
                 Thread.sleep(83);
             }
         } finally { p.destroyForcibly(); }

@@ -9,7 +9,9 @@ import net.minecraft.client.renderer.GlStateManager;
 import org.lwjgl.input.Keyboard;
 import static dev.aether.fabric.ui.MenuArt.Style;
 
-final class AppearanceScreen extends GuiScreen {
+final class AppearanceScreen extends GuiScreen implements WorldCover {
+    @Override public boolean coversWorld() { return true; }
+
     private final GuiScreen parent;
     private final MenuArt art = new MenuArt();
     private String notice = "Left / right click to adjust  ·  Copy a colour or file path, then click its control to paste";

@@ -54,7 +54,7 @@ public enum AetherTheme {
 
     private final int base, primary, secondary;
     static void override(Appearance a) {
-        for (AetherTheme t : values()) {
+        for (AetherTheme t : THEMES) {
             int rgb = a.surface.isEmpty() ? t.base : Integer.parseInt(a.surface,16);
             t.bg = (rgb & 0xffffff) | ((a.opacity * 255 / 100) << 24);
             t.modsAccent = a.accent.isEmpty() ? t.primary : 0xff000000 | Integer.parseInt(a.accent,16);
@@ -96,9 +96,11 @@ public enum AetherTheme {
         this.success = success;
     }
 
+    private static final AetherTheme[] THEMES = values();
+
     public static AetherTheme fromLabel(String name) {
         if (name != null) {
-            for (AetherTheme t : values()) {
+            for (AetherTheme t : THEMES) {
                 if (t.label.equalsIgnoreCase(name) || t.name().equalsIgnoreCase(name)) {
                     return t;
                 }
@@ -109,14 +111,7 @@ public enum AetherTheme {
 
     public static AetherTheme current() {
         AbstractModule m = AbstractModule.getModule(HudGlobalStyle.ID);
-        if (m instanceof HudGlobalStyle) {
-            for (Setting<?> s : m.settings()) {
-                if ("clientTheme".equals(s.id()) && s.value() instanceof String) {
-                    return fromLabel((String) s.value());
-                }
-            }
-        }
-        return GRAPHITE;
+        return m instanceof HudGlobalStyle ? fromLabel(m.stringValue("clientTheme", GRAPHITE.label)) : GRAPHITE;
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

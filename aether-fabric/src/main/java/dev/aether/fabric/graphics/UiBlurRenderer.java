@@ -72,6 +72,8 @@ public final class UiBlurRenderer {
             || mc.thePlayer == null) {
             return;
         }
+        if (mc.currentScreen instanceof dev.aether.fabric.ui.WorldCover
+                && ((dev.aether.fabric.ui.WorldCover) mc.currentScreen).coversWorld()) return;
         AbstractModule module = AbstractModule.getModule(UiBlurModule.ID);
         if (module == null || !module.isEnabled()) {
             return;

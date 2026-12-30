@@ -254,7 +254,8 @@ public final class TimelineProject {
         return max;
     }
 
-    public List<Clip> clips() { return Collections.unmodifiableList(clips); }
+    private final List<Clip> readOnlyClips = Collections.unmodifiableList(clips);
+    public List<Clip> clips() { return readOnlyClips; }
     public List<Long> markers() { return Collections.unmodifiableList(markers); }
     public String name() { return name; }
     public boolean isSnapEnabled() { return snapEnabled; }

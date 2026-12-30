@@ -86,7 +86,6 @@ public final class AetherModsScreen extends GuiScreen {
     private static final int WHEEL_SIZE = 120;
     private static final int PICKER_W = 224;
     private static final int PICKER_H = 212;
-    private static final float SCROLL_SPEED = 18.0F;
 
     private static final Font F_BRAND;
     private static final Font F_HEADING;
@@ -156,6 +155,7 @@ public final class AetherModsScreen extends GuiScreen {
     private float pickerVal = 1.0F;
     private int pickerAlpha = 255;
     private BufferedImage colorWheelImage;
+    private final CanvasTexture surface = new CanvasTexture();
     private BufferedImage canvasImage;
     private boolean searchFocused;
     private boolean waitingForKey;
@@ -275,13 +275,7 @@ public final class AetherModsScreen extends GuiScreen {
         drawFooter(g);
 
         g.dispose();
-        if (texture < 0) {
-            texture = GL11.glGenTextures();
-        }
-        TextureUtil.uploadTextureImage(texture, canvasImage);
-        GlStateManager.bindTexture(texture);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        texture = surface.upload(texture, canvasImage);
     }
 
     private static final class Emblem {
@@ -399,7 +393,8 @@ public final class AetherModsScreen extends GuiScreen {
         float dt = lastScrollNs == 0L ? 0.016F
             : Math.min(0.05F, Math.max(0.001F, (now - lastScrollNs) / 1_000_000_000F));
         lastScrollNs = now;
-        float alpha = 1.0F - (float) Math.exp(-dt * SCROLL_SPEED);
+        int duration = Appearance.current.duration;
+        float alpha = duration == 0 ? 1F : 1F - (float) Math.exp(-dt * 5000F / duration);
         scrollPx = stepScroll(scrollPx, targetScrollPx, alpha);
         panelScrollPx = stepScroll(panelScrollPx, targetPanelScrollPx, alpha);
     }
@@ -1396,6 +1391,7 @@ public final class AetherModsScreen extends GuiScreen {
     public void onGuiClosed() {
         if (texture >= 0) TextureUtil.deleteTexture(texture);
         texture = -1;
+        surface.reset();
     }
 
     @Override

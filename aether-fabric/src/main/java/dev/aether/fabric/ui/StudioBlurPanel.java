@@ -152,7 +152,30 @@ final class StudioBlurPanel {
     private final BlurConfig.AppSettings appSettings = new BlurConfig.AppSettings();
     private boolean dirtyConfig;
     private BlurJob compare;
+    private BlurJob previewJob;
+    private final java.awt.image.BufferedImage[] comparison = new java.awt.image.BufferedImage[2];
+    private long previewTick = -1;
+    private int previewVersion;
+
+    private int comparisonState(File dir) {
+        long tick = System.currentTimeMillis() / 200;
+        int version = dev.aether.fabric.studio.preview.StudioMedia.version();
+        if (previewJob != compare || tick != previewTick || version != previewVersion) {
+            int frame = Appearance.current.duration == 0 ? 0 : (int) tick;
+            previewJob = compare;
+            previewTick = tick;
+            previewVersion = version;
+            for (int i = 0; i < 2; i++) {
+                File source = i == 0 ? compare.inputFile : compare.outputFile;
+                comparison[i] = dev.aether.fabric.studio.preview.StudioMedia.image(dir, source, false, frame);
+            }
+        }
+        return 31 * (31 * compare.id.hashCode() + System.identityHashCode(comparison[0]))
+                + System.identityHashCode(comparison[1]);
+    }
     private boolean showClipPicker;
+    private volatile List<File> pickerResult;
+    private boolean pickerLoading;
     private boolean showRawPreview;
     private boolean renamingMode;
     private String renameText = "";
@@ -185,8 +208,18 @@ final class StudioBlurPanel {
     }
 
     int stateHash(File gameDir) {
-        if(compare!=null) return (int)(System.currentTimeMillis()/200)+dev.aether.fabric.studio.preview.StudioMedia.version();
+        if (pickerLoading && pickerResult != null) {
+            pickerFiles = pickerResult;
+            pickerResult = null;
+            pickerLoading = false;
+        }
+        if (compare != null) return comparisonState(gameDir);
+        if (previewJob != null) {
+            previewJob = null;
+            comparison[0] = comparison[1] = null;
+        }
         int h = subPage.ordinal() * 31 + configScroll * 13 + queueScroll * 17 + pickerOffset * 19;
+        h = 31 * h + (pickerLoading ? 1 : 0);
         h = 31 * h + (selectedConfigName == null ? 0 : selectedConfigName.hashCode());
         h = 31 * h + (dirtyConfig ? 1 : 0) + (showClipPicker ? 3 : 0) + (showRawPreview ? 5 : 0) + (renamingMode ? 7 : 0);
         h = 31 * h + (activeTextKey == null ? 0 : activeTextKey.hashCode() * 19 + textBuffer.hashCode());
@@ -246,11 +279,9 @@ final class StudioBlurPanel {
 
         if(compare!=null) {
             drawMonoBtn(g,W-112,py+12,82,24,"close",false,true,hoverX,hoverY,null,()->compare=null);
-            int frame=(int)(System.currentTimeMillis()/200);
             for(int i=0;i<2;i++){
                 int x=32+i*(W/2-8);
-                File source=i==0?compare.inputFile:compare.outputFile;
-                java.awt.image.BufferedImage image=dev.aether.fabric.studio.preview.StudioMedia.image(gameDir,source,false,frame);
+                java.awt.image.BufferedImage image = comparison[i];
                 g.setColor(new Color(B_WHITE,true));
                 g.setFont(F_TITLE);
                 g.drawString(i==0?"Before   /   Original":"After   /   "+compare.configName,x,py+87);
@@ -330,7 +361,15 @@ final class StudioBlurPanel {
         drawMonoBtn(g, barX + 10, barY + 10, 128, 24, "add studio clip", showClipPicker, true, hx, hy, null,
             () -> {
                 showClipPicker = !showClipPicker;
-                if (showClipPicker) { pickerOffset = 0; pickerFiles = collectAvailableClips(gameDir); }
+                if (showClipPicker && !pickerLoading) {
+                    pickerOffset = 0;
+                    pickerFiles = java.util.Collections.emptyList();
+                    pickerLoading = true;
+                    dev.aether.fabric.util.AetherExecutors.io().execute(() -> {
+                        try { pickerResult = collectAvailableClips(gameDir); }
+                        catch (RuntimeException e) { pickerResult = java.util.Collections.emptyList(); }
+                    });
+                }
             });
 
         drawMonoBtn(g, barX + 144, barY + 10, 96, 24, "open file...", false, true, hx, hy, null,
@@ -754,7 +793,7 @@ final class StudioBlurPanel {
         if (sources.isEmpty()) {
             g.setFont(F_BODY);
             g.setColor(new Color(B_MUTED, true));
-            g.drawString("no mp4/mkv recordings or highlights found yet.", mx + 18, my + 74);
+            g.drawString(pickerLoading ? "Loading recordings…" : "No recordings or highlights found.", mx + 18, my + 74);
             return;
         }
         if (sources.size() > PICKER_ROWS) {

@@ -401,6 +401,8 @@ public final class ReplayPlayer {
         keyframes.clear();
     }
 
+    public synchronized int keyframeCount() { return keyframes.size(); }
+
     public synchronized List<CameraPathMath.Keyframe> keyframes() {
         return new ArrayList<CameraPathMath.Keyframe>(keyframes);
     }

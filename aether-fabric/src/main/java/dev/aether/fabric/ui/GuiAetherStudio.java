@@ -54,7 +54,7 @@ import static dev.aether.fabric.ui.StudioArt.*;
  * {@link AetherModsScreen}, resolution- and GUI-scale-independent, with a thumbnail
  * Recording Library, 4-pane Editing Workspace with real multitrack timeline, and Render Queue.
  */
-public final class GuiAetherStudio extends GuiScreen {
+public final class GuiAetherStudio extends GuiScreen implements WorldCover {
 
     public enum View { LIBRARY, EDITOR, AUTOCLIP, BLUR, QUEUE }
     private enum InspectorTab { CAMERA, CAST, AUDIO, EXPORT }
@@ -82,6 +82,8 @@ public final class GuiAetherStudio extends GuiScreen {
     private String renameBuffer = "";
 
     private boolean hideChrome;
+
+    @Override public boolean coversWorld() { return activeView == View.EDITOR && hideChrome; }
     private boolean scrubbing;
     private boolean dragFpsSlider;
     private boolean dragReplaySlider;
@@ -91,7 +93,7 @@ public final class GuiAetherStudio extends GuiScreen {
     private long timelineScrollMs;
     private int libraryScroll;
     private boolean ffmpegChecked;
-    private String encoderSummary = "Probing...";
+    private volatile String encoderSummary = "Probing...";
 
     private String editMessage;
     private String selectedClipId;
@@ -126,24 +128,24 @@ public final class GuiAetherStudio extends GuiScreen {
         return null;
     }
 
+    private final CanvasTexture surface = new CanvasTexture();
     private BufferedImage canvasImage;
     private int chromeTex = -1;
     private int drawnHash = -1;
+    private int drawnHeader;
+    private final HoverZones headerZones = new HoverZones();
+    private final HoverZones bodyZones = new HoverZones();
+    private HoverZones zones = headerZones;
     private final java.util.Set<File> checked = new java.util.LinkedHashSet<>();
     private boolean confirmDelete;
     private int mediaFilter;
-    private long rescanAt, hoverSince;
+    private long hoverSince;
     private File hoveredRecording;
-    private List<File> library = java.util.Collections.emptyList();
+    private final RecordingIndex recordings = new RecordingIndex();
     private final java.util.Map<Long,String> events = new java.util.TreeMap<>();
     private String movingClip;
     private long dragOffset;
     private boolean dragging;
-
-    private static long mediaBytes(File f) {
-        File mp4=ReplaySession.mp4FileFor(f);
-        return f.length() + (mp4==null?0:mp4.length()) + ReplaySession.videoFileFor(f).length();
-    }
 
     private int thumbX,thumbY,thumbW,thumbH,thumbTexture,thumbIndex=-1;
     private BufferedImage thumbFrame;
@@ -154,8 +156,7 @@ public final class GuiAetherStudio extends GuiScreen {
     private void hover(File file,int x,int y,int w,int h) {
         if(!file.equals(hoveredRecording)) {
             hoveredRecording=file;
-            thumbSource=ReplaySession.mp4FileFor(file);
-            if(thumbSource==null || !thumbSource.isFile()) thumbSource=ReplaySession.videoFileFor(file);
+            thumbSource=recordings.source(file);
             hoverSince=System.currentTimeMillis();
             thumbIndex=-1;
         }
@@ -164,8 +165,8 @@ public final class GuiAetherStudio extends GuiScreen {
 
     private void drawHover() {
         long age=System.currentTimeMillis()-hoverSince;
-        if(hoveredRecording==null || age<350 || thumbY<TOP_H+58 || thumbY+thumbH>H-18
-                || !hitLogical(thumbX,thumbY,thumbW,thumbH)) return;
+        if(Appearance.current.duration==0 || hoveredRecording==null || age<350 || thumbY<TOP_H+58 || thumbY+thumbH>H-18
+                || !inBox(hoverX,hoverY,thumbX,thumbY,thumbW,thumbH)) return;
         int index=(int)((age-350)/200);
         if(thumbIndex!=index) {
             thumbIndex=index;
@@ -218,8 +219,14 @@ public final class GuiAetherStudio extends GuiScreen {
         if (!ffmpegChecked) {
             ffmpegChecked = true;
             File gd = this.mc != null ? this.mc.mcDataDir : null;
-            String ffmpeg = StudioExporter.findFfmpeg(gd);
-            encoderSummary = ffmpeg != null ? EncoderRegistry.preferredH264(ffmpeg).label : "PNG Sequence";
+            dev.aether.fabric.util.AetherExecutors.io().execute(() -> {
+                try {
+                    String ffmpeg = StudioExporter.findFfmpeg(gd);
+                    encoderSummary = ffmpeg != null ? EncoderRegistry.preferredH264(ffmpeg).label : "PNG Sequence";
+                } catch (RuntimeException e) {
+                    encoderSummary = "Probe unavailable";
+                }
+            });
         }
         dirty();
     }
@@ -236,6 +243,7 @@ public final class GuiAetherStudio extends GuiScreen {
         if (chromeTex >= 0) {
             TextureUtil.deleteTexture(chromeTex);
             chromeTex = -1;
+            surface.reset();
         }
         if (videoTexture != null) {
             videoTexture.deleteGlTexture();
@@ -267,9 +275,12 @@ public final class GuiAetherStudio extends GuiScreen {
         Gui.drawRect(0, 0, width, height, mc != null && mc.theWorld != null ? 0x55000000 : 0xFF0A0C10);
 
         int state = stateHash();
-        if (chromeTex < 0 || state != drawnHash) {
-            drawChromeImage();
+        boolean full = chromeTex < 0 || state != drawnHash || bodyZones.changed(hoverX, hoverY);
+        int header = headerState();
+        if (full || header != drawnHeader || headerZones.changed(hoverX, hoverY)) {
+            drawChromeImage(!full);
             drawnHash = state;
+            drawnHeader = header;
         }
 
         if (activeView == View.EDITOR && vpW > 0 && vpH > 0) {
@@ -312,15 +323,10 @@ public final class GuiAetherStudio extends GuiScreen {
 
     private int stateHash() {
         int h = 17 + (activeView==View.EDITOR?StudioMedia.version():0) + Appearance.revision;
-        if(activeView==View.LIBRARY) {
-            long now=System.currentTimeMillis();
-            if (now>=rescanAt) {
-                library = ReplaySession.listRecordings(mc.mcDataDir);
-                checked.retainAll(library);
-                rescanAt=now+3000;
-                dirty();
-            }
-
+        if ((activeView == View.LIBRARY || activeView == View.EDITOR && showLeftMedia)
+                && recordings.poll(mc.mcDataDir, checked)) {
+            hoveredRecording = null;
+            dirty();
         }
         h = 31 * h + activeView.ordinal();
         h = 31 * h + inspectorTab.ordinal();
@@ -338,28 +344,28 @@ public final class GuiAetherStudio extends GuiScreen {
         h = 31 * h + (selectedClipId == null ? 0 : selectedClipId.hashCode());
         StudioArt.syncTheme();
         h = 31 * h + AetherTheme.current().ordinal();
-        h = 31 * h + StudioThumbs.version();
+        if (activeView == View.LIBRARY) h = 31 * h + StudioThumbs.version();
         ReplaySession capture = ReplaySession.instance();
         h = 31 * h + capture.state().ordinal();
+        h = 31 * h + encoderSummary.hashCode();
         h = 31 * h + (manualReplayEnabled() ? 1 : 0);
         h = 31 * h + (inputs == null ? -1 : inputs.size());
-        if (capture.isRecording()) {
-            h = 31 * h + (int)capture.elapsedSeconds();
-            h = 31 * h + capture.audioStatus().hashCode();
-        }
         h = 31 * h + (ReplaySession.instance().isBuffering() ? 1 : 0);
         h = 31 * h + ReplaySession.instance().instantReplaySeconds();
         h = 31 * h + ReplaySession.instance().targetHeight();
         h = 31 * h + ReplaySession.instance().targetFps();
         h = 31 * h + (StudioExporter.instance().isExporting() ? 1 : 0);
-        h = 31 * h + (ReplayPlayer.instance().isPlaying() ? 1 : 0);
-        h = 31 * h + ReplayPlayer.instance().keyframes().size();
-        h = 31 * h + timeline.clips().size();
-        for (TimelineProject.Clip c : timeline.clips()) {
-            h = 31 * h + c.id.hashCode() + (int) c.durationMs();
+        if (activeView == View.EDITOR) {
+            h = 31 * h + (ReplayPlayer.instance().isPlaying() ? 1 : 0);
+            h = 31 * h + ReplayPlayer.instance().keyframeCount();
+            for (TimelineProject.Clip c : timeline.clips()) {
+                h = 31 * h + c.id.hashCode() + (int) c.durationMs();
+            }
         }
-        for (RenderQueueManager.Job j : RenderQueueManager.instance().jobs()) {
-            h = 31 * h + j.status.ordinal() * 101 + Math.round(j.progress * 100);
+        if (activeView == View.QUEUE) {
+            for (RenderQueueManager.Job j : RenderQueueManager.instance().jobs()) {
+                h = 31 * h + j.status.ordinal() * 101 + Math.round(j.progress * 100);
+            }
         }
         if (activeView == View.AUTOCLIP) {
             h = 31 * h + autoClipPanel.stateHash();
@@ -367,15 +373,23 @@ public final class GuiAetherStudio extends GuiScreen {
             h = 31 * h + blurPanel.stateHash(mc != null ? mc.mcDataDir : null);
         }
         h = 31 * h + (renamingFileName != null ? renamingFileName.hashCode() + renameBuffer.hashCode() : 0);
-        h = 31 * h + (hoverX / 16) * 31 + (hoverY / 16);
+        // These two panels maintain their own hit regions.
+        if ((activeView == View.AUTOCLIP || activeView == View.BLUR) && hoverY >= TOP_H)
+            h = 31 * h + (hoverX / 16) * 31 + (hoverY / 16);
         return h;
     }
 
-    private void drawChromeImage() {
+    private int headerState() {
+        ReplaySession session = ReplaySession.instance();
+        return session.isRecording() ? 31 * (int) session.elapsedSeconds() + session.audioStatus().hashCode() : 0;
+    }
+
+    private void drawChromeImage(boolean headerOnly) {
         if (canvasImage == null) {
             canvasImage = new BufferedImage(W * SS, H * SS, BufferedImage.TYPE_INT_ARGB);
         }
         Graphics2D g = canvasImage.createGraphics();
+        if (headerOnly) g.setClip(0, 0, W * SS, TOP_H * SS);
         g.setComposite(AlphaComposite.Clear);
         g.fillRect(0, 0, W * SS, H * SS);
         g.setComposite(AlphaComposite.SrcOver);
@@ -392,8 +406,16 @@ public final class GuiAetherStudio extends GuiScreen {
         g.setColor(new Color(C_BORDER, true));
         g.drawLine(0, TOP_H, W - 1, TOP_H);
 
+        zones = headerZones;
+        zones.clear();
         drawTopNav(g);
-
+        if (headerOnly) {
+            g.dispose();
+            chromeTex = surface.upload(chromeTex, canvasImage, TOP_H * SS);
+            return;
+        }
+        zones = bodyZones;
+        zones.clear();
         if (activeView == View.LIBRARY) {
             vpW = 0; vpH = 0;
             drawLibrary(g);
@@ -411,11 +433,7 @@ public final class GuiAetherStudio extends GuiScreen {
         }
 
         g.dispose();
-        if (chromeTex < 0) chromeTex = GL11.glGenTextures();
-        TextureUtil.uploadTextureImage(chromeTex, canvasImage);
-        GlStateManager.bindTexture(chromeTex);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        chromeTex = surface.upload(chromeTex, canvasImage);
     }
 
     private void drawTopNav(Graphics2D g) {
@@ -519,8 +537,8 @@ public final class GuiAetherStudio extends GuiScreen {
         pill(g,456,barY,82,30,7,filter,F_SMALL,C_CARD,C_BORDER,C_TEXT);
         pill(g,546,barY,88,30,7,checked.isEmpty()?"Select all":"Clear",F_SMALL,C_CARD,C_BORDER,C_TEXT);
         if (!checked.isEmpty()) pill(g,642,barY,155,30,7,(confirmDelete?"Confirm delete ":"Delete ")+checked.size(),F_SMALL,C_CARD,C_ERROR,C_ERROR);
-        long bytes=0;
-        for(File item:checked.isEmpty()?files:checked) bytes+=mediaBytes(item);
+        long bytes = checked.isEmpty() ? recordings.totalBytes() : 0;
+        for (File item : checked) bytes += recordings.bytes(item);
         String countText=String.format(Locale.ROOT,"%d %s   ·   %.1f MB",checked.isEmpty()?files.size():checked.size(),checked.isEmpty()?"files":"selected",bytes/1048576d);
         g.setFont(F_SMALL);
         g.setColor(new Color(C_TEXT_SEC,true));
@@ -530,11 +548,15 @@ public final class GuiAetherStudio extends GuiScreen {
         int gridH = H - gridY - 18;
         libraryScroll=Math.min(libraryScroll,Math.max(0,(listMode?files.size()*56:((files.size()+3)/4)*188)-gridH));
         boolean overCard=false;
+        int columns = listMode ? 1 : 4;
+        int stride = listMode ? 56 : 188;
+        int firstVisible = libraryScroll / stride * columns;
+        int endVisible = Math.min(files.size(), ((libraryScroll + gridH + stride - 1) / stride) * columns);
         if (files.isEmpty()) {
             hoveredRecording=null;
             g.setFont(F_HEADING);
             g.setColor(new Color(C_TEXT_SEC, true));
-            String msg = "No recordings yet";
+            String msg = recordings.loading() ? "Loading recordings…" : "No recordings found";
             g.drawString(msg, (W - g.getFontMetrics().stringWidth(msg)) * 0.5F, gridY + gridH * 0.45F);
             g.setFont(F_BODY);
             g.setColor(new Color(C_TEXT_MUTED, true));
@@ -549,7 +571,7 @@ public final class GuiAetherStudio extends GuiScreen {
         g.setClip(16, gridY, W - 32, gridH);
         if (listMode) {
             int rowH = 48;
-            for (int i = 0; i < files.size(); i++) {
+            for (int i = firstVisible; i < endVisible; i++) {
                 int ry = gridY + i * (rowH + 8) - libraryScroll;
                 if (ry + rowH < gridY || ry > gridY + gridH) continue;
                 File f = files.get(i);
@@ -558,8 +580,8 @@ public final class GuiAetherStudio extends GuiScreen {
                 fillRound(g, 20, ry, W - 40, rowH, 8, (sel || hov) ? C_CARD_HOVER : C_CARD);
                 drawRound(g, 20, ry, W - 40, rowH, 8, sel ? C_ACCENT : C_BORDER, 1F);
                 hov &= hoverY>=gridY && hoverY<gridY+gridH;
-                overCard |= hov;
-                BufferedImage thumb = StudioThumbs.get(gameDir, f);
+                BufferedImage thumb = recordings.source(f) == null ? null : StudioThumbs.get(gameDir, f);
+                overCard |= hov && thumb != null;
                 if (thumb != null) {
                     if(hov) hover(f,28,ry+6,64,36);
                     g.setClip(new RoundRectangle2D.Float(28, ry + 6, 64, 36, 8, 8));
@@ -578,7 +600,7 @@ public final class GuiAetherStudio extends GuiScreen {
             int gap = 12;
             int cardW = (W - 40 - gap * (cols - 1)) / cols;
             int cardH = 176;
-            for (int i = 0; i < files.size(); i++) {
+            for (int i = firstVisible; i < endVisible; i++) {
                 int col = i % cols;
                 int row = i / cols;
                 int cx = 20 + col * (cardW + gap);
@@ -596,8 +618,8 @@ public final class GuiAetherStudio extends GuiScreen {
                 int tx = cx + 8;
                 int ty = cy + 8;
                 hov &= hoverY>=gridY && hoverY<gridY+gridH;
-                overCard |= hov;
-                BufferedImage thumb = StudioThumbs.get(gameDir, f);
+                BufferedImage thumb = recordings.source(f) == null ? null : StudioThumbs.get(gameDir, f);
+                overCard |= hov && thumb != null;
                 if (thumb != null) {
                     if(hov) hover(f,tx,ty,thW,thH);
                     g.setClip(new RoundRectangle2D.Float(tx, ty, thW, thH, 10, 10));
@@ -607,7 +629,7 @@ public final class GuiAetherStudio extends GuiScreen {
                     fillRound(g, tx, ty, thW, thH, 6, C_SIDEBAR);
                     g.setFont(F_TINY);
                     g.setColor(new Color(C_TEXT_MUTED, true));
-                    g.drawString("Loading preview...", tx + 10, ty + thH / 2 + 4);
+                    g.drawString(recordings.source(f) == null ? "Camera path" : "Preview unavailable", tx + 10, ty + thH / 2 + 4);
                 }
                 drawCardMeta(g, f, cx + 10, ty + thH + 18, cardW - 42, false);
                 int dx = cx + cardW - 26;
@@ -631,10 +653,10 @@ public final class GuiAetherStudio extends GuiScreen {
         g.setColor(new Color(C_TEXT, true));
         g.drawString(ellipsize(g.getFontMetrics(), (fav ? "\u2605 " : "") + rawTitle, maxW), x, y);
 
-        File mp4 = ReplaySession.mp4FileFor(f);
-        boolean hasMp4 = mp4 != null && mp4.isFile();
-        boolean hasVid = hasMp4 || ReplaySession.videoFileFor(f).isFile();
-        long kb = Math.max(1L, mediaBytes(f) / 1024L);
+        File source = recordings.source(f);
+        boolean hasVid = source != null;
+        boolean hasMp4 = hasVid && source.getName().endsWith(".mp4");
+        long kb = Math.max(1L, recordings.bytes(f) / 1024L);
         String sizeStr = kb >= 1024L ? String.format(Locale.ROOT, "%.1f MB", kb / 1024.0D) : (kb + " KB");
         String type = hasMp4 ? "MP4" : hasVid ? "VIDEO" : "PATH";
         g.setFont(F_TINY);
@@ -672,8 +694,8 @@ public final class GuiAetherStudio extends GuiScreen {
                 g.setColor(new Color(sel ? C_TEXT : C_TEXT_SEC, true));
                 String name = f.getName().replace("replay-", "").replace(".aetherrec", "");
                 g.drawString(ellipsize(g.getFontMetrics(), name, leftW - 36), 18, ry + 15);
-                File mp4 = ReplaySession.mp4FileFor(f);
-                String meta = (mp4 != null && mp4.isFile()) ? "MP4" : "REPLAY";
+                File source = recordings.source(f);
+                String meta = (source != null && source.getName().endsWith(".mp4")) ? "MP4" : "REPLAY";
                 g.setFont(F_TINY);
                 g.setColor(new Color(C_TEXT_MUTED, true));
                 g.drawString(meta, 18, ry + 28);
@@ -1059,17 +1081,7 @@ public final class GuiAetherStudio extends GuiScreen {
     }
 
     private List<File> filteredRecordings() {
-        List<File> all = library;
-        List<File> out = new ArrayList<File>();
-        String q = searchQuery.trim().toLowerCase(Locale.ROOT);
-        for (File f : all) {
-            if (mediaFilter==1 && !f.getName().startsWith("clip-")) continue;
-            if (mediaFilter==2 && mediaBytes(f)<100L*1024*1024) continue;
-            if (q.isEmpty() || f.getName().toLowerCase(Locale.ROOT).contains(q)) out.add(f);
-        }
-        if (sortMode == 1) Collections.sort(out, Comparator.comparing(File::getName));
-        else if (sortMode == 2) Collections.sort(out, (a, b) -> Long.compare(mediaBytes(b), mediaBytes(a)));
-        return out;
+        return recordings.filtered(searchQuery, mediaFilter, sortMode);
     }
 
     @Override
@@ -1154,7 +1166,7 @@ public final class GuiAetherStudio extends GuiScreen {
                 if(confirmDelete){
                     for(File file:new ArrayList<>(checked)) deleteRecording(file);
                     checked.clear();
-                    rescanAt=0;
+                    recordings.invalidate();
                     confirmDelete=false;
                 } else confirmDelete=true;
                 dirty(); return;
@@ -1168,8 +1180,11 @@ public final class GuiAetherStudio extends GuiScreen {
                 dirty(); return;
             }
             if(py<gridY || py>=H-18) return;
+            int columns = listMode ? 1 : 4;
+            int firstVisible = (py - gridY + libraryScroll) / (listMode ? 56 : 188) * columns;
+            int endVisible = Math.min(files.size(), firstVisible + columns);
             if (listMode) {
-                for (int i = 0; i < files.size(); i++) {
+                for (int i = firstVisible; i < endVisible; i++) {
                     int ry = gridY + i * 56 - libraryScroll;
                     if (inBox(px, py, W - 86, ry + 12, 56, 24)) {
                         choose(files.get(i),true);
@@ -1182,7 +1197,7 @@ public final class GuiAetherStudio extends GuiScreen {
                 }
             } else {
                 int cols = 4, gap = 12, cardW = (W - 40 - gap * 3) / cols, cardH = 176;
-                for (int i = 0; i < files.size(); i++) {
+                for (int i = firstVisible; i < endVisible; i++) {
                     int cx = 20 + (i % cols) * (cardW + gap);
                     int cy = gridY + (i / cols) * (cardH + gap) - libraryScroll;
                     int thH = Math.round((cardW - 16) * 9.0F / 16.0F);
@@ -1289,6 +1304,7 @@ public final class GuiAetherStudio extends GuiScreen {
             return;
         }
         if (thumb != null && thumb.isFile()) thumb.delete();
+        recordings.invalidate();
         if (f.delete()) {
             TimelineFile.sidecar(f).delete();
             new File(f.getPath()+".events").delete();
@@ -1754,7 +1770,7 @@ public final class GuiAetherStudio extends GuiScreen {
     }
 
     private boolean hitLogical(int x, int y, int w, int h) {
-        return inBox(hoverX, hoverY, x, y, w, h);
+        return zones.record(hoverX, hoverY, x, y, w, h);
     }
 
     private static boolean inBox(int px, int py, int x, int y, int w, int h) {
