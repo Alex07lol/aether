@@ -46,6 +46,16 @@ jobs:
             aether-rust
             launcher-tauri/src-tauri
 
+      - name: Install FFmpeg for Studio media tests
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue) -or !(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          ffmpeg -version
+          ffprobe -version
+
       - name: Build Fabric client mod
         shell: bash
         working-directory: aether-fabric
