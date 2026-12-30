@@ -353,6 +353,7 @@ public final class ReplaySession {
             startAfterBuffer = false;
             pendingDesktop = pendingMic = null;
             encodedFrames = 0;
+            captureErrorLogged = false;
             writeFailed = false;
             File gameDir = mc != null ? mc.mcDataDir : new File(".");
             activeGameDir = gameDir;
@@ -728,6 +729,7 @@ public final class ReplaySession {
     }
 
     /** Captures a high-resolution (1080p/1440p/2160p/Native) frame using async PBO readback & monotonic pacing. */
+    private boolean captureErrorLogged;
     public void captureVideoFrame(Minecraft mc) {
         if (!isCapturingVideo() || mc == null) return;
         Framebuffer main = mc.getFramebuffer();
@@ -770,7 +772,13 @@ public final class ReplaySession {
                 rgb = framePool.captureBoundFramebuffer(capW, capH, bgra);
                 main.bindFramebuffer(false);
             }
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError error) {
+            if (!captureErrorLogged) {
+                captureErrorLogged = true;
+                System.err.println("[Aether] Studio frame capture failed");
+                error.printStackTrace();
+            }
+            framePacer.recordDrop();
             main.bindFramebuffer(false);
             return;
         }
@@ -866,6 +874,8 @@ public final class ReplaySession {
             return;
         }
         closeQuietly();
+        boolean emptyVideo = !buffer && encodedFrames == 0;
+        if (emptyVideo) writeFailed = true;
         if (audio != null) {
             audio.finish(!writeFailed, encodedFrames, activeFps);
             audio = null;
@@ -902,7 +912,7 @@ public final class ReplaySession {
             if (writeFailed) {
                 state = LifecycleState.FAILED;
                 NotificationService.push(NotificationService.Level.ERROR, "Aether Studio",
-                        "Recording could not be finalized cleanly", 3000L);
+                        emptyVideo ? "No video frames captured" : "Recording could not be finalized cleanly", 3000L);
             } else if (buffer) {
                 state = LifecycleState.IDLE;
             } else {
@@ -1011,6 +1021,7 @@ public final class ReplaySession {
                     videoOut.writeLong(raw.timeMs);
                     videoOut.writeInt(jpg.length);
                     videoOut.write(jpg);
+                    encodedFrames++;
                     synchronized (lock) { bytesWritten += 12L + jpg.length; }
                 }
             } catch (IOException ignored) {
@@ -1020,6 +1031,7 @@ public final class ReplaySession {
     }
 
     private static boolean supportsFboBlit() {
+        if (!dev.aether.fabric.AetherFabricClient.isGlRendering()) return true;
         try {
             return org.lwjgl.opengl.GLContext.getCapabilities().OpenGL30;
         } catch (Throwable ignored) {

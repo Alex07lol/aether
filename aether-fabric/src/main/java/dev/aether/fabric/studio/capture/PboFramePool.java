@@ -25,6 +25,7 @@ public final class PboFramePool {
     private long pooledBytes;
 
     private boolean pboInitialized;
+    private boolean vulkan;
     private boolean pboSupported;
     private final int[] pboIds = new int[PBO_COUNT];
     private final GLSync[] fences = new GLSync[PBO_COUNT];
@@ -89,9 +90,11 @@ public final class PboFramePool {
         byte[] completed = null;
         int oldest = slots.oldest();
         if (oldest >= 0) {
-            int status = GL32.glClientWaitSync(fences[oldest], 0, 0L);
+            // Astatine finishes the previous frame's native ticket when mapped.
+            // It has no OpenGL context or GL sync objects.
+            int status = vulkan ? GL32.GL_ALREADY_SIGNALED : GL32.glClientWaitSync(fences[oldest], 0, 0L);
             if (status == GL32.GL_ALREADY_SIGNALED || status == GL32.GL_CONDITION_SATISFIED) {
-                GL32.glDeleteSync(fences[oldest]);
+                if (!vulkan) GL32.glDeleteSync(fences[oldest]);
                 fences[oldest] = null;
                 try {
                     completed = mapPbo(oldest, needed);
@@ -120,8 +123,10 @@ public final class PboFramePool {
             GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, bgra ? 4 : 1);
             GL15.glBindBuffer(0x88EB /* GL_PIXEL_PACK_BUFFER */, pboIds[cur]);
             GL11.glReadPixels(0, 0, width, height, bgra ? GL_BGRA : GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, 0L);
-            fences[cur] = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-            if (fences[cur] == null) throw new IllegalStateException("PBO fence unavailable");
+            if (!vulkan) {
+                fences[cur] = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+                if (fences[cur] == null) throw new IllegalStateException("PBO fence unavailable");
+            }
             slots.submit(cur);
         } catch (RuntimeException error) {
             disablePbo();
@@ -166,7 +171,7 @@ public final class PboFramePool {
         }
         directScratch.clear();
         int prevPack = GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT);
-        boolean packBuffers = GLContext.getCapabilities().OpenGL21;
+        boolean packBuffers = vulkan || GLContext.getCapabilities().OpenGL21;
         int previous = packBuffers ? GL11.glGetInteger(0x88ED) : 0;
         try {
             if (packBuffers) GL15.glBindBuffer(0x88EB, 0);
@@ -184,7 +189,8 @@ public final class PboFramePool {
     private void initPbo(int byteSize) {
         pboInitialized = true;
         try {
-            if (!GLContext.getCapabilities().OpenGL32) return;
+            vulkan = !dev.aether.fabric.AetherFabricClient.isGlRendering();
+            if (!vulkan && !GLContext.getCapabilities().OpenGL32) return;
             for (int i = 0; i < PBO_COUNT; i++) {
                 pboIds[i] = GL15.glGenBuffers();
             }
