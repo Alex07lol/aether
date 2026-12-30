@@ -960,6 +960,11 @@ public final class GuiAetherStudio extends GuiScreen {
         int px = (int) ((mouseX - left) / scale);
         int py = (int) ((mouseY - top) / scale);
 
+        if (activeView == View.BLUR && blurPanel.pickerOpen()) {
+            blurPanel.handleClick(px, py, mouseButton, mc != null ? mc.mcDataDir : null);
+            dirty();
+            return;
+        }
         // Top nav
         if (py >= 0 && py <= TOP_H) {
             if (inBox(px, py, 166, 10, 58, 26)) { activeView = View.LIBRARY; dirty(); return; }

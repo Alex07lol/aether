@@ -20,6 +20,12 @@ public abstract class FontWidthMixin {
     @Shadow @Final private int[] colorCode;
     @Unique private int[] aether$palette;
 
+    @org.spongepowered.asm.mixin.injection.ModifyVariable(method = "renderStringAtPos", at = @At("HEAD"),
+        argsOnly = true, ordinal = 0, require = 1)
+    private String aether$maskPlayerNames(String text) {
+        return dev.aether.fabric.studio.CapturePrivacy.mask(text);
+    }
+
     @Inject(method = "onResourceManagerReload", at = @At("RETURN"), require = 1)
     private void aether$reloadColors(IResourceManager resources, CallbackInfo ci) {
         aether$palette = null;

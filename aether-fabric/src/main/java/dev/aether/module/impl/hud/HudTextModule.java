@@ -104,13 +104,8 @@ public final class HudTextModule extends AbstractModule {
                 ((HudTextModule) reach).lastReach = distance;
             }
         }
-        AbstractModule module = AbstractModule.getModule("hud_combo");
-        if (!(module instanceof HudTextModule) || !module.isEnabled()
-            || !(target instanceof EntityLivingBase)) return;
-        EntityLivingBase living = (EntityLivingBase) target;
-        CombatSessionTracker.recordAttackAttempt(living.getEntityId());
-        if (living.hurtTime >= 0) {
-            CombatSessionTracker.recordConfirmedHit(living.getEntityId(), module.intValue("resetMillis", 2000));
+        if (target instanceof EntityLivingBase && mc != null && mc.thePlayer != null && target != mc.thePlayer) {
+            CombatSessionTracker.attack(target.getEntityId(), target.getName(), System.currentTimeMillis());
         }
     }
 

@@ -234,7 +234,9 @@ public final class ReplaySession {
         long bytes = auto ? (long) cfg.memoryLimitMb << 20 : VIDEO_POOL_BUDGET_BYTES;
         framePool = new PboFramePool(bytes);
         bufferDir = null;
-        if (replay || auto) {
+        // One encoder for the entire recording. Reserve the tee at startup so
+        // enabling AutoClip later never requires interrupting the MP4 writer.
+        if (replay || cfg.tempDiskBuffer) {
             bufferDir = new File(dir, ".buffer");
             cleanBufferDir(bufferDir);
             bufferDir.mkdirs();
@@ -242,9 +244,15 @@ public final class ReplaySession {
         return queueCapacity(activeCapW, activeCapH, bytes);
     }
 
-    private int segmentSeconds(boolean autoOnly) {
+    private volatile boolean manualReplay;
+
+    public void setManualReplay(boolean enabled) {
+        manualReplay = enabled;
+    }
+
+    private int segmentSeconds() {
         AutoClipConfig cfg = AutoClipConfig.instance();
-        int seconds = autoOnly ? 0 : instantReplaySeconds;
+        int seconds = manualReplay || isRecording() ? instantReplaySeconds : 0;
         if (cfg.enabled) seconds = Math.max(seconds, Math.min(cfg.maxRetainedSec, cfg.replayBufferSec));
         return seconds;
     }
@@ -389,7 +397,7 @@ public final class ReplaySession {
                     appendLiveEncoderFlags(cmd, enc.id, 16, 18);
                     cmd.add("-pix_fmt"); cmd.add("yuv420p");
                     if (bufferDir != null) {
-                        SegmentIndex.appendOutput(cmd, activeFps, segmentSeconds(true), activeMp4File.getName());
+                        SegmentIndex.appendOutput(cmd, activeFps, SegmentIndex.MAX_SECONDS, activeMp4File.getName());
                     } else {
                         cmd.add("-movflags"); cmd.add("+faststart");
                         cmd.add(activeMp4File.getAbsolutePath());
@@ -491,7 +499,7 @@ public final class ReplaySession {
                     }
                     appendLiveEncoderFlags(cmd, enc.id, 18, 19);
                     cmd.add("-pix_fmt"); cmd.add("yuv420p");
-                    SegmentIndex.appendOutput(cmd, activeFps, segmentSeconds(autoClipOnly), null);
+                    SegmentIndex.appendOutput(cmd, activeFps, SegmentIndex.MAX_SECONDS, null);
                     ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir);
                     pb.redirectErrorStream(true);
                     ffmpegProcess = pb.start();
@@ -918,6 +926,7 @@ public final class ReplaySession {
     }
 
     private void videoDrainLoop() {
+        long nextTrim = 0;
         while (isCapturingVideo() || (videoQueue != null && !videoQueue.isEmpty())) {
             RawVideoFrame raw = null;
             try {
@@ -927,6 +936,12 @@ public final class ReplaySession {
             }
             if (raw == null) continue;
             if (usingFfmpeg) {
+                // FFmpeg fixes its wrap count at launch. Trim only closed segments
+                // off the game thread, allowing the requested window to grow live.
+                if (bufferDir != null && raw.timeMs >= nextTrim) {
+                    nextTrim = raw.timeMs + 2000L;
+                    SegmentIndex.trim(bufferDir, segmentSeconds());
+                }
                 OutputStream out = ffmpegStdin;
                 if (out != null) {
                     try {

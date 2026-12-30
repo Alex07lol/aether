@@ -19,6 +19,7 @@ public final class AetherStudioModule extends AbstractModule {
         addNumber("instantReplaySeconds", "Replay Clip Length (s)", 60, 15, 300, 5);
         addNumber("recordingFps", "Recording FPS", 60, 15, 240, 5);
         addKeybind("saveClipKey", "Save Replay Clip Key", org.lwjgl.input.Keyboard.KEY_F9);
-        addBool("privacyMaskNames", "Mask Names in Export", false);
+        addBool("privacyMaskNames", "Mask Names During Capture", false)
+            .description("Masks known player names on screen in new recordings. Existing video is unchanged.");
     }
 }

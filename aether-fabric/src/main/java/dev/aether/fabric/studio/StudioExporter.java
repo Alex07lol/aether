@@ -51,6 +51,10 @@ public final class StudioExporter {
         return INSTANCE;
     }
 
+    boolean isLiveCapture() {
+        return exporting && encoderThread != null && encoderThread.isAlive();
+    }
+
     public boolean isExporting() {
         return exporting;
     }

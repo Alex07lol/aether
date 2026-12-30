@@ -9,6 +9,7 @@ import java.util.List;
 
 /** FFmpeg publishes a row only after closing a segment. Keep two spare wrap slots. */
 public final class SegmentIndex {
+    private static final java.util.regex.Pattern SEGMENT = java.util.regex.Pattern.compile("seg_[0-9]+[.]ts");
     public final File file;
     public final long startMs, endMs, mediaStartMs;
     private final long bytes;
@@ -30,7 +31,7 @@ public final class SegmentIndex {
         try {
             for (String row : Files.readAllLines(new File(dir, "list.csv").toPath(), StandardCharsets.UTF_8)) {
                 String[] cols = row.split(",");
-                if (cols.length != 3 || !cols[0].matches("seg_[0-9]+[.]ts")) continue;
+                if (cols.length != 3 || !SEGMENT.matcher(cols[0]).matches()) continue;
                 long start = Math.round(Double.parseDouble(cols[1]) * 1000);
                 long end = Math.round(Double.parseDouble(cols[2]) * 1000);
                 File file = new File(dir, cols[0]);
@@ -42,8 +43,23 @@ public final class SegmentIndex {
         return result;
     }
 
+    public static final int MAX_SECONDS = 300;
+
+    public static void trim(File dir, int seconds) {
+        List<SegmentIndex> closed = read(dir);
+        int keep = slots(seconds);
+        for (int i = 0; i < closed.size() - keep; i++) {
+            SegmentIndex segment = closed.get(i);
+            if (segment.unchanged()) segment.file.delete();
+        }
+    }
+
+    private static int slots(int seconds) {
+        return (Math.max(15, Math.min(MAX_SECONDS, seconds)) + 1) / 2 + 1;
+    }
+
     public static void appendOutput(List<String> cmd, int fps, int seconds, String recording) {
-        int slots = (Math.max(15, Math.min(300, seconds)) + 1) / 2 + 1;
+        int slots = slots(seconds);
         cmd.add("-map"); cmd.add("0:v:0");
         cmd.add("-g"); cmd.add(Integer.toString(fps * 2));
         cmd.add("-force_key_frames"); cmd.add("expr:gte(t,n_forced*2)");

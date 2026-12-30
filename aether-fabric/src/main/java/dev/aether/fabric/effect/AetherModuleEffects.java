@@ -57,6 +57,7 @@ public final class AetherModuleEffects {
         trackPlayerTelemetry(mc);
         syncStudioReplay(mc, allowMovement);
         ReplaySession.instance().tick(mc);
+        dev.aether.fabric.studio.CapturePrivacy.tick(mc);
         ReplayPlayer.instance().tick();
         dev.aether.fabric.service.DiscordIpcClient.instance().tick(mc);
         dev.aether.fabric.performance.WindowsPriorityBoost.sync(
@@ -78,6 +79,7 @@ public final class AetherModuleEffects {
         }
         AutoClipConfig cfg = AutoClipConfig.instance();
         boolean replay = studio != null && studio.boolValue("replayBuffer", false);
+        session.setManualReplay(replay);
         ReplaySession.LifecycleState state = session.state();
         switch (CAPTURE.next(studio != null && mc.getCurrentServerData() != null && studio.boolValue("autoRecord", false),
                 replay, cfg.enabled && cfg.tempDiskBuffer && !session.isJpegBuffer(),
@@ -206,13 +208,22 @@ public final class AetherModuleEffects {
         }
     }
 
+    private static boolean physicallyDown(int key) {
+        if (key < 0) {
+            int button = key + 100;
+            return org.lwjgl.input.Mouse.isCreated() && button >= 0
+                && button < org.lwjgl.input.Mouse.getButtonCount() && org.lwjgl.input.Mouse.isButtonDown(button);
+        }
+        return key > 0 && key < 256 && Keyboard.isCreated() && Keyboard.isKeyDown(key);
+    }
+
     private static void applySneak(Minecraft mc, boolean allowMovement) {
         int sneakKey = mc.gameSettings.keyBindSneak.getKeyCode();
         boolean force = allowMovement && mc.thePlayer != null && enabled(ToggleSneakModule.ID)
-            && sneakKey > Keyboard.KEY_NONE;
+            && sneakKey != Keyboard.KEY_NONE;
         if (forcedSneakKey != Keyboard.KEY_NONE && (!force || forcedSneakKey != sneakKey)) {
             KeyBinding.setKeyBindState(forcedSneakKey,
-                Keyboard.isCreated() && Keyboard.isKeyDown(forcedSneakKey));
+                physicallyDown(forcedSneakKey));
             forcedSneakKey = Keyboard.KEY_NONE;
         }
         if (force) {
@@ -228,10 +239,10 @@ public final class AetherModuleEffects {
         int sprintKey = mc.gameSettings.keyBindSprint.getKeyCode();
         if (forcedSprintKey != Keyboard.KEY_NONE && (!on || forcedSprintKey != sprintKey)) {
             KeyBinding.setKeyBindState(forcedSprintKey,
-                Keyboard.isCreated() && Keyboard.isKeyDown(forcedSprintKey));
+                physicallyDown(forcedSprintKey));
             forcedSprintKey = Keyboard.KEY_NONE;
         }
-        if (on && sprintKey > Keyboard.KEY_NONE) {
+        if (on && sprintKey != Keyboard.KEY_NONE) {
             KeyBinding.setKeyBindState(sprintKey, true);
             forcedSprintKey = sprintKey;
         }

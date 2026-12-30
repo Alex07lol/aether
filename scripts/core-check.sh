@@ -50,6 +50,8 @@ echo "== compiling the Minecraft-free core =="
     echo src/main/java/dev/aether/ui/ModuleSearch.java
     echo src/main/java/dev/aether/ui/CommandPalette.java
     echo src/main/java/dev/aether/AetherClient.java
+    echo src/main/java/dev/aether/performance/CullRules.java
+    find src/main/java/dev/aether/video -name "*.java"
 } > "$OUT/sources.txt"
 
 # --release 8 is the project's real source level; older JDKs that lack it fall back.

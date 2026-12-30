@@ -157,6 +157,8 @@ final class StudioBlurPanel {
     private String renameText = "";
     private int configScroll;
     private int queueScroll;
+    private int pickerOffset;
+    private static final int PICKER_ROWS = 9;
     private String activeTextKey;
     private String textBuffer = "";
     private String hoveredOptionKey = "blur";
@@ -182,7 +184,7 @@ final class StudioBlurPanel {
     }
 
     int stateHash(File gameDir) {
-        int h = subPage.ordinal() * 31 + configScroll * 13 + queueScroll * 17;
+        int h = subPage.ordinal() * 31 + configScroll * 13 + queueScroll * 17 + pickerOffset * 19;
         h = 31 * h + (selectedConfigName == null ? 0 : selectedConfigName.hashCode());
         h = 31 * h + (dirtyConfig ? 1 : 0) + (showClipPicker ? 3 : 0) + (showRawPreview ? 5 : 0) + (renamingMode ? 7 : 0);
         h = 31 * h + (activeTextKey == null ? 0 : activeTextKey.hashCode() * 19 + textBuffer.hashCode());
@@ -251,6 +253,7 @@ final class StudioBlurPanel {
         }
 
         if (showClipPicker) {
+            rects.clear();
             drawClipPickerOverlay(g, gameDir, px, bodyY, pw, bodyH, hoverX, hoverY);
         }
     }
@@ -310,7 +313,7 @@ final class StudioBlurPanel {
         drawMonoBtn(g, barX + 10, barY + 10, 128, 24, "add studio clip", showClipPicker, true, hx, hy, null,
             () -> {
                 showClipPicker = !showClipPicker;
-                if (showClipPicker) pickerFiles = collectAvailableClips(gameDir);
+                if (showClipPicker) { pickerOffset = 0; pickerFiles = collectAvailableClips(gameDir); }
             });
 
         drawMonoBtn(g, barX + 144, barY + 10, 96, 24, "open file...", false, true, hx, hy, null,
@@ -736,8 +739,15 @@ final class StudioBlurPanel {
             g.drawString("no mp4/mkv recordings or highlights found yet.", mx + 18, my + 74);
             return;
         }
+        if (sources.size() > PICKER_ROWS) {
+            g.setFont(F_TINY);
+            g.setColor(new Color(B_MUTED, true));
+            g.drawString((pickerOffset + 1) + "–" + Math.min(sources.size(), pickerOffset + PICKER_ROWS)
+                + " / " + sources.size(), mx + mw - 164, my + 24);
+        }
         int ry = my + 46;
-        for (File f : sources) {
+        for (int i = pickerOffset; i < sources.size(); i++) {
+            File f = sources.get(i);
             if (ry + 28 > my + mh - 12) break;
             String tag = f.getParentFile() != null && "highlights".equalsIgnoreCase(f.getParentFile().getName()) ? "[autoclip] " : "[studio] ";
             drawMonoBtn(g, mx + 14, ry, mw - 28, 26, tag + f.getName(), false, true, hx, hy, null, () -> {
@@ -803,20 +813,31 @@ final class StudioBlurPanel {
         }
     }
 
+    boolean pickerOpen() {
+        return showClipPicker;
+    }
+
     boolean handleClick(int px, int py, int btn, File gameDir) {
         for (int i = rects.size() - 1; i >= 0; i--) {
             ClickRect r = rects.get(i);
             if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
                 if (r.optionKey != null) hoveredOptionKey = r.optionKey;
                 editRevision++;
+                boolean modal = showClipPicker;
                 r.action.run();
+                if (modal != showClipPicker) rects.clear();
                 return true;
             }
         }
-        return false;
+        return showClipPicker;
     }
 
     boolean handleWheel(int wheel) {
+        if (showClipPicker) {
+            pickerOffset = Math.max(0, Math.min(pickerFiles.size() - PICKER_ROWS,
+                pickerOffset - Integer.signum(wheel)));
+            return true;
+        }
         int delta = wheel < 0 ? 40 : -40;
         if (subPage == SubPage.CONFIG) {
             configScroll = Math.max(0, configScroll + delta);
@@ -827,6 +848,10 @@ final class StudioBlurPanel {
     }
 
     boolean handleKey(char typedChar, int keyCode, File gameDir) {
+        if (showClipPicker) {
+            if (keyCode == Keyboard.KEY_ESCAPE) { showClipPicker = false; rects.clear(); }
+            return true;
+        }
         if (activeTextKey == null) return false;
         if (keyCode == Keyboard.KEY_ESCAPE) {
             activeTextKey = null;

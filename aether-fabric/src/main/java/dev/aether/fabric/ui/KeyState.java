@@ -12,6 +12,18 @@ public final class KeyState {
 
     private static final boolean[] DOWN = new boolean[256];
 
+    private static final boolean[] EDGE = new boolean[256];
+
+    // Sample once so that all bindings see the same edge, including after a rebind.
+    public static void beginTick() {
+        boolean created = Keyboard.isCreated();
+        for (int key = 1; key < DOWN.length; key++) {
+            boolean now = created && Keyboard.isKeyDown(key);
+            EDGE[key] = now && !DOWN[key];
+            DOWN[key] = now;
+        }
+    }
+
     private KeyState() {
     }
 
@@ -20,17 +32,13 @@ public final class KeyState {
         if (key <= Keyboard.KEY_NONE || key >= DOWN.length) {
             return false;
         }
-        boolean now = Keyboard.isKeyDown(key);
-        boolean edge = now && !DOWN[key];
-        DOWN[key] = now;
-        return edge;
+        return EDGE[key];
     }
 
     /** Forgets every held key, so nothing fires the moment a screen closes. */
     public static void clear() {
-        for (int i = 0; i < DOWN.length; i++) {
-            DOWN[i] = i == Keyboard.KEY_RSHIFT && Keyboard.isKeyDown(i);
-        }
+        beginTick();
+        java.util.Arrays.fill(EDGE, false);
     }
 
     /** The keycap name for a bind, e.g. {@code RSHIFT}; empty for {@link Keyboard#KEY_NONE}. */

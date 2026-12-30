@@ -47,6 +47,7 @@ public final class BlurRuntimeManager {
         volatile Process process;
         public volatile java.awt.image.BufferedImage previewImage;
         volatile boolean executing;
+        private boolean automatic;
 
         BlurJob(String id, File inputFile, String configName, BlurConfig configSnapshot) {
             this.id = id;
@@ -150,7 +151,13 @@ public final class BlurRuntimeManager {
         return false;
     }
 
+    private volatile boolean hasDeferred;
+
     public void enqueueWithConfigName(File gameDir, File inputFile, String configName) {
+        enqueueWithConfigName(gameDir, inputFile, configName, false);
+    }
+
+    public void enqueueWithConfigName(File gameDir, File inputFile, String configName, boolean automatic) {
         if (configName == null || configName.trim().isEmpty()) {
             NotificationService.push(NotificationService.Level.WARNING, "Tekno's Blur",
                 "Select a user-created configuration first", 3000L);
@@ -158,7 +165,7 @@ public final class BlurRuntimeManager {
         }
         try {
             BlurConfig cfg = BlurConfigStore.load(gameDir, configName);
-            enqueue(gameDir, inputFile, configName, cfg);
+            enqueue(gameDir, inputFile, configName, cfg, automatic);
         } catch (IOException e) {
             NotificationService.push(NotificationService.Level.ERROR, "Tekno's Blur",
                 "Selected configuration '" + configName + "' is missing or invalid", 3500L);
@@ -166,6 +173,10 @@ public final class BlurRuntimeManager {
     }
 
     public BlurJob enqueue(File gameDir, File inputFile, String configName, BlurConfig config) {
+        return enqueue(gameDir, inputFile, configName, config, false);
+    }
+
+    private BlurJob enqueue(File gameDir, File inputFile, String configName, BlurConfig config, boolean automatic) {
         if (inputFile == null || !inputFile.isFile()) return null;
         List<String> errs = config.validate(false);
         if (!errs.isEmpty()) {
@@ -173,16 +184,24 @@ public final class BlurRuntimeManager {
             return null;
         }
         BlurJob job = new BlurJob("blur-" + jobSeq.incrementAndGet(), inputFile, configName, config.copy());
-        boolean defer = AutoClipConfig.instance().deferProcessingUntilIdle && isPlayerInWorld();
-        job.status = defer ? JobStatus.DEFERRED : JobStatus.QUEUED;
-        job.statusDetail = defer ? "Deferred until gameplay ends" : "Queued";
-        jobs.add(0, job);
-        if (!defer) ensureWorker(gameDir);
+        job.automatic = automatic;
+        schedule(gameDir, job, true);
         return job;
     }
 
+    private synchronized void schedule(File gameDir, BlurJob job, boolean add) {
+        boolean defer = job.automatic && AutoClipConfig.instance().deferProcessingUntilIdle && isPlayerInWorld();
+        job.status = defer ? JobStatus.DEFERRED : JobStatus.QUEUED;
+        job.statusDetail = defer ? "Deferred until gameplay ends" : "Queued";
+        if (add) jobs.add(0, job);
+        if (defer) hasDeferred = true;
+        else ensureWorker(gameDir);
+    }
+
     public void tickDeferred(File gameDir) {
-        if (!isPlayerInWorld()) {
+        if (!hasDeferred || (AutoClipConfig.instance().deferProcessingUntilIdle && isPlayerInWorld())) return;
+        synchronized (this) {
+            hasDeferred = false;
             boolean woke = false;
             for (BlurJob j : jobs) {
                 if (j.status == JobStatus.DEFERRED) {
@@ -195,7 +214,7 @@ public final class BlurRuntimeManager {
         }
     }
 
-    public void cancel(BlurJob job) {
+    public synchronized void cancel(BlurJob job) {
         if (job == null) return;
         job.status = JobStatus.CANCELLED;
         job.statusDetail = "Cancelled";
@@ -209,14 +228,12 @@ public final class BlurRuntimeManager {
         jobs.remove(job);
     }
 
-    public void retry(File gameDir, BlurJob job) {
+    public synchronized void retry(File gameDir, BlurJob job) {
         if (job == null || job.executing || (job.status != JobStatus.CANCELLED && job.status != JobStatus.FAILED)) return;
         job.currentFrame = job.totalFrames = 0;
         job.renderFps = 0;
         job.progress = 0F;
-        job.status = JobStatus.QUEUED;
-        job.statusDetail = "Queued";
-        ensureWorker(gameDir);
+        schedule(gameDir, job, false);
     }
 
     private static boolean isPlayerInWorld() {

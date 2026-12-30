@@ -200,6 +200,7 @@ public final class AetherHud {
             if (!editorPreview) return null;
             value = "[" + hud.metadata().name() + "]";
         }
+        value = dev.aether.fabric.studio.CapturePrivacy.mask(value);
         int tw = AetherFontManager.stringWidth(mc, fontFamily, fontSize, value);
         int baseW = tw + 5;
         int baseH = 12;

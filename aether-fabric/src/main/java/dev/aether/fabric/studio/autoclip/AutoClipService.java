@@ -260,6 +260,6 @@ public final class AutoClipService {
                 "No user Blur configuration selected", 3500L);
             return;
         }
-        BlurRuntimeManager.instance().enqueueWithConfigName(gameDir, savedClip, blurConfigName);
+        BlurRuntimeManager.instance().enqueueWithConfigName(gameDir, savedClip, blurConfigName, true);
     }
 }

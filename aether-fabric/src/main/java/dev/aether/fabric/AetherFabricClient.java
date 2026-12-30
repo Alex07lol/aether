@@ -165,6 +165,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new FullbrightModule());
         AbstractModule.registerModule(new CustomCrosshairModule());
         AbstractModule.registerModule(new NoHurtCamModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.AnimationModule());
         AbstractModule.registerModule(new OldAnimationsModule());
         AbstractModule.registerModule(new GlintColorModule());
         AbstractModule.registerModule(new HitEffectsModule());
@@ -250,6 +251,7 @@ public final class AetherFabricClient implements ClientModInitializer {
             AetherModuleEffects.tick(mc, false);
             return;
         }
+        KeyState.beginTick();
         if (KeyState.pressed(Keyboard.KEY_RSHIFT) && mc.thePlayer != null) {
             mc.displayGuiScreen(new QuickMenu());
             AetherModuleEffects.tick(mc, false);

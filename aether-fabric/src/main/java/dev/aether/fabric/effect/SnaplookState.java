@@ -24,7 +24,7 @@ public final class SnaplookState {
             && mc.currentScreen == null;
         if (held) {
             int key = module.keybind();
-            held = key == Keyboard.KEY_NONE || Keyboard.isKeyDown(key);
+            held = key > Keyboard.KEY_NONE && Keyboard.isKeyDown(key);
         }
         if (held) {
             if (FreelookState.isActive()) {

@@ -133,7 +133,9 @@ final class AetherToastRenderer {
     }
 
     private static CachedToast getOrBuild(NotificationService.Entry e, int ss) {
-        String key = AetherTheme.current().name() + "|" + ss + "|" + e.level.name() + "|" + e.title + "|" + e.message;
+        String title = dev.aether.fabric.studio.CapturePrivacy.mask(e.title);
+        String message = dev.aether.fabric.studio.CapturePrivacy.mask(e.message);
+        String key = AetherTheme.current().name() + "|" + ss + "|" + e.level.name() + "|" + title + "|" + message;
         CachedToast cached = CACHE.get(key);
         if (cached != null) return cached;
 
@@ -143,7 +145,7 @@ final class AetherToastRenderer {
         FontMetrics fmTitle = tg.getFontMetrics();
         tg.setFont(StudioArt.F_TINY);
         FontMetrics fmBody = tg.getFontMetrics();
-        int textW = Math.max(fmTitle.stringWidth(e.title), fmBody.stringWidth(e.message));
+        int textW = Math.max(fmTitle.stringWidth(title), fmBody.stringWidth(message));
         tg.dispose();
 
         int w = Math.max(MIN_W, Math.min(MAX_W, textW + 24));
@@ -186,11 +188,11 @@ final class AetherToastRenderer {
         // Compact typography
         g.setFont(StudioArt.F_SMALL);
         g.setColor(new Color(StudioArt.C_TEXT, true));
-        g.drawString(StudioArt.ellipsize(g.getFontMetrics(), e.title, w - 20), 14, 13);
+        g.drawString(StudioArt.ellipsize(g.getFontMetrics(), title, w - 20), 14, 13);
 
         g.setFont(StudioArt.F_TINY);
         g.setColor(new Color(StudioArt.C_TEXT_SEC, true));
-        g.drawString(StudioArt.ellipsize(g.getFontMetrics(), e.message, w - 20), 14, 23);
+        g.drawString(StudioArt.ellipsize(g.getFontMetrics(), message, w - 20), 14, 23);
 
         g.dispose();
 
