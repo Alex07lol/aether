@@ -191,7 +191,7 @@ public final class AetherModuleEffects {
     /** Raw Input keeps the vanilla helper whenever a screen is open or the game is not focused. */
     private static void applyRawInput(Minecraft mc, boolean allowMovement) {
         AbstractModule raw = setting(RawInputModule.ID);
-        boolean on = allowMovement && raw != null && raw.isEnabled() && !RawMouseInput.isUnavailable();
+        boolean on = allowMovement && mc.inGameHasFocus && mc.currentScreen == null && raw != null && raw.isEnabled() && !RawMouseInput.isUnavailable();
         if (on) {
             RawMouseInput.enable(mc);
         } else {

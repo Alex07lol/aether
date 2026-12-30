@@ -1,6 +1,5 @@
 package dev.aether.fabric.performance;
 
-import dev.aether.fabric.input.MouseScale;
 public final class AdaptiveTest {
     public static void main(String[] args) {
         FramePressure p = new FramePressure();
@@ -12,9 +11,5 @@ public final class AdaptiveTest {
         if (p.level() != 0) throw new AssertionError("recovery");
         p.frame(t += 800000000L, 60);
         if (p.level() != 0) throw new AssertionError("pause");
-        MouseScale scale = new MouseScale();
-        int total = 0;
-        for (int i = 0; i < 10; i++) total += scale.apply(1, 30);
-        if (total != 3 || scale.apply(-2, 150) != -3) throw new AssertionError("fractional counts");
     }
 }

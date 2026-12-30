@@ -8,7 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.util.MouseHelper;
 
 import java.lang.reflect.Method;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Enables OS-level raw mouse motion (bypassing Windows pointer speed and acceleration).
@@ -19,26 +19,16 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class RawMouseInput {
 
-    private static final AtomicInteger PENDING_X = new AtomicInteger();
-    private static final AtomicInteger PENDING_Y = new AtomicInteger();
-
+    // A new buffer on every activation isolates reports from an old or stalled poll.
+    private static volatile RawMotion fallback;
     private static volatile boolean active;
     private static volatile boolean pylonMode;
     private static volatile boolean glfwMode;
     private static volatile long glfwWindow;
     private static volatile Minecraft client;
     private static Thread thread;
-    private static MouseHelper previousHelper;
-    private static boolean helperInstalled;
     private static volatile boolean unavailable;
-    private static volatile boolean ready;
-    private static volatile long lastPoll;
-    private static volatile int generation;
     private static volatile boolean fastPoll;
-
-    static boolean readerReady() {
-        return ready && active && System.nanoTime() - lastPoll < 100_000_000L;
-    }
     private static boolean reported;
 
     private static boolean pylonChecked;
@@ -58,40 +48,37 @@ public final class RawMouseInput {
 
     /** Enables raw mouse input. Safe to call every tick. */
     public static synchronized void enable(Minecraft mc) {
-        if (unavailable || mc == null || mc.mouseHelper == null) {
+        if (mc == null || !mc.inGameHasFocus || mc.currentScreen != null || mc.mouseHelper == null) {
+            disable(mc);
             return;
         }
-        client = mc;
-        dev.aether.module.AbstractModule raw = dev.aether.module.AbstractModule.getModule("raw_input");
-        fastPoll = raw != null && raw.boolValue("fastPoll", false);
-        if (trySetPylonRaw(true) || trySetGlfwRaw(true)) {
+        if (unavailable) return;
+        if (pylonMode || trySetPylonRaw(true) || trySetGlfwRaw(true)) {
+            fallback = null;
             active = true;
             return;
         }
-        if (!helperInstalled) {
-            previousHelper = mc.mouseHelper;
-            mc.mouseHelper = new RawMouseHelper();
-            helperInstalled = true;
-        }
+        dev.aether.module.AbstractModule raw = dev.aether.module.AbstractModule.getModule("raw_input");
+        fastPoll = raw != null && raw.boolValue("fastPoll", false);
+        if (fallback != null && client == mc) return;
+        client = mc;
+        fallback = new RawMotion();
         active = true;
         if (thread == null) {
             try {
-                thread = new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        pollLoop();
-                    }
-                }, "Aether-RawInput");
+                thread = new Thread(RawMouseInput::pollLoop, "Aether-RawInput");
                 thread.setDaemon(true);
                 thread.start();
             } catch (Throwable error) {
                 fail(error);
             }
+        } else {
+            LockSupport.unpark(thread);
         }
     }
 
     private static boolean initPylon() {
-        if (pylonChecked) return mPylonSetRawInput != null;
+        if (pylonChecked) return pylonDisplay != null && mPylonSetRawInput != null;
         pylonChecked = true;
         try {
             Class<?> displaySdl = Class.forName("pl.tomgirl.pylon.window.DisplaySdl");
@@ -145,16 +132,16 @@ public final class RawMouseInput {
             long win = ((Long) mGetCurrentContext.invoke(null)).longValue();
             if (win == 0L) return false;
             if (enable) {
-                boolean supported = ((Boolean) mRawSupported.invoke(null)).booleanValue();
-                if (!supported) return false;
                 if (!glfwMode || glfwWindow != win) {
+                    if (!((Boolean) mRawSupported.invoke(null)).booleanValue()) return false;
                     mSetInputMode.invoke(null, win, glfwRawMouseMotion, glfwTrue);
                     glfwWindow = win;
                     glfwMode = true;
                     System.out.println("[Aether] Enabled native GLFW raw mouse motion");
                 }
-            } else if (glfwMode && glfwWindow != 0L) {
-                mSetInputMode.invoke(null, glfwWindow, glfwRawMouseMotion, glfwFalse);
+            } else if (glfwMode) {
+                // A display recreation can invalidate the saved native handle.
+                if (win == glfwWindow) mSetInputMode.invoke(null, win, glfwRawMouseMotion, glfwFalse);
                 glfwMode = false;
                 glfwWindow = 0L;
             }
@@ -166,22 +153,11 @@ public final class RawMouseInput {
 
     /** Stops raw mouse input and restores the vanilla mouse state. */
     public static synchronized void disable(Minecraft mc) {
-        if (active) generation++;
-        ready = false;
+        fallback = null;
+        client = null;
         active = false;
-        if (pylonMode) {
-            trySetPylonRaw(false);
-        }
-        if (glfwMode) {
-            trySetGlfwRaw(false);
-        }
-        PENDING_X.set(0);
-        PENDING_Y.set(0);
-        if (helperInstalled && mc != null && previousHelper != null) {
-            mc.mouseHelper = previousHelper;
-        }
-        helperInstalled = false;
-        previousHelper = null;
+        if (pylonMode) trySetPylonRaw(false);
+        if (glfwMode) trySetGlfwRaw(false);
     }
 
     /** @return true while the raw reader is on. */
@@ -194,80 +170,78 @@ public final class RawMouseInput {
         return unavailable;
     }
 
-    /** Takes the movement since the last call on the X axis. */
-    static int takeX() {
-        return PENDING_X.getAndSet(0);
-    }
-
-    /** Takes the movement since the last call on the Y axis. Positive is down, as the device reports it. */
-    static int takeY() {
-        return PENDING_Y.getAndSet(0);
+    /** Called after vanilla drains LWJGL and before Freelook or the HUD reads the sample. */
+    public static void applyFallback(MouseHelper helper) {
+        RawMotion motion = fallback;
+        if (motion == null) return;
+        Minecraft mc = client;
+        if (mc == null || !mc.inGameHasFocus || mc.currentScreen != null) {
+            motion.reset();
+            return;
+        }
+        if (motion.drain(System.nanoTime())) {
+            helper.deltaX = motion.dx;
+            helper.deltaY = motion.dy;
+        }
     }
 
     private static void pollLoop() {
         Mouse mouse = null;
-        int seen = -1;
-        while (true) {
+        RawMotion previous = null;
+        for (;;) {
+            RawMotion motion = fallback;
+            if (motion == null) {
+                previous = null;
+                mouse = null;
+                LockSupport.park();
+                Thread.interrupted();
+                continue;
+            }
             try {
-                Minecraft mc = client;
-                int current = generation;
-                if (seen != current || (ready && !readerReady())) {
-                    seen = current;
-                    ready = false;
-                    PENDING_X.set(0);
-                    PENDING_Y.set(0);
+                if (previous != motion) {
+                    previous = motion;
                     mouse = null;
                 }
-                if (!active || mc == null || mc.currentScreen != null || !mc.inGameHasFocus) {
-                    ready = false;
+                Minecraft mc = client;
+                if (mc == null || mc.currentScreen != null || !mc.inGameHasFocus) {
+                    motion.reset();
                     mouse = null;
-                    PENDING_X.set(0);
-                    PENDING_Y.set(0);
-                    Thread.sleep(10L);
+                    LockSupport.parkNanos(10_000_000L);
                     continue;
                 }
                 if (mouse == null) {
+                    // Discard the device backlog. Vanilla owns the handoff frame.
                     mouse = findMouse();
-                    if (mouse == null) {
-                        Thread.sleep(25L);
-                        continue;
-                    }
-                }
-                if (!mouse.poll()) {
-                    ready = false;
-                    PENDING_X.set(0);
-                    PENDING_Y.set(0);
-                    Thread.sleep(10L);
-                    mouse = null;
+                    if (mouse == null) LockSupport.parkNanos(10_000_000L);
+                    else motion.begin(System.nanoTime());
                     continue;
                 }
-                float x = mouse.getX().getPollData();
-                float y = mouse.getY().getPollData();
-                if (!active || current != generation) continue;
-                lastPoll = System.nanoTime();
-                ready = true;
-                if (x != 0.0F) {
-                    PENDING_X.addAndGet((int) x);
+                if (!mouse.poll()) {
+                    motion.reset();
+                    mouse = null;
+                    LockSupport.parkNanos(10_000_000L);
+                    continue;
                 }
-                if (y != 0.0F) {
-                    PENDING_Y.addAndGet((int) y);
-                }
-                if (fastPoll) java.util.concurrent.locks.LockSupport.parkNanos(500_000L);
-                else Thread.sleep(1L);
-            } catch (InterruptedException stop) {
-                return;
+                motion.report(mouse.getX().getPollData(), mouse.getY().getPollData(), System.nanoTime());
+                Thread.interrupted();
+                LockSupport.parkNanos(fastPoll ? 500_000L : 1_000_000L);
             } catch (Throwable error) {
-                fail(error);
-                return;
+                synchronized (RawMouseInput.class) {
+                    if (motion != fallback) continue;
+                    fail(error);
+                    return;
+                }
             }
         }
     }
 
-    /** Picks the first mouse controller that reports movement, the same way Soar selects one. */
+    /** Prime a single relative device immediately. With multiple devices wait for movement. */
     private static Mouse findMouse() {
         Controller[] controllers = ControllerEnvironment.getDefaultEnvironment().getControllers();
+        Mouse only = null;
+        int count = 0;
         for (Controller controller : controllers) {
-            if (controller.getType() != Controller.Type.MOUSE) {
+            if (!(controller instanceof Mouse) || controller.getType() != Controller.Type.MOUSE) {
                 continue;
             }
             if (!controller.poll()) {
@@ -276,22 +250,20 @@ public final class RawMouseInput {
             Mouse candidate = (Mouse) controller;
             Component x = candidate.getX();
             Component y = candidate.getY();
-            if (x != null && y != null && (x.getPollData() != 0.0F || y.getPollData() != 0.0F)) {
-                return candidate;
-            }
+            if (x == null || y == null || !x.isRelative() || !y.isRelative()) continue;
+            if (x.getPollData() != 0.0F || y.getPollData() != 0.0F) return candidate;
+            only = candidate;
+            count++;
         }
-        return null;
+        return count == 1 ? only : null;
     }
 
     private static void fail(Throwable error) {
         unavailable = true;
         active = false;
-        Minecraft mc = client;
-        if (helperInstalled && mc != null && previousHelper != null) {
-            mc.mouseHelper = previousHelper;
-            helperInstalled = false;
-            previousHelper = null;
-        }
+        fallback = null;
+        client = null;
+        thread = null;
         if (!reported) {
             reported = true;
             System.out.println("[Aether] Raw Input is not available on this setup: " + error);

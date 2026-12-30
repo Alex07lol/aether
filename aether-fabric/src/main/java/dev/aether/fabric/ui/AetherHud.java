@@ -48,7 +48,7 @@ public final class AetherHud {
     /** Enabled HUD readouts, rebuilt only when a module is enabled or disabled. */
     private static int hudListVersion = -1;
     private static List<HudTextModule> enabledHudModules = Collections.emptyList();
-    private static AbstractModule cachedCrosshair, cachedDamageOverlay, cachedMouseMove, cachedPvpAlerts;
+    private static AbstractModule cachedCrosshair, cachedDamageOverlay, cachedPvpAlerts;
     private static AbstractModule cachedTeamHud, cachedInventoryHud, cachedPaperDoll;
     private static final List<TelemetryHudModule> telemetry = new ArrayList<TelemetryHudModule>();
     private static boolean drawingPaperDoll;
@@ -119,7 +119,6 @@ public final class AetherHud {
             enabledHudModules = found;
             cachedCrosshair = AbstractModule.getModule(CustomCrosshairModule.ID);
             cachedDamageOverlay = AbstractModule.getModule(DamageOverlayModule.ID);
-            cachedMouseMove = AbstractModule.getModule(MouseMovementModule.ID);
             cachedPvpAlerts = AbstractModule.getModule(PvpAlertsModule.ID);
             cachedTeamHud = AbstractModule.getModule(TeamHudModule.ID);
             cachedInventoryHud = AbstractModule.getModule(InventoryHudModule.ID);
@@ -371,7 +370,6 @@ public final class AetherHud {
         AbstractModule raw = AbstractModule.getModule(MouseMovementModule.ID);
         if (!(raw instanceof MouseMovementModule) || !raw.isEnabled()) return;
         MouseMovementModule mod = (MouseMovementModule) raw;
-        mod.recordDelta(Mouse.getDX(), Mouse.getDY());
         int size = 44;
         int x = Math.max(2, Math.min(resolution.getScaledWidth() - size - 2,
             resolution.getScaledWidth() * mod.intValue("xPercent", 82) / 100));
