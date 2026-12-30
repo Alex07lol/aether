@@ -100,6 +100,9 @@ public final class ReplayPlayer {
         playheadMs = 0L;
         keyframes.clear();
         if (file == null || !file.isFile()) {
+            stopPreviewDecoder();
+            videoFrames=Collections.emptyList();
+            previewCache.resetForNewRecording();
             frames = Collections.emptyList();
             loadedFile = null;
             lastError = "File not found";
@@ -433,6 +436,14 @@ public final class ReplayPlayer {
     }
 
     public synchronized long playheadMs() { return playheadMs; }
+    public synchronized void stepFrame(int direction) {
+        setPlaying(false);
+        int index=currentVideoFrameIndex();
+        if(index<0) return;
+        VideoFrame frame=videoFrame(Math.max(0,Math.min(videoFrames.size()-1,index+direction)));
+        if(frame!=null) seekMs(frame.timeMs);
+    }
+
     public synchronized void seekMs(long ms) {
         playheadMs = Math.max(0L, Math.min(durationMs(), ms));
         if (playing) {

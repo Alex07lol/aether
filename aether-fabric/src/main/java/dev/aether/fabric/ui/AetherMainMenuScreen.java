@@ -27,6 +27,11 @@ public class AetherMainMenuScreen extends GuiScreen {
 
     private static final int DESIGN_W = 860;
     private static final int DESIGN_H = 484;
+    private MenuBackdrop media;
+    private final WardrobePlayer avatar = new WardrobePlayer();
+    private final List<Integer> icons = new ArrayList<>();
+    private long opened, minute = -1;
+    private String clock = "";
     private final MenuArt art = new MenuArt();
     private final List<Button> buttons = new ArrayList<>();
     private final List<Button> rows = new ArrayList<>();
@@ -127,10 +132,14 @@ public class AetherMainMenuScreen extends GuiScreen {
 
     @Override
     public void initGui() {
+        Appearance.init(mc.mcDataDir);
+        opened=System.currentTimeMillis();
         factor = new ScaledResolution(mc).getScaleFactor();
         k = Math.min(mc.displayWidth / (float) DESIGN_W, mc.displayHeight / (float) DESIGN_H);
         if (backdrop == 0) {
             BufferedImage scene = resourceImage("mountain-night.png");
+            media = new MenuBackdrop();
+            media.start(mc.mcDataDir,Appearance.current,scene);
             backdrop = MenuArt.upload(scene);
             bgW = scene.getWidth();
             bgH = scene.getHeight();
@@ -186,20 +195,49 @@ public class AetherMainMenuScreen extends GuiScreen {
     public void onGuiClosed() {
         cancelLogin();
         accountOpen = editingOffline = false;
+        if(media!=null) media.close();
+        avatar.release();
+        clearIcons();
         art.clear();
         TextureUtil.deleteTexture(backdrop);
         TextureUtil.deleteTexture(crest);
         backdrop = crest = 0;
     }
 
+    private void clearIcons() {
+        for(int id:icons) if(id!=0) TextureUtil.deleteTexture(id);
+        icons.clear();
+    }
+
     private void refreshAccountLabel() {
         accountLabelName = AetherAccounts.currentName(mc);
         buttons.clear();
         int cx = mc.displayWidth / 2, main = px(216), side = px(30), corner = px(26);
+        int spacing=(Appearance.current.density-1)*4;
         buttons.add(new Button(Style.MAIN, "Singleplayer", cx-main/2, top(244), main, side,
             () -> mc.displayGuiScreen(new GuiSelectWorld(this))));
-        buttons.add(new Button(Style.MAIN, "Multiplayer", cx-main/2, top(281), main, side,
+        buttons.add(new Button(Style.MAIN, "Multiplayer", cx-main/2, top(281+spacing), main, side,
             () -> mc.displayGuiScreen(new GuiMultiplayer(this))));
+        Appearance a=Appearance.current;
+        buttons.add(new Button(Style.MAIN, "Appearance", px(46), px(13), px(95), corner,
+            () -> mc.displayGuiScreen(new AppearanceScreen(this))));
+        clearIcons();
+        if (!a.minimal) {
+            buttons.add(new Button(Style.MAIN, "Aether Studio", cx-main/2, top(318+spacing*2), main, side,
+                () -> mc.displayGuiScreen(new GuiAetherStudio(this))));
+            for (net.minecraft.client.multiplayer.ServerData server : dev.aether.fabric.net.AutoReconnectState.recent()) {
+                int index=icons.size(), icon=0;
+                String data=server.getBase64EncodedIconData();
+                if(data!=null && data.length()<131072) try {
+                    BufferedImage img=ImageIO.read(new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(data)));
+                    if(img!=null && img.getWidth()==64 && img.getHeight()==64) icon=MenuArt.upload(img);
+                } catch (IOException | IllegalArgumentException ignored) {}
+                icons.add(icon);
+                String label=(index==0?"Rejoin  ":"")+server.serverName+(server.pingToServer>=0?"   "+server.pingToServer+" ms":"");
+                buttons.add(new Button(Style.MAIN,label,px(44),top(300+index*(31+3*a.density)),px(168),px(26),
+                    () -> mc.displayGuiScreen(new net.minecraft.client.multiplayer.GuiConnecting(this,mc,server))));
+            }
+        }
         buttons.add(new Button(Style.MODS, "", cx-side/2-px(39), top(434), side, side,
             () -> mc.displayGuiScreen(new AetherModsScreen(this))));
         buttons.add(new Button(Style.PACKS, "", cx-side/2, top(434), side, side,
@@ -236,6 +274,17 @@ public class AetherMainMenuScreen extends GuiScreen {
             GlStateManager.blendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GlStateManager.disableAlpha();
             GlStateManager.color(1, 1, 1, 1);
+            Appearance a=Appearance.current;
+            BufferedImage next=media.frame;
+            if(next!=null){
+                if(next.getWidth()==bgW && next.getHeight()==bgH) TextureUtil.uploadTextureImageSub(backdrop,next,0,0,true,false);
+                else {
+                    TextureUtil.deleteTexture(backdrop);
+                    backdrop=MenuArt.upload(next);
+                    bgW=next.getWidth(); bgH=next.getHeight();
+                }
+                media.frame=null;
+            }
             float cover = Math.max(w / (float) bgW, h / (float) bgH);
             int bw = Math.round(bgW * cover), bh = Math.round(bgH * cover);
             MenuArt.blit(backdrop, (w-bw)/2, (h-bh)/2, bw, bh);
@@ -245,20 +294,36 @@ public class AetherMainMenuScreen extends GuiScreen {
                 GlStateManager.enableBlend();
                 GlStateManager.color(1, 1, 1, 1);
             }
+            if(!a.minimal) {
+            if(a.clock){
+                long now=System.currentTimeMillis()/60000;
+                if(minute!=now){minute=now;clock=new java.text.SimpleDateFormat("EEE, d MMM   ·   HH:mm").format(new java.util.Date());}
+                art.draw(Style.TEXT,clock,false,(w-px(170))/2,px(13),px(170),px(25),k);
+            }
+            for(int i=0;i<icons.size();i++) if(icons.get(i)!=0)
+                MenuArt.blit(icons.get(i),px(15),top(301+i*(31+3*a.density)),px(24),px(24));
             MenuArt.blit(crest, (w-logoW)/2, top(100), logoW, logoH);
             art.draw(Style.BRAND, "AETHER", false, (w-px(200))/2, top(193), px(200), px(26), k);
+            }
             for (Button button : buttons) {
                 boolean hover = accountOpen ? button.style == Style.ACCOUNT : button.contains(mx, my);
                 button.draw(hover);
             }
-            art.draw(Style.FOOTER, "Aether Client (0.1.0/master)", false, px(6), h-px(20), px(117), px(16), k);
-            art.draw(Style.FOOTER, "Copyright Mojang AB. Do not distribute!", false,
+            if (!a.minimal) art.draw(Style.FOOTER, "Aether Client", false, px(6), h-px(20), px(117), px(16), k);
+            if (!a.minimal) art.draw(Style.FOOTER, "Copyright Mojang AB. Do not distribute!", false,
                 w-px(176), h-px(20), px(170), px(16), k);
             if (accountOpen) {
+                avatar.setFace(SkinHeadCache.get(accountLabelName,mc.getSession()==null?"":mc.getSession().getPlayerID()));
+                avatar.draw(mc,null,accountX-px(62),accountY+px(86),4*k,(mx-accountX)*0.035f,0);
                 layoutRows();
                 art.draw(Style.PANEL, "", false, accountX, accountY, px(176), panelHeight, k);
                 for (Button row : rows) row.draw(row.action != null && row.contains(mx, my)
                     || row.style == Style.INPUT && editingOffline);
+            }
+            if (a.duration>0) {
+                float t=Math.max(0,1f-(System.currentTimeMillis()-opened)/(float)a.duration);
+                if(a.ease) t*=t;
+                if(t>0) drawRect(0,0,w,h,((int)(t*200))<<24);
             }
         } finally {
             GlStateManager.enableAlpha();
@@ -288,6 +353,13 @@ public class AetherMainMenuScreen extends GuiScreen {
         }
 
         void draw(boolean hover) {
+            Appearance a=Appearance.current;
+            if(style==Style.MAIN && a.shadow>0) {
+                int pad=px(a.softness+a.spread);
+                art.draw(Style.SHADOW,"",false,x-pad,y-pad+px(2),w+2*pad,h+2*pad,k);
+            }
+            GlStateManager.enableBlend();
+            GlStateManager.color(1,1,1,1);
             if (style == Style.ACCOUNT) {
                 String uuid = mc.getSession() == null ? "" : mc.getSession().getPlayerID();
                 art.drawAccount(style, label, SkinHeadCache.get(label, uuid), SkinHeadCache.version(), hover, x, y, w, h, k);

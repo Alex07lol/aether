@@ -40,36 +40,37 @@ final class StudioArt {
         C_SUCCESS = t.success;
     }
 
-    static final Font F_BRAND;
-    static final Font F_HEADING;
-    static final Font F_TITLE;
-    static final Font F_BODY;
-    static final Font F_SMALL;
-    static final Font F_TINY;
+    static Font F_BRAND;
+    static Font F_HEADING;
+    static Font F_TITLE;
+    static Font F_BODY;
+    static Font F_SMALL;
+    static Font F_TINY;
 
-    static {
+    static { refreshFonts(); }
+    static void refreshFonts() {
         Font reg = MenuArt.fontResource("PlusJakartaSans-Regular.ttf", MenuArt.font("Regular"));
         Font med = MenuArt.fontResource("PlusJakartaSans-Medium.ttf", MenuArt.font("Medium"));
         Font display = MenuArt.fontResource("Tektur-SemiBold.ttf", MenuArt.font("SemiBold"));
-        F_BRAND = display.deriveFont(16F);
-        F_HEADING = display.deriveFont(18F);
-        F_TITLE = med.deriveFont(13F);
-        F_BODY = reg.deriveFont(12F);
-        F_SMALL = reg.deriveFont(11F);
-        F_TINY = med.deriveFont(10F);
+        F_BRAND = Appearance.current.font(display.deriveFont(16F));
+        F_HEADING = Appearance.current.font(display.deriveFont(18F));
+        F_TITLE = Appearance.current.font(med.deriveFont(13F));
+        F_BODY = Appearance.current.font(reg.deriveFont(12F));
+        F_SMALL = Appearance.current.font(reg.deriveFont(11F));
+        F_TINY = Appearance.current.font(med.deriveFont(10F));
     }
 
     private StudioArt() {}
 
     static void fillRound(Graphics2D g, float x, float y, float w, float h, float r, int argb) {
         g.setColor(new Color(argb, true));
-        g.fill(new RoundRectangle2D.Float(x, y, w, h, r * 2F, r * 2F));
+        g.fill(new RoundRectangle2D.Float(x, y, w, h, r * Appearance.current.radius / 3.5F, r * Appearance.current.radius / 3.5F));
     }
 
     static void drawRound(Graphics2D g, float x, float y, float w, float h, float r, int argb, float stroke) {
         g.setColor(new Color(argb, true));
         g.setStroke(new BasicStroke(stroke));
-        g.draw(new RoundRectangle2D.Float(x + stroke * 0.5F, y + stroke * 0.5F, w - stroke, h - stroke, r * 2F, r * 2F));
+        g.draw(new RoundRectangle2D.Float(x + stroke * 0.5F, y + stroke * 0.5F, w - stroke, h - stroke, r * Appearance.current.radius / 3.5F, r * Appearance.current.radius / 3.5F));
     }
 
     static void pill(Graphics2D g, float x, float y, float w, float h, float r,

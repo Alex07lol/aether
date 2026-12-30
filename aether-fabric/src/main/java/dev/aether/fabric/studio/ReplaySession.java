@@ -76,6 +76,14 @@ public final class ReplaySession {
     private volatile long bytesWritten;
     private boolean hwFlippedVideo;
     private File activeFile;
+    private final List<String> highlights = new ArrayList<>();
+
+    public void markHighlight(String label,long eventMs) {
+        synchronized(lock) {
+            if(recording && eventMs>=startMs && highlights.size()<2048)
+                highlights.add((eventMs-startMs)+" "+label);
+        }
+    }
     private File activeVideoFile;
     private File activeMp4File;
     private File manifestFile;
@@ -318,7 +326,7 @@ public final class ReplaySession {
         File[] files = dir.listFiles();
         if (files == null || files.length == 0) return Collections.emptyList();
         List<File> out = new ArrayList<File>();
-        File saving = INSTANCE.state == LifecycleState.FINALIZING ? INSTANCE.activeFile() : null;
+        File saving = (INSTANCE.isRecording() || INSTANCE.state == LifecycleState.STARTING || INSTANCE.state == LifecycleState.FINALIZING) ? INSTANCE.activeFile() : null;
         for (File f : files) {
             if (!f.equals(saving) && f.isFile() && f.getName().endsWith(".aetherrec")) {
                 out.add(f);
@@ -351,6 +359,7 @@ public final class ReplaySession {
             File dir = replaysDir(gameDir);
             String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
             state = LifecycleState.STARTING;
+            highlights.clear();
             activeFile = new File(dir, "replay-" + stamp + ".aetherrec");
             activeVideoFile = new File(dir, "replay-" + stamp + ".aethervid");
             activeMp4File = new File(dir, "replay-" + stamp + ".mp4");
@@ -866,6 +875,13 @@ public final class ReplaySession {
             PendingHighlightManager.instance().segmentBuffer().finishSession(bufferDir);
             cleanBufferDir(bufferDir);
             bufferDir = null;
+        }
+        if (!buffer && !highlights.isEmpty() && activeFile!=null) {
+            try {
+                Files.write(new File(activeFile.getPath()+".events").toPath(),highlights,StandardCharsets.UTF_8);
+            } catch(IOException e){
+                NotificationService.push(NotificationService.Level.WARNING,"Aether Studio","Highlight markers could not be saved",3000);
+            }
         }
         if (!buffer && manifestFile != null) {
             try {

@@ -52,8 +52,17 @@ public enum AetherTheme {
         0xFF434C5E, 0xFFBF616A, 0xFFA3BE8C
     );
 
+    private final int base, primary, secondary;
+    static void override(Appearance a) {
+        for (AetherTheme t : values()) {
+            int rgb = a.surface.isEmpty() ? t.base : Integer.parseInt(a.surface,16);
+            t.bg = (rgb & 0xffffff) | ((a.opacity * 255 / 100) << 24);
+            t.modsAccent = a.accent.isEmpty() ? t.primary : 0xff000000 | Integer.parseInt(a.accent,16);
+            t.accent = a.accent.isEmpty() ? t.secondary : t.modsAccent;
+        }
+    }
     public final String label;
-    public final int bg;
+    public int bg;
     public final int sidebar;
     public final int card;
     public final int cardHover;
@@ -61,8 +70,8 @@ public enum AetherTheme {
     public final int text;
     public final int textSec;
     public final int textMuted;
-    public final int modsAccent;
-    public final int accent;
+    public int modsAccent;
+    public int accent;
     public final int toggleOff;
     public final int error;
     public final int success;
@@ -70,6 +79,7 @@ public enum AetherTheme {
     AetherTheme(String label, int bg, int sidebar, int card, int cardHover, int border,
                 int text, int textSec, int textMuted, int modsAccent, int accent,
                 int toggleOff, int error, int success) {
+        base = bg; primary = modsAccent; secondary = accent;
         this.label = label;
         this.bg = bg;
         this.sidebar = sidebar;

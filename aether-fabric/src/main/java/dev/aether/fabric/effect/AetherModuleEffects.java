@@ -91,6 +91,10 @@ public final class AetherModuleEffects {
             default: break;
         }
         if (studio != null && allowMovement && mc.currentScreen == null) {
+            if (dev.aether.fabric.ui.KeyState.pressed(studio.intValue("recordKey", Keyboard.KEY_F10))) {
+                if (session.isRecording()) session.stop();
+                else if (state != ReplaySession.LifecycleState.STARTING && state != ReplaySession.LifecycleState.FINALIZING) session.start(mc);
+            }
             int saveKey = studio.intValue("saveClipKey", Keyboard.KEY_F9);
             if (saveKey != Keyboard.KEY_NONE && dev.aether.fabric.ui.KeyState.pressed(saveKey)) {
                 session.saveInstantClip(mc);

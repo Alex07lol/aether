@@ -25,7 +25,7 @@ import org.lwjgl.opengl.GL11;
 
 /** Rasterize each distinct menu control once, at its actual framebuffer size. */
 final class MenuArt {
-    enum Style { TITLE, TRAY, CAPE, GLASS, MAIN, MODS, STUDIO, PACKS, GEAR, PERSON, CLOSE, ACCOUNT, PANEL, INPUT, ROW, MUTED, HEADING, TEXT, ON, OFF, BRAND, FOOTER, HIGHLIGHT }
+    enum Style { SHADOW, TITLE, TRAY, CAPE, GLASS, MAIN, MODS, STUDIO, PACKS, GEAR, PERSON, CLOSE, ACCOUNT, PANEL, INPUT, ROW, MUTED, HEADING, TEXT, ON, OFF, BRAND, FOOTER, HIGHLIGHT }
 
     private static final Font REGULAR = loadFont("Regular");
     private static final Font MEDIUM = loadFont("Medium");
@@ -69,7 +69,7 @@ final class MenuArt {
     void drawAccount(Style style, String label, BufferedImage head, int headVersion, boolean hover, int x, int y, int w, int h, float scale) {
         if (w <= 0 || h <= 0) return;
         AetherTheme theme = AetherTheme.current();
-        String key = theme.ordinal() + "/" + style + "/" + w + "/" + h + "/" + hover + "/" + label + "/" + headVersion;
+        String key = Appearance.revision + "/" + theme.ordinal() + "/" + style + "/" + w + "/" + h + "/" + hover + "/" + label + "/" + headVersion;
         Integer texture = cache.get(key);
         if (texture == null) {
             if (cache.size() >= 80) {
@@ -112,9 +112,10 @@ final class MenuArt {
     }
 
     private static BufferedImage paint(Style style, String label, BufferedImage head, boolean hover, int w, int h, float scale) {
-        BufferedImage image = new BufferedImage(w * 4, h * 4, BufferedImage.TYPE_INT_ARGB_PRE);
+        int samples = w*(long)h > 250000 ? 1 : w*(long)h > 65000 ? 2 : 4;
+        BufferedImage image = new BufferedImage(w * samples, h * samples, BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D g = image.createGraphics();
-        g.scale(4, 4);
+        g.scale(samples, samples);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
         g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
@@ -123,7 +124,16 @@ final class MenuArt {
             || style == Style.PACKS || style == Style.GEAR || style == Style.PERSON || style == Style.CLOSE;
         boolean row = style == Style.ROW || style == Style.ON || style == Style.OFF;
         AetherTheme theme = AetherTheme.current();
-        boolean customTheme = theme != AetherTheme.GRAPHITE;
+        boolean customTheme = theme != AetherTheme.GRAPHITE || !Appearance.current.surface.isEmpty() || !Appearance.current.accent.isEmpty();
+        if(style==Style.SHADOW) {
+            Appearance a=Appearance.current;
+            for(int n=a.softness;n>=0;n--) {
+                float pad=(a.softness-n)*scale;
+                float arc=2*(a.radius+n+a.spread)*scale;
+                g.setColor(new Color(0,0,0,a.shadow*255/100/(a.softness+1)));
+                g.fill(new RoundRectangle2D.Float(pad,pad,w-2*pad,h-2*pad,arc,arc));
+            }
+        }
         if (style == Style.HIGHLIGHT) {
             float arc = scale*14;
             int acRgb = theme.modsAccent & 0x00FFFFFF;
@@ -136,6 +146,7 @@ final class MenuArt {
         if (icon || style == Style.TRAY || style == Style.GLASS || style == Style.ACCOUNT || style == Style.MAIN || style == Style.PANEL
                 || style == Style.INPUT || (row && hover)) {
             float arc = Math.min(h, scale * (style == Style.TRAY ? 37 : style == Style.GLASS ? 22 : style == Style.PANEL ? 19 : row || style == Style.INPUT ? 10 : 14));
+            arc *= Appearance.current.radius / 7f;
             float stroke = Math.max(1, .75f * scale);
             RoundRectangle2D frame = new RoundRectangle2D.Float(stroke/2, stroke/2, w-stroke, h-stroke, arc, arc);
             Color top, bottom;
@@ -184,7 +195,9 @@ final class MenuArt {
                     g.setPaint(new GradientPaint(0,0,new Color(12,32,59,145),0,h,new Color(3,15,32,174)));
                 } else g.setPaint(new GradientPaint(0, 0, top, 0, h, bottom));
             }
+            g.setComposite(java.awt.AlphaComposite.SrcOver.derive(Appearance.current.opacity / 100f));
             g.fill(frame);
+            g.setComposite(java.awt.AlphaComposite.SrcOver);
             if (!row) {
                 g.setStroke(new BasicStroke(stroke));
                 if (customTheme) {
@@ -216,6 +229,7 @@ final class MenuArt {
                 style == Style.FOOTER ? 8f : style == Style.HEADING ? 8.3f : 9.8f;
             Font font = (style == Style.TITLE || style == Style.GLASS || style == Style.MAIN || style == Style.BRAND || style == Style.HEADING ? SEMIBOLD : MEDIUM)
                 .deriveFont(size * scale);
+            font = Appearance.current.font(font);
             if (style == Style.BRAND) font = font.deriveFont(Collections.singletonMap(TextAttribute.TRACKING, .24f));
             TextLayout run = new TextLayout(label, font, g.getFontRenderContext());
             Rectangle2D bounds = run.getBounds();

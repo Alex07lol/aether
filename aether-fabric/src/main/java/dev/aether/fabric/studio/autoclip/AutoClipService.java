@@ -181,6 +181,7 @@ public final class AutoClipService {
         File gd = mc != null ? mc.mcDataDir : null;
         String host = (mc != null && mc.getCurrentServerData() != null)
             ? mc.getCurrentServerData().serverIP : "Singleplayer";
+        ReplaySession.instance().markHighlight(kind.label,eventMs);
         PendingHighlightManager.instance().offerHighlight(
             gd, ReplaySession.instance().bufferDirectory(),
             kind, opponent, combo, clipStartMs, eventMs, host,

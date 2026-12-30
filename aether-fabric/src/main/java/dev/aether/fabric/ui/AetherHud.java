@@ -93,9 +93,16 @@ public final class AetherHud {
         drawInventoryHud(mc, resolution, font);
         drawPaperDoll(mc, resolution);
         drawNotifications(resolution, font);
-        String input = dev.aether.fabric.studio.ReplaySession.instance().audioStatus();
-        if (!input.isEmpty()) font.drawStringWithShadow("REC" + input,
-                resolution.getScaledWidth() - font.getStringWidth(input) - 31, 5, 0xFFFF6464);
+        dev.aether.fabric.studio.ReplaySession recording=dev.aether.fabric.studio.ReplaySession.instance();
+        if(recording.isRecording()) {
+            AbstractModule controls=AbstractModule.getModule(dev.aether.module.impl.interface_.AetherStudioModule.ID);
+            String status="REC  "+recording.elapsedSeconds()+"s"+recording.audioStatus();
+            if(controls!=null && controls.isEnabled()){
+                status+="   "+KeyState.name(controls.intValue("recordKey",68))+" Stop";
+                if(recording.bufferDirectory()!=null) status+="   "+KeyState.name(controls.intValue("saveClipKey",67))+" Clip";
+            }
+            font.drawStringWithShadow(status,resolution.getScaledWidth()-font.getStringWidth(status)-6,5,0xFFFF7777);
+        }
         String budget = dev.aether.module.impl.performance.AdaptiveModule.status();
         if (!budget.isEmpty()) font.drawStringWithShadow(budget, 4, resolution.getScaledHeight() - 34, 0xFFFFFFFF);
     }
