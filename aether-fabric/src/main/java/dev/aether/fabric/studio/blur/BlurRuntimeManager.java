@@ -45,6 +45,8 @@ public final class BlurRuntimeManager {
         public volatile float renderFps;
         public volatile String statusDetail = "Queued";
         volatile Process process;
+        public volatile java.awt.image.BufferedImage previewImage;
+        volatile boolean executing;
 
         BlurJob(String id, File inputFile, String configName, BlurConfig configSnapshot) {
             this.id = id;
@@ -55,7 +57,7 @@ public final class BlurRuntimeManager {
     }
 
     private static final BlurRuntimeManager INSTANCE = new BlurRuntimeManager();
-    private static final Pattern FRAME_PATTERN = Pattern.compile("frame\\s+(\\d+)\\s*/\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FRAME_PATTERN = Pattern.compile("(?:frame\\s+|complete\\s*\\(\\s*)(\\d+)\\s*/\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PCT_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)%");
     private static final Pattern FPS_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(?:fps|frames per second)", Pattern.CASE_INSENSITIVE);
 
@@ -64,6 +66,8 @@ public final class BlurRuntimeManager {
     }
 
     private final List<BlurJob> jobs = new CopyOnWriteArrayList<BlurJob>();
+    private final List<BlurJob> visibleJobs = Collections.unmodifiableList(jobs);
+    private final java.util.concurrent.atomic.AtomicBoolean probing = new java.util.concurrent.atomic.AtomicBoolean();
     private final Object workerLock = new Object();
     private volatile boolean workerRunning;
     private volatile String cachedCliPath;
@@ -77,7 +81,7 @@ public final class BlurRuntimeManager {
     }
 
     public List<BlurJob> jobs() {
-        return Collections.unmodifiableList(new ArrayList<BlurJob>(jobs));
+        return visibleJobs;
     }
 
     public String runtimeStatus() {
@@ -107,7 +111,6 @@ public final class BlurRuntimeManager {
         for (File c : candidates) {
             if (c.isFile() && c.canExecute()) {
                 cachedCliPath = c.getAbsolutePath();
-                cachedStatus = "Installed (" + c.getParent() + ")";
                 return cachedCliPath;
             }
         }
@@ -117,7 +120,6 @@ public final class BlurRuntimeManager {
                 File f = new File(dir, exe);
                 if (f.isFile() && f.canExecute()) {
                     cachedCliPath = f.getAbsolutePath();
-                    cachedStatus = "Installed (PATH)";
                     return cachedCliPath;
                 }
             }
@@ -127,17 +129,16 @@ public final class BlurRuntimeManager {
     }
 
     public void probeAsync(File gameDir) {
+        if (!probing.compareAndSet(false, true)) return;
+        cachedStatus = "Checking Blur tools...";
         AetherExecutors.io().execute(() -> {
-            String cli = findBlurCli(gameDir);
-            if (cli == null) return;
             try {
-                Process p = new ProcessBuilder(cli, "--help").redirectErrorStream(true).start();
-                p.waitFor(4, TimeUnit.SECONDS);
-                if (p.exitValue() == 0) {
-                    cachedStatus = "Tekno's Blur v" + BlurConfig.UPSTREAM_VERSION + " ready";
-                }
+                String cli = findBlurCli(gameDir);
+                if (cli != null) cachedStatus = BlurMedia.probe(cli);
             } catch (Exception e) {
-                cachedStatus = "Blur probe failed: " + e.getMessage();
+                cachedStatus = "Probe failed: " + e.getMessage();
+            } finally {
+                probing.set(false);
             }
         });
     }
@@ -209,7 +210,9 @@ public final class BlurRuntimeManager {
     }
 
     public void retry(File gameDir, BlurJob job) {
-        if (job == null) return;
+        if (job == null || job.executing || (job.status != JobStatus.CANCELLED && job.status != JobStatus.FAILED)) return;
+        job.currentFrame = job.totalFrames = 0;
+        job.renderFps = 0;
         job.progress = 0F;
         job.status = JobStatus.QUEUED;
         job.statusDetail = "Queued";
@@ -243,10 +246,13 @@ public final class BlurRuntimeManager {
                 }
                 if (next == null) break;
                 try {
+                    next.executing = true;
                     executeJob(gameDir, next);
                 } catch (RuntimeException ex) {
                     next.status = JobStatus.FAILED;
                     next.statusDetail = ex.toString();
+                } finally {
+                    next.executing = false;
                 }
             }
         } finally {
@@ -274,43 +280,62 @@ public final class BlurRuntimeManager {
         job.status = JobStatus.RUNNING;
         job.statusDetail = "Initialising render...";
 
-        String ext = (job.configSnapshot.advanced.videoContainer == null
-            || job.configSnapshot.advanced.videoContainer.trim().isEmpty())
-            ? "mp4" : job.configSnapshot.advanced.videoContainer.trim();
+        String ext = job.configSnapshot.overrideAdvanced ? job.configSnapshot.advanced.videoContainer.trim() : "mp4";
+        if (!ext.matches("[a-zA-Z0-9]{1,12}")) throw new IllegalArgumentException("Invalid video container");
         File outDir = new File(ReplaySession.replaysDir(gameDir), "blur-exports");
         if (!outDir.isDirectory()) outDir.mkdirs();
 
         String base = job.inputFile.getName().replaceFirst("\\.[^.]+$", "");
         File finalOut = uniqueOutputFile(outDir, base + "-blur", ext);
-        File tmpOut = new File(outDir, ".tmp-" + job.id + "." + ext);
-        File tmpCfg = new File(outDir, ".tmp-" + job.id + ".cfg");
+        java.nio.file.Path work = null;
         Process proc = null;
         try {
+            BlurMedia.checkModel(cli, job.configSnapshot);
+            work = Files.createTempDirectory(outDir.toPath(), ".blur-").toAbsolutePath();
+            File tmpOut = work.resolve("output." + ext).toFile();
+            File tmpCfg = work.resolve("options.cfg").toFile();
+            File input = BlurMedia.convert(cli, job, work);
+            if (job.status == JobStatus.CANCELLED) return;
+            job.statusDetail = "Rendering";
             Files.write(tmpCfg.toPath(), job.configSnapshot.generateConfigString(false).getBytes(StandardCharsets.UTF_8));
             List<String> cmd = new ArrayList<String>();
             cmd.add(cli);
-            cmd.add("-i"); cmd.add(job.inputFile.getAbsolutePath());
+            cmd.add("-i"); cmd.add(input.getAbsolutePath());
             cmd.add("-o"); cmd.add(tmpOut.getAbsolutePath());
             cmd.add("-c"); cmd.add(tmpCfg.getAbsolutePath());
+            if (job.configSnapshot.preview) cmd.add("-p");
             cmd.add("-v");
 
             ProcessBuilder pb = new ProcessBuilder(cmd);
+            for (String key : new String[]{"TEMP", "TMP", "TMPDIR"}) pb.environment().put(key, work.toString());
             pb.redirectErrorStream(true);
             proc = pb.start();
             job.process = proc;
+            if (job.status == JobStatus.CANCELLED) return;
+            long nextPreview = 0;
+            boolean failed = false;
             try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = br.readLine()) != null) {
                     if (job.status == JobStatus.CANCELLED) break;
+                    if (line.contains("Failed to render '")) failed = true;
                     parseProgressLine(job, line);
+                    if (job.configSnapshot.preview && System.currentTimeMillis() >= nextPreview) {
+                        nextPreview = System.currentTimeMillis() + 500L;
+                        java.awt.image.BufferedImage frame = BlurMedia.preview(work);
+                        if (frame != null) job.previewImage = frame;
+                    }
                 }
             }
             int code = proc.waitFor();
-            if (job.status == JobStatus.CANCELLED) {
-                tmpOut.delete();
-                return;
-            }
-            if (code == 0 && tmpOut.isFile() && tmpOut.length() > 0L) {
+            if (job.status == JobStatus.CANCELLED) return;
+            if (code == 0 && !failed) {
+                try {
+                    BlurMedia.verify(cli, tmpOut);
+                } catch (IOException e) {
+                    throw new IOException("Output verification failed: " + e.getMessage(), e);
+                }
+                if (job.status == JobStatus.CANCELLED) return;
                 Files.move(tmpOut.toPath(), finalOut.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 job.outputFile = finalOut;
                 job.progress = 1.0F;
@@ -320,19 +345,22 @@ public final class BlurRuntimeManager {
                     "Completed " + finalOut.getName(), 3500L);
             } else {
                 job.status = JobStatus.FAILED;
-                job.statusDetail = "Exited with code " + code;
-                tmpOut.delete();
+                job.statusDetail = failed ? "Blur reported a render failure" : "Exited with code " + code;
             }
         } catch (Exception e) {
             if (job.status != JobStatus.CANCELLED) {
                 job.status = JobStatus.FAILED;
                 job.statusDetail = e.getMessage() != null ? e.getMessage() : "Blur error";
             }
-            tmpOut.delete();
         } finally {
-            if (proc != null && proc.isAlive()) proc.destroyForcibly();
+            if (proc != null && proc.isAlive()) {
+                proc.destroyForcibly();
+                try { proc.waitFor(2, TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            }
             job.process = null;
-            tmpCfg.delete();
+            job.previewImage = null;
+            BlurMedia.cleanup(work);
         }
     }
 

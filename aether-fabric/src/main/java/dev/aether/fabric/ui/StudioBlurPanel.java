@@ -165,16 +165,35 @@ final class StudioBlurPanel {
     private boolean probed;
     private final List<ClickRect> rects = new ArrayList<ClickRect>();
 
+    private int editRevision;
+    private int rawRevision = -1;
+    private String rawText;
+    private long refreshNamesAt;
+    private List<String> cachedNames = java.util.Collections.emptyList();
+    private List<File> pickerFiles = java.util.Collections.emptyList();
+
+    private List<String> configNames(File gameDir) {
+        long now = System.currentTimeMillis();
+        if (now >= refreshNamesAt) {
+            cachedNames = BlurConfigStore.listNames(gameDir);
+            refreshNamesAt = now + 2000L;
+        }
+        return cachedNames;
+    }
+
     int stateHash(File gameDir) {
         int h = subPage.ordinal() * 31 + configScroll * 13 + queueScroll * 17;
         h = 31 * h + (selectedConfigName == null ? 0 : selectedConfigName.hashCode());
         h = 31 * h + (dirtyConfig ? 1 : 0) + (showClipPicker ? 3 : 0) + (showRawPreview ? 5 : 0) + (renamingMode ? 7 : 0);
         h = 31 * h + (activeTextKey == null ? 0 : activeTextKey.hashCode() * 19 + textBuffer.hashCode());
         h = 31 * h + renameText.hashCode() + (hoveredOptionKey == null ? 0 : hoveredOptionKey.hashCode());
-        h = 31 * h + draftConfig.generateConfigString(false).hashCode();
+        h = 31 * h + editRevision;
         h = 31 * h + BlurRuntimeManager.instance().runtimeStatus().hashCode();
-        h = 31 * h + BlurConfigStore.listNames(gameDir).size();
+        h = 31 * h + configNames(gameDir).hashCode();
         for (BlurJob j : BlurRuntimeManager.instance().jobs()) {
+            h = 31 * h + System.identityHashCode(j.previewImage);
+            h = 31 * h + j.id.hashCode() + Math.round(j.renderFps * 10);
+            if (j.status == JobStatus.FAILED) h = 31 * h + java.util.Objects.hashCode(j.statusDetail);
             h = 31 * h + j.status.ordinal() * 53 + Math.round(j.progress * 100) + j.currentFrame + j.totalFrames;
         }
         if (feedbackMessage != null && System.currentTimeMillis() < feedbackUntilMs) {
@@ -188,7 +207,7 @@ final class StudioBlurPanel {
             probed = true;
             BlurRuntimeManager.instance().probeAsync(gameDir);
         }
-        List<String> names = BlurConfigStore.listNames(gameDir);
+        List<String> names = configNames(gameDir);
         if (selectedConfigName == null && !names.isEmpty()) {
             selectConfig(gameDir, names.get(0));
         } else if (selectedConfigName != null && !names.contains(selectedConfigName)) {
@@ -198,6 +217,8 @@ final class StudioBlurPanel {
     }
 
     private void selectConfig(File gameDir, String name) {
+        refreshNamesAt = 0;
+        editRevision++;
         selectedConfigName = name;
         activeTextKey = null;
         renamingMode = false;
@@ -253,14 +274,14 @@ final class StudioBlurPanel {
 
         // Runtime status pill
         String rt = BlurRuntimeManager.instance().runtimeStatus().toLowerCase(Locale.ROOT);
-        boolean ready = rt.contains("ready") || rt.contains("installed");
+        boolean ready = rt.contains("tools detected");
         g.setFont(F_TINY);
         g.setColor(new Color(ready ? B_OK : B_ERR, true));
         String shortRt = ellipsize(g.getFontMetrics(), rt, 225);
         g.drawString(shortRt, px + 272, py + 26);
 
         // Config selector on header right
-        List<String> names = BlurConfigStore.listNames(gameDir);
+        List<String> names = configNames(gameDir);
         String cfgText = selectedConfigName == null ? "config: none (create in config tab)" : "config: " + selectedConfigName;
         int cfgBtnW = 190;
         drawMonoBtn(g, px + pw - cfgBtnW - 96, py + 10, cfgBtnW, 24, cfgText, false, true, hx, hy, null, () -> {
@@ -287,7 +308,10 @@ final class StudioBlurPanel {
         drawRound(g, barX, barY, barW, 44, 6, B_BORDER, 1F);
 
         drawMonoBtn(g, barX + 10, barY + 10, 128, 24, "add studio clip", showClipPicker, true, hx, hy, null,
-            () -> showClipPicker = !showClipPicker);
+            () -> {
+                showClipPicker = !showClipPicker;
+                if (showClipPicker) pickerFiles = collectAvailableClips(gameDir);
+            });
 
         drawMonoBtn(g, barX + 144, barY + 10, 96, 24, "open file...", false, true, hx, hy, null,
             () -> pickExternalVideoAndQueue(gameDir));
@@ -340,12 +364,22 @@ final class StudioBlurPanel {
 
         g.setFont(F_TITLE);
         g.setColor(new Color(B_WHITE, true));
-        g.drawString(ellipsize(g.getFontMetrics(), job.inputFile.getName(), 340), x + 12, y + 22);
+        java.awt.image.BufferedImage preview = job.previewImage;
+        if (preview != null) {
+            double scale = Math.min(88.0 / preview.getWidth(), 52.0 / preview.getHeight());
+            int pw = Math.max(1, (int) (preview.getWidth() * scale));
+            int ph = Math.max(1, (int) (preview.getHeight() * scale));
+            g.drawImage(preview, x + 52 - pw / 2, y + 33 - ph / 2, pw, ph, null);
+            x += 96;
+            w -= 96;
+        }
+        g.drawString(ellipsize(g.getFontMetrics(), job.inputFile.getName(), w - 230), x + 12, y + 22);
 
         g.setFont(F_TINY);
         g.setColor(new Color(B_MUTED, true));
         String meta = "config: " + job.configName + "  ·  " + job.status.name().toLowerCase(Locale.ROOT);
-        if (job.totalFrames > 0) {
+        if (job.status == JobStatus.FAILED && job.statusDetail != null) meta = job.statusDetail;
+        if (job.totalFrames > 0 && job.status != JobStatus.FAILED) {
             meta += String.format(Locale.ROOT, "  ·  frame %d/%d", job.currentFrame, job.totalFrames);
         }
         if (job.renderFps > 0.1F && job.status == JobStatus.RUNNING) {
@@ -432,6 +466,7 @@ final class StudioBlurPanel {
             String old = selectedConfigName;
             if (BlurConfigStore.delete(gameDir, old)) {
                 selectedConfigName = null;
+                refreshNamesAt = 0;
                 ensureLoaded(gameDir);
                 toast("deleted " + old);
             }
@@ -447,7 +482,7 @@ final class StudioBlurPanel {
             listY += 28;
         }
 
-        List<String> names = BlurConfigStore.listNames(gameDir);
+        List<String> names = configNames(gameDir);
         if (names.isEmpty()) {
             g.setFont(F_TINY);
             g.setColor(new Color(B_DIM, true));
@@ -612,7 +647,11 @@ final class StudioBlurPanel {
             () -> showRawPreview = !showRawPreview);
 
         if (showRawPreview) {
-            String raw = draftConfig.generateConfigString(false);
+            if (rawRevision != editRevision) {
+                rawText = draftConfig.generateConfigString(false);
+                rawRevision = editRevision;
+            }
+            String raw = rawText;
             String[] lines = raw.split("\n");
             g.setFont(F_TINY);
             g.setColor(new Color(B_MUTED, true));
@@ -690,7 +729,7 @@ final class StudioBlurPanel {
         g.drawString("select studio recording or highlight", mx + 16, my + 26);
         drawMonoBtn(g, mx + mw - 78, my + 10, 64, 22, "close", false, true, hx, hy, null, () -> showClipPicker = false);
 
-        List<File> sources = collectAvailableClips(gameDir);
+        List<File> sources = pickerFiles;
         if (sources.isEmpty()) {
             g.setFont(F_BODY);
             g.setColor(new Color(B_MUTED, true));
@@ -769,6 +808,7 @@ final class StudioBlurPanel {
             ClickRect r = rects.get(i);
             if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
                 if (r.optionKey != null) hoveredOptionKey = r.optionKey;
+                editRevision++;
                 r.action.run();
                 return true;
             }
@@ -814,6 +854,7 @@ final class StudioBlurPanel {
         String target = BlurConfigStore.sanitizeName(textBuffer);
         if (selectedConfigName != null && !target.equals(selectedConfigName)) {
             if (BlurConfigStore.rename(gameDir, selectedConfigName, target)) {
+                refreshNamesAt = 0;
                 selectedConfigName = target;
                 toast("renamed to " + target);
             } else {
@@ -825,6 +866,7 @@ final class StudioBlurPanel {
 
     private void commitActiveText() {
         if (activeTextKey == null || "__rename".equals(activeTextKey)) return;
+        editRevision++;
         setString(activeTextKey, textBuffer);
         dirtyConfig = true;
         activeTextKey = null;

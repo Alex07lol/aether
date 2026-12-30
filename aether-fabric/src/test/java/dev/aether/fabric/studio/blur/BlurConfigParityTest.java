@@ -20,6 +20,14 @@ public final class BlurConfigParityTest {
     }
 
     private static void testConfigRoundTripAndUnknownPreservation() {
+        BlurConfig defaults = new BlurConfig();
+        assertTrue(!BlurConfig.parse(defaults.generateConfigString(false)).overrideAdvanced, "default advanced remains off");
+        defaults.advanced.videoContainer = "mkv";
+        BlurConfig disabled = BlurConfig.parse(defaults.generateConfigString(false));
+        assertTrue(!disabled.overrideAdvanced && "mkv".equals(disabled.advanced.videoContainer),
+            "explicit opt-out preserves hidden settings");
+        assertTrue(BlurConfig.parse("video container: mkv").overrideAdvanced, "legacy config without toggle");
+
         BlurConfig orig = new BlurConfig();
         orig.blurAmount = 1.35F;
         orig.blurOutputFps = 120;
@@ -62,6 +70,7 @@ public final class BlurConfigParityTest {
 
     private static void testValidationFixesInvalidValues() {
         BlurConfig bad = new BlurConfig();
+        bad.overrideAdvanced = true;
         bad.advanced.svpInterpolationPreset = "invalid_preset";
         bad.advanced.svpInterpolationAlgorithm = "999";
         bad.advanced.deduplicateThreshold = "not_a_number";
@@ -121,6 +130,11 @@ public final class BlurConfigParityTest {
         assertTrue(job.currentFrame == 120 && job.totalFrames == 240, "parsed frames 120/240");
         assertTrue(Math.abs(job.progress - 0.5F) < 0.01F, "parsed 50% progress");
         assertTrue(Math.abs(job.renderFps - 48.5F) < 0.1F, "parsed render fps");
+        BlurRuntimeManager.parseProgressLine(job, "75.0% complete (180/240, 49.12 fps)");
+        assertTrue(job.currentFrame == 180 && job.totalFrames == 240 && job.progress == 0.75F
+            && Math.abs(job.renderFps - 49.12F) < 0.01F, "upstream CLI progress");
+        BlurRuntimeManager.parseProgressLine(job, "80.0% complete (192/240)");
+        assertTrue(job.currentFrame == 192, "upstream CLI without fps");
         // Verify discovery method executes cleanly without throwing
         BlurRuntimeManager.instance().findBlurCli(null);
     }

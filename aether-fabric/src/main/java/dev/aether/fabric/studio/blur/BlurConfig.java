@@ -193,25 +193,25 @@ public final class BlurConfig {
 
     public List<String> validate(boolean fix) {
         List<String> errs = new ArrayList<String>();
-        if (!SVP_PRESETS.contains(advanced.svpInterpolationPreset)) {
+        if (overrideAdvanced && !SVP_PRESETS.contains(advanced.svpInterpolationPreset)) {
             errs.add("SVP interpolation preset (" + advanced.svpInterpolationPreset + ") is not a valid option");
             if (fix) advanced.svpInterpolationPreset = "weak";
         }
-        if (!SVP_ALGORITHMS.contains(advanced.svpInterpolationAlgorithm)) {
+        if (overrideAdvanced && !SVP_ALGORITHMS.contains(advanced.svpInterpolationAlgorithm)) {
             errs.add("SVP interpolation algorithm (" + advanced.svpInterpolationAlgorithm + ") is not a valid option");
             if (fix) advanced.svpInterpolationAlgorithm = "13";
         }
-        if (!INTERP_BLOCK_SIZES.contains(advanced.interpolationBlockSize)) {
+        if (overrideAdvanced && !INTERP_BLOCK_SIZES.contains(advanced.interpolationBlockSize)) {
             errs.add("Interpolation block size (" + advanced.interpolationBlockSize + ") is not a valid option");
             if (fix) advanced.interpolationBlockSize = "8";
         }
         try {
-            Float.parseFloat(advanced.deduplicateThreshold.trim());
+            if (overrideAdvanced) Float.parseFloat(advanced.deduplicateThreshold.trim());
         } catch (NumberFormatException e) {
             errs.add("deduplicate threshold must be a decimal number");
             if (fix) advanced.deduplicateThreshold = "0.001";
         }
-        if (timescale && (advanced.ffmpegOverride.contains("-c:a copy") || advanced.ffmpegOverride.contains("-codec:a copy"))) {
+        if (overrideAdvanced && timescale && (advanced.ffmpegOverride.contains("-c:a copy") || advanced.ffmpegOverride.contains("-codec:a copy"))) {
             errs.add("cannot use -c:a copy while using timescale");
             if (fix) advanced.ffmpegOverride = "";
         }
@@ -286,7 +286,7 @@ public final class BlurConfig {
             out.append("contrast: ").append(fmtFloat(contrast)).append("\n");
         }
 
-        boolean advActive = overrideAdvanced || !advanced.isDefault();
+        boolean advActive = overrideAdvanced;
         if (!concise || advActive) {
             out.append("\n- advanced\n");
             out.append("advanced: ").append(advActive).append("\n");
@@ -408,7 +408,7 @@ public final class BlurConfig {
                 s.warnings.add("Preserved unknown config key: " + k);
             }
         }
-        if (advExplicit) s.overrideAdvanced = true;
+        if (map.containsKey("advanced")) s.overrideAdvanced = advExplicit;
         return s;
     }
 
