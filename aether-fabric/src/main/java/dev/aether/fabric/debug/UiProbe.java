@@ -194,15 +194,15 @@ public final class UiProbe {
             if (mc.currentScreen instanceof GuiAetherCosmetics) {
                 GuiAetherCosmetics screen = (GuiAetherCosmetics) mc.currentScreen;
                 float k = GuiAetherCosmetics.layoutScale(mc.displayWidth,mc.displayHeight) / new net.minecraft.client.gui.ScaledResolution(mc).getScaleFactor();
-                int ox = Math.round((screen.width - 356*k)/2), oy = Math.round((screen.height - 194*k)/2);
+                int ox = Math.round((screen.width - 744*k)/2), oy = Math.round((screen.height - 428*k)/2);
                 if (tick == 35) shoot(mc,"wardrobe");
-                if (tick == 38 || tick == 67) screen.mouseClicked(ox+Math.round(226*k),oy+Math.round(45*k),0);
+                if (tick == 38 || tick == 67) screen.mouseClicked(ox+Math.round(513*k),oy+Math.round(280*k),0);
                 if (tick == 46 && CapeManager.currentTexture(mc)!=null && "aurora".equals(CapeManager.selected()))
                     System.out.println("[Aether][probe] equipped aurora");
                 if (tick == 48) shoot(mc,"aurora");
-                if (tick == 50) screen.mouseClicked(ox+Math.round(226*k),oy+Math.round(45*k),1);
+                if (tick == 50) screen.mouseClicked(ox+Math.round(513*k),oy+Math.round(280*k),1);
                 if (tick == 57) shoot(mc,"details");
-                if (tick == 60) screen.mouseClicked(ox+Math.round(304*k),oy+Math.round(150*k),0);
+                if (tick == 60) screen.mouseClicked(ox+Math.round(688*k),oy+Math.round(52*k),0);
                 if (tick == 71 && CapeManager.currentTexture(mc)==null)
                     System.out.println("[Aether][probe] unequipped");
             }

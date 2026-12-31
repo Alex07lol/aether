@@ -96,21 +96,6 @@ final class MenuArt {
         Gui.drawModalRectWithCustomSizedTexture(x, y, 0, 0, w, h, w, h);
     }
 
-    /** Premultiplied intermediate levels preserve fine edges when reducing the supplied emblem. */
-    static BufferedImage reduce(BufferedImage source, int w, int h) {
-        while (source.getWidth() != w || source.getHeight() != h) {
-            int nextW = Math.max(w, source.getWidth() / 2);
-            int nextH = Math.max(h, source.getHeight() / 2);
-            BufferedImage next = new BufferedImage(nextW, nextH, BufferedImage.TYPE_INT_ARGB_PRE);
-            Graphics2D g = next.createGraphics();
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            g.drawImage(source, 0, 0, nextW, nextH, null);
-            g.dispose();
-            source = next;
-        }
-        return source;
-    }
-
     private static BufferedImage paint(Style style, String label, BufferedImage head, boolean hover, int w, int h, float scale) {
         int samples = w*(long)h > 250000 ? 1 : w*(long)h > 65000 ? 2 : 4;
         BufferedImage image = new BufferedImage(w * samples, h * samples, BufferedImage.TYPE_INT_ARGB_PRE);
@@ -268,7 +253,7 @@ final class MenuArt {
             }
         }
         g.dispose();
-        return reduce(image, w, h);
+        return BrandImage.reduce(image, w, h);
     }
 
     private static void icon(Graphics2D g, Style style) {

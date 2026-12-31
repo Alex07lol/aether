@@ -12,7 +12,7 @@ try {
     }
     Copy-Item -LiteralPath 'LICENSE','THIRD_PARTY_NOTICES.md','AETHER.md' -Destination $out.FullName -Force
     Copy-Item -LiteralPath 'crates/mako-client/assets/aether/OFL.txt' -Destination (Join-Path $out.FullName 'Inter-OFL.txt') -Force
-    Copy-Item -LiteralPath 'crates/mako-render/assets/fonts/Tektur-OFL.txt','launcher/licenses/TAURI-MIT.txt','launcher/licenses/TAURI-APACHE-2.0.txt' -Destination $out.FullName -Force
+    Copy-Item -LiteralPath 'crates/mako-render/assets/fonts/Tektur-OFL.txt' -Destination $out.FullName -Force
     Copy-Item -LiteralPath 'crates/mako-render/assets/fonts/OFL.txt' -Destination (Join-Path $out.FullName 'Poppins-OFL.txt') -Force
     Write-Output "Aether Rust game ready at $dest"
 } finally {

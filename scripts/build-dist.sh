@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assembles a double-clickable Aether client in dist/AetherClient from the dev environment's
+# Assembles a standalone Aether client runtime in dist/AetherClient from the dev environment's
 # resolved dependencies, Minecraft's own client jar, the Ornithe intermediary mappings, the
 # asset index Loom already downloaded, and the built mod jar.
 set -euo pipefail
@@ -12,14 +12,14 @@ GRADLE_CACHE="${HOME}/.gradle/caches"
 CP_LIST="/tmp/aether-runtime-cp.txt"
 NATIVES_LIST="/tmp/aether-natives.txt"
 echo "resolving runtime classpath..."
-( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q remapJar printRuntimeClasspath ) > "$CP_LIST"
+( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" bash ./gradlew -q remapJar printRuntimeClasspath ) > "$CP_LIST"
 # Resolve the runtime mods so they are present in the Gradle cache for staging below.
-( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q printAetherRuntimeMods > /dev/null )
-( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q printAetherNatives ) > "$NATIVES_LIST"
+( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" bash ./gradlew -q printAetherRuntimeMods > /dev/null )
+( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" bash ./gradlew -q printAetherNatives ) > "$NATIVES_LIST"
 
 # Rebuilding replaces the runtime but keeps what the player owns.
 KEEP="$(mktemp -d)"
-for item in saves config options.txt servers.dat aether-launcher.json aether-launcher.properties AetherLauncher.exe; do
+for item in saves config options.txt servers.dat aether-launcher.json aether-launcher.properties; do
     [ -e "$DIST/$item" ] && cp -r "$DIST/$item" "$KEEP/"
 done
 rm -rf "$DIST"
@@ -132,49 +132,5 @@ fi
 # OSL gen2's registries module uses fastutil, which 1.8.9 never shipped. It is a plain library,
 # so it belongs on the classpath next to the game rather than in mods/.
 cp "$(cached_jar it.unimi.dsi/fastutil 'fastutil-8.5.18.jar')" "$DIST/lib/"
-
-echo "writing Aether.bat..."
-cat > "$DIST/Aether.bat" <<'BAT'
-@echo off
-setlocal
-cd /d "%~dp0"
-
-rem Java 17+ is required. Order: AETHER_JAVA, JAVA_HOME, the usual Adoptium install, then PATH.
-set "JAVA_BIN="
-if defined AETHER_JAVA if exist "%AETHER_JAVA%" set "JAVA_BIN=%AETHER_JAVA%"
-if not defined JAVA_BIN if defined JAVA_HOME if exist "%JAVA_HOME%\bin\javaw.exe" set "JAVA_BIN=%JAVA_HOME%\bin\javaw.exe"
-if not defined JAVA_BIN if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" set "JAVA_BIN=%JAVA_HOME%\bin\java.exe"
-if not defined JAVA_BIN if exist "%ProgramFiles%\Eclipse Adoptium\jdk-25.0.4.101-hotspot\bin\javaw.exe" set "JAVA_BIN=%ProgramFiles%\Eclipse Adoptium\jdk-25.0.4.101-hotspot\bin\javaw.exe"
-if not defined JAVA_BIN if exist "%ProgramFiles%\Eclipse Adoptium\jdk-25.0.4.101-hotspot\bin\java.exe" set "JAVA_BIN=%ProgramFiles%\Eclipse Adoptium\jdk-25.0.4.101-hotspot\bin\java.exe"
-if not defined JAVA_BIN for %%J in (javaw.exe) do if not "%%~$PATH:J"=="" set "JAVA_BIN=%%~$PATH:J"
-if not defined JAVA_BIN for %%J in (java.exe) do if not "%%~$PATH:J"=="" set "JAVA_BIN=%%~$PATH:J"
-if not defined JAVA_BIN (
-    echo Java 17 or newer was not found.
-    echo Install it from https://adoptium.net and run this file again,
-    echo or set AETHER_JAVA to the full path of javaw.exe.
-    pause
-    exit /b 1
-)
-
-start "Aether" "%JAVA_BIN%" -Xmx2G -Djava.library.path="%~dp0natives" "-DFabricMcEmu=net.minecraft.client.main.Main" -cp "%~dp0lib/*" net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir "%~dp0." --assetsDir "%~dp0assets" --assetIndex 1.8 --username Player --uuid 00000000-0000-3000-8000-000000000000 --accessToken 0 --version 1.8.9
-BAT
-if [ -z "${AETHER_SKIP_LAUNCHER_BUILD:-}" ] && command -v cargo >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
-    echo "building the Rust/Tauri launcher executable..."
-    ( cd "$ROOT/launcher-tauri" && npm run tauri -- build --no-bundle )
-fi
-LAUNCHER_EXE="$ROOT/launcher-tauri/src-tauri/target/release/aether-launcher.exe"
-if [ -f "$LAUNCHER_EXE" ]; then
-    cp "$LAUNCHER_EXE" "$DIST/AetherLauncher.exe"
-fi
-cat > "$DIST/AetherLauncher.bat" <<'BAT'
-@echo off
-cd /d "%~dp0"
-if not exist "AetherLauncher.exe" (
-    echo AetherLauncher.exe is missing. Build the Rust/Tauri launcher first.
-    pause
-    exit /b 1
-)
-start "Aether Launcher" "AetherLauncher.exe"
-BAT
 
 echo "done: $DIST"

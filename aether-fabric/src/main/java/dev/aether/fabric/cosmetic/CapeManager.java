@@ -30,10 +30,10 @@ public final class CapeManager {
     public static List<Cape> scan(Minecraft mc) {
         CAPES.clear();
         loadedId = null;
-        CAPES.add(new Cape("midnight", "Aether Cape", null));
         CAPES.add(new Cape("crimson", "Crimson", null));
-        CAPES.add(new Cape("void", "Void", null));
+        CAPES.add(new Cape("midnight", "Midnight", null));
         CAPES.add(new Cape("frost", "Frost", null));
+        CAPES.add(new Cape("void", "Void", null));
         CAPES.add(new Cape("aurora", "Aurora", null));
         CAPES.add(new Cape("relic", "Relic", null));
         CAPES.add(new Cape("pixel", "Pixel", null));
@@ -93,6 +93,7 @@ public final class CapeManager {
                 else module.disable();
                 FabricModuleConfig.changed();
                 loadedId = null;
+                SharedCapes.selectionChanged();
                 return;
             }
         }

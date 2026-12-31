@@ -1,5 +1,7 @@
 package dev.aether.fabric.mixin;
 
+import dev.aether.fabric.cosmetic.SharedCapes;
+import org.spongepowered.asm.mixin.Unique;
 import dev.aether.fabric.account.AetherAccounts;
 import dev.aether.fabric.net.NetworkDiagnostics;
 import net.minecraft.client.Minecraft;
@@ -18,9 +20,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(NetHandlerLoginClient.class)
 public abstract class LoginSessionMixin {
+    @Unique private boolean aether$encrypted;
 
     @Inject(method = "handleEncryptionRequest", at = @At("HEAD"))
     private void aether$logEncryption(S01PacketEncryptionRequest packet, CallbackInfo ci) {
+        aether$encrypted = true;
         if (!NetworkDiagnostics.isEnabled()) return;
         Minecraft mc = Minecraft.getMinecraft();
         Session session = mc.getSession();
@@ -32,6 +36,7 @@ public abstract class LoginSessionMixin {
 
     @Inject(method = "handleLoginSuccess", at = @At("RETURN"))
     private void aether$logLoginSuccess(S02PacketLoginSuccess packet, CallbackInfo ci) {
+        SharedCapes.onLogin(!aether$encrypted);
         NetworkDiagnostics.logAuthCompleted();
         NetworkDiagnostics.logLoginSuccess();
     }

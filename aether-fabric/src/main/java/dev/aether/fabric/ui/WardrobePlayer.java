@@ -1,5 +1,7 @@
 package dev.aether.fabric.ui;
 
+import dev.aether.fabric.cosmetic.LocalLooks;
+import dev.aether.fabric.cosmetic.WavyCapeRenderer;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -81,7 +83,10 @@ final class WardrobePlayer {
             GlStateManager.rotate(-6,1,0,0);
             GlStateManager.rotate(-angle,0,1,0);
             GlStateManager.translate(0,-8,0);
-            if (mc.thePlayer == null) {
+            net.minecraft.util.ResourceLocation skin = LocalLooks.SKIN.texture(mc);
+            if (skin != null) {
+                mc.getTextureManager().bindTexture(skin);
+            } else if (mc.thePlayer == null) {
                 if (mannequin == 0) mannequin = mannequin();
                 GlStateManager.bindTexture(mannequin);
             } else mc.getTextureManager().bindTexture(mc.thePlayer.getLocationSkin());
@@ -96,12 +101,13 @@ final class WardrobePlayer {
             model.bipedLeftArm.render(1);
             model.bipedRightLeg.render(1);
             model.bipedLeftLeg.render(1);
+            LocalLooks.drawWings(mc, 1);
             if (cloak != 0) {
                 GlStateManager.bindTexture(cloak);
                 GlStateManager.translate(0,0,2.25f);
                 GlStateManager.rotate(13 + 30*Math.abs(swing),1,0,0);
                 GlStateManager.rotate(180,0,1,0);
-                model.renderCape(1);
+                WavyCapeRenderer.preview(model);
             }
         } finally {
             GlStateManager.enableCull();

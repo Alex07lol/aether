@@ -1,15 +1,6 @@
-fn release_version() -> String {
-    let config =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mako-launcher/tauri.conf.json");
-    println!("cargo:rerun-if-changed={}", config.display());
-    std::fs::read_to_string(config)
-        .ok()
-        .and_then(|text| {
-            let rest = text.split("\"version\"").nth(1)?;
-            let value = rest.split('"').nth(1)?;
-            Some(value.to_owned())
-        })
-        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default())
+fn release_version() -> &'static str {
+    println!("cargo:rerun-if-changed=../../RELEASE_VERSION");
+    include_str!("../../RELEASE_VERSION").trim()
 }
 
 fn main() {

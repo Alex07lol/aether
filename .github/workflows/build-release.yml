@@ -1,40 +1,38 @@
-name: Build & Release Aether Launcher
-
+name: Aether client feed
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main, beta, nightly]
+    tags: ['v*']
+    paths-ignore: ['**.md']
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag (for example v2.1.0)'
-        required: true
-        type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: client-feed-${{ github.ref_name == 'beta' && 'beta' || github.ref_name == 'nightly' && 'nightly' || 'stable' }}
+  cancel-in-progress: false
+
 jobs:
   windows-release:
-    name: Build launcher and client release
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/nightly' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
-
+    env:
+      CHANNEL: ${{ github.ref_name == 'beta' && 'beta' || github.ref_name == 'nightly' && 'nightly' || 'stable' }}
+      BUILD_TAG: client-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Setup Java 25
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
-
-      - name: Setup Node.js 24
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: launcher-tauri/package-lock.json
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -44,7 +42,6 @@ jobs:
         with:
           workspaces: |
             aether-rust
-            launcher-tauri/src-tauri
 
       - name: Install FFmpeg for Studio media tests
         shell: pwsh
@@ -59,7 +56,7 @@ jobs:
       - name: Build Fabric client mod
         shell: bash
         working-directory: aether-fabric
-        run: ./gradlew build downloadAssets --console=plain
+        run: bash ./gradlew build selfTests downloadAssets --console=plain
 
       - name: Resolve Vulkan SDK version
         id: vulkan-ver
@@ -95,18 +92,11 @@ jobs:
       - name: Build Astatine Vulkan renderer
         shell: bash
         working-directory: luka-vulkan/mc1.8.9
-        run: ./gradlew build --console=plain
-
-      - name: Install launcher dependencies
-        shell: bash
-        working-directory: launcher-tauri
-        run: npm ci
+        run: bash ./gradlew build --console=plain
 
       - name: Stage client runtime
         shell: bash
-        env:
-          AETHER_SKIP_LAUNCHER_BUILD: '1'
-        run: sh scripts/build-dist.sh
+        run: bash scripts/build-dist.sh
 
       - name: Build Aether Rust client
         shell: bash
@@ -115,11 +105,6 @@ jobs:
           cargo build --locked --release -p mako-client --features dev
           sha=$(sha256sum target/release/mako-client.exe | awk '{print $1}')
           echo "AETHER_RUST_SHA256=$sha" >> "$GITHUB_ENV"
-
-      - name: Build launcher executable
-        shell: bash
-        working-directory: launcher-tauri
-        run: npm run tauri -- build --no-bundle
 
       - name: Package release assets
         shell: bash
@@ -145,7 +130,7 @@ jobs:
               raise SystemExit(f'sha256 mismatch: {actual} != {expected}')
           print('release assets verified:', actual)
           PY
-          test -s dist/release/AetherLauncher.exe
+
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -154,17 +139,37 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
-      - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          name: Aether Launcher ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          draft: false
-          prerelease: false
-          generate_release_notes: true
-          files: |
-            dist/release/AetherLauncher.exe
-            dist/release/AetherClient-win64.zip
-            dist/release/AetherClient-win64.zip.sha256
+      - name: Sign client index
+        id: signing
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNING_KEY: ${{ secrets.AETHER_UPDATE_SIGNING_KEY }}
+        run: |
+          python -m unittest discover -s scripts -p test_update_feed.py
+          if [[ -z "$SIGNING_KEY" ]]; then
+            echo "::warning::AETHER_UPDATE_SIGNING_KEY is missing. Only the build artifact is available."
+            if [[ "$GITHUB_REF" == refs/tags/* ]]; then exit 1; fi
+            exit 0
+          fi
+          python scripts/update_feed.py
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish immutable build before switching channel
+        if: steps.signing.outputs.signed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd dist/release
+          feed="client-$CHANNEL"
+          if gh release view "$feed" >/dev/null 2>&1; then
+            gh release download "$feed" -p AetherClient-win64.json -D previous
+            python -c 'import json,sys; seq=lambda p: json.loads(json.load(open(p+"AetherClient-win64.json"))["payload"])["sequence"]; sys.exit(0 if seq("")>seq("previous/") else "Superseded run")'
+          fi
+          gh release create "$BUILD_TAG" AetherClient-win64.zip* AetherClient-win64.json --target "$GITHUB_SHA" --prerelease --title "Client $CHANNEL $GITHUB_SHA" --generate-notes
+          if gh release view "$feed" >/dev/null 2>&1; then
+            gh release upload "$feed" AetherClient-win64.json --clobber
+          else
+            gh release create "$feed" AetherClient-win64.json --target "$GITHUB_SHA" --prerelease --notes "Signed $CHANNEL client feed"
+          fi

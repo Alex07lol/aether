@@ -42,6 +42,6 @@ Packet ids and field layouts for the 1.21.11 (protocol 774) codecs in `mako-prot
 
 ## Aether Rust additions
 
-Aether Rust is a modified version of MakoClient (GPL-3.0-only). See AETHER.md and LICENSE for provenance and changes. The launcher shipped here is the existing Aether Tauri project, built separately from launcher-tauri. Upstream launcher references above describe the original project.
+Aether Rust is a modified version of MakoClient (GPL-3.0-only). See AETHER.md and LICENSE for provenance and changes. The launcher is distributed independently through Alex07lol/aether-launcher. Upstream launcher references above describe the original project.
 
 Inter, Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter), is used under the SIL Open Font License 1.1. See Inter-OFL.txt in the development package or crates/mako-client/assets/aether/OFL.txt in the source tree.

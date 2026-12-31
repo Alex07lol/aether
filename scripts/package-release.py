@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Aether release assets: launcher exe and verified client archive."""
+"""Build the verified Aether client archive."""
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +13,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist" / "AetherClient"
 RELEASE = ROOT / "dist" / "release"
-LAUNCHER_EXE = ROOT / "launcher-tauri" / "src-tauri" / "target" / "release" / "aether-launcher.exe"
 FABRIC_JAR = ROOT / "aether-fabric" / "build" / "libs" / "aether-fabric-0.1.0.jar"
 RUNTIME_DIRS = ("lib", "assets", "natives", "mods", "mods-disabled", "runtime")
 JRE_MODULES = (
@@ -110,7 +109,7 @@ def ensure_bundled_runtime() -> None:
 
 
 def main() -> int:
-    for required in (DIST, LAUNCHER_EXE, FABRIC_JAR):
+    for required in (DIST, FABRIC_JAR):
         if not required.exists():
             print(f"missing required path: {required}", file=sys.stderr)
             return 1
@@ -147,7 +146,7 @@ def main() -> int:
     entries.append((FABRIC_JAR, fabric_rel.as_posix()))
 
     # Never silently package a faster-to-build development executable. The
-    # launcher embeds the hash of this exact optimized binary.
+    # signed manifest authenticates this exact optimized binary.
     rust_exe = ROOT / "aether-rust" / "target" / "release" / "mako-client.exe"
     if not rust_exe.is_file():
         print(f"missing optimized Rust client: {rust_exe}", file=sys.stderr)
@@ -157,7 +156,7 @@ def main() -> int:
         with rust_exe.open("rb") as source:
             actual_rust_hash = hashlib.file_digest(source, "sha256").hexdigest()
         if actual_rust_hash.lower() != expected_rust_hash.lower():
-            print("Rust client hash differs from the launcher's embedded hash", file=sys.stderr)
+            print("Rust client hash differs from the expected build hash", file=sys.stderr)
             return 1
     entries.append((rust_exe, "aether-client.exe"))
 
@@ -187,12 +186,8 @@ def main() -> int:
     sha256 = digest.hexdigest()
     sha_path.write_text(f"{sha256}  {ZIP_NAME}\n", encoding="ascii", newline="\n")
 
-    launcher_out = RELEASE / "AetherLauncher.exe"
-    shutil.copy2(LAUNCHER_EXE, launcher_out)
-
     print(f"created {zip_path} ({zip_path.stat().st_size / 1048576:.1f} MiB)")
     print(f"created {sha_path}: {sha256}")
-    print(f"created {launcher_out} ({launcher_out.stat().st_size} bytes)")
     return 0
 
 

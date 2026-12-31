@@ -279,7 +279,7 @@ public final class AetherModsScreen extends GuiScreen {
     }
 
     private static final class Emblem {
-        static final BufferedImage IMAGE = MenuArt.reduce(AetherMainMenuScreen.cropToInk(
+        static final BufferedImage IMAGE = BrandImage.reduce(BrandImage.crop(
             AetherMainMenuScreen.resourceImage("aether-emblem.png")), 46 * SS, 44 * SS);
     }
 

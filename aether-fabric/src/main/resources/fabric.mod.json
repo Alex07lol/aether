@@ -10,6 +10,7 @@
   "license": "All rights reserved",
   "environment": "client",
   "entrypoints": {
+    "preLaunch": ["dev.aether.fabric.ui.StartupSplash"],
     "client": [
       "dev.aether.fabric.AetherFabricClient"
     ]

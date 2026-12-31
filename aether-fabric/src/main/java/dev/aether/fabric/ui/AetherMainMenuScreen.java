@@ -147,10 +147,10 @@ public class AetherMainMenuScreen extends GuiScreen {
         int size = Math.max(1, px(88));
         if (crest == 0 || logoW != size) {
             if (crest != 0) TextureUtil.deleteTexture(crest);
-            BufferedImage emblem = cropToInk(resourceImage("aether-emblem.png"));
+            BufferedImage emblem = BrandImage.crop(resourceImage("aether-emblem.png"));
             logoW = size;
             logoH = Math.max(1, Math.round(size * (float) emblem.getHeight() / emblem.getWidth()));
-            crest = MenuArt.upload(MenuArt.reduce(emblem, logoW, logoH));
+            crest = MenuArt.upload(BrandImage.reduce(emblem, logoW, logoH));
         }
         AetherAccounts.captureLauncherSession(mc);
         offlineName = AetherAccounts.currentName(mc);
@@ -171,24 +171,6 @@ public class AetherMainMenuScreen extends GuiScreen {
         BufferedImage fallback = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         fallback.setRGB(0, 0, name.startsWith("mountain") ? 0xff081931 : 0);
         return fallback;
-    }
-
-    static BufferedImage cropToInk(BufferedImage image) {
-        int left = image.getWidth(), top = image.getHeight(), right = -1, bottom = -1;
-        for (int y = 0; y < image.getHeight(); y++) {
-            for (int x = 0; x < image.getWidth(); x++) {
-                if ((image.getRGB(x, y) >>> 24) < 16) continue;
-                left = Math.min(left, x);
-                top = Math.min(top, y);
-                right = Math.max(right, x);
-                bottom = Math.max(bottom, y);
-            }
-        }
-        if (right < left) return image;
-        int x = Math.max(0, left - 2), y = Math.max(0, top - 2);
-        return image.getSubimage(x, y,
-            Math.min(image.getWidth() - x, right - x + 3),
-            Math.min(image.getHeight() - y, bottom - y + 3));
     }
 
     @Override
@@ -219,7 +201,7 @@ public class AetherMainMenuScreen extends GuiScreen {
         buttons.add(new Button(Style.MAIN, "Multiplayer", cx-main/2, top(281+spacing), main, side,
             () -> mc.displayGuiScreen(new GuiMultiplayer(this))));
         Appearance a=Appearance.current;
-        buttons.add(new Button(Style.MAIN, "Appearance", px(46), px(13), px(95), corner,
+        buttons.add(new Button(Style.MAIN, "Theme Manager", px(46), px(13), px(112), corner,
             () -> mc.displayGuiScreen(new AppearanceScreen(this))));
         clearIcons();
         if (!a.minimal) {
