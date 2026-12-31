@@ -16,7 +16,7 @@ final class OfflineCapeKey {
     private OfflineCapeKey() {}
 
     static UUID uuid(String name) {
-        return UUID.nameUUIDFromBytes(("OfflinePlayer:"+name).getBytes(StandardCharsets.UTF_8));
+        return CapeIdentity.offlineId(name);
     }
 
     private static PrivateKey load(String id) throws Exception {

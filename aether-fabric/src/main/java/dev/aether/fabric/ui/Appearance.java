@@ -7,13 +7,24 @@ import java.nio.file.*;
 import java.util.Properties;
 
 /** Local preferences. A portable theme never selects media on somebody else's disk. */
-final class Appearance {
+final class Appearance implements Cloneable {
+    // All fields are primitives or immutable strings. A preview never mutates the active theme.
+    Appearance copy() {
+        try { return (Appearance) super.clone(); }
+        catch (CloneNotSupportedException impossible) { throw new AssertionError(impossible); }
+    }
+
     static Appearance current = new Appearance();
     static int revision;
     static Path root;
     String background = "", accent = "", surface = "", family = "Default", palette = "";
     int opacity = 96, radius = 7, size = 100, shadow = 20, blur, quality = 2, density = 1, duration = 120;
     int spread=1, softness=3;
+    enum Intro { ASSEMBLE, REVEAL, STATIC, OFF }
+    Intro intro = Intro.ASSEMBLE;
+    String startupPalette = "";
+    int startupFps = 60;
+    boolean startupDetails = true;
     boolean bold, minimal, clock = true, ease = true;
 
     static void init(File game) {
@@ -60,6 +71,11 @@ final class Appearance {
         Appearance a = new Appearance();
         a.background = local ? p.getProperty("background","") : current.background;
         a.palette = p.getProperty("palette","");
+        a.startupPalette = p.getProperty("startupPalette","");
+        try { a.intro = Intro.valueOf(p.getProperty("intro", "ASSEMBLE")); }
+        catch (IllegalArgumentException ignored) { a.intro = Intro.ASSEMBLE; }
+        a.startupFps = "30".equals(p.getProperty("startupFps")) ? 30 : 60;
+        a.startupDetails = Boolean.parseBoolean(p.getProperty("startupDetails","true"));
         a.accent = color(p.getProperty("accent",""));
         a.surface = color(p.getProperty("surface",""));
         a.family = p.getProperty("family","Default");
@@ -84,7 +100,11 @@ final class Appearance {
         Files.createDirectories(root);
         Properties p = new Properties();
         if (local) p.setProperty("background",background);
-        p.setProperty("palette",AetherTheme.current().label);
+        p.setProperty("palette",palette.isEmpty() ? AetherTheme.current().label : palette);
+        p.setProperty("intro",intro.name());
+        p.setProperty("startupPalette",startupPalette);
+        p.setProperty("startupFps",Integer.toString(startupFps));
+        p.setProperty("startupDetails",Boolean.toString(startupDetails));
         p.setProperty("family",family);
         p.setProperty("accent",accent);
         p.setProperty("surface",surface);

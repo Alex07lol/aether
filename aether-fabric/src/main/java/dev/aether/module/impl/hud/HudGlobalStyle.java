@@ -19,7 +19,7 @@ public final class HudGlobalStyle extends AbstractModule {
             .description("Shared color, shadow, and background defaults for HUD elements")
             .build());
         addChoice("clientTheme", "Client Theme", "Graphite",
-            "Graphite", "Monochrome", "Midnight", "Crimson", "Emerald", "Amethyst", "Nordic");
+            "Graphite", "Monochrome", "Midnight", "Crimson", "Emerald", "Amethyst", "Nordic", "Forest", "Mocha", "Frost", "Rose");
         addColor("textColor", "Global Text Color", 0xFFF0F2F5);
         addBool("textShadow", "Text Shadow", true);
         addBool("background", "Global Background", true);

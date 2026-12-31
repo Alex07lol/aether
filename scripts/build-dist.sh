@@ -12,10 +12,10 @@ GRADLE_CACHE="${HOME}/.gradle/caches"
 CP_LIST="/tmp/aether-runtime-cp.txt"
 NATIVES_LIST="/tmp/aether-natives.txt"
 echo "resolving runtime classpath..."
-( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q remapJar printRuntimeClasspath ) > "$CP_LIST"
+( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" bash ./gradlew -q remapJar printRuntimeClasspath ) > "$CP_LIST"
 # Resolve the runtime mods so they are present in the Gradle cache for staging below.
-( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q printAetherRuntimeMods > /dev/null )
-( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" ./gradlew -q printAetherNatives ) > "$NATIVES_LIST"
+( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" bash ./gradlew -q printAetherRuntimeMods > /dev/null )
+( cd "$PROJECT" && JAVA_HOME="${JAVA_HOME:?set JAVA_HOME}" bash ./gradlew -q printAetherNatives ) > "$NATIVES_LIST"
 
 # Rebuilding replaces the runtime but keeps what the player owns.
 KEEP="$(mktemp -d)"
@@ -158,11 +158,11 @@ if not defined JAVA_BIN (
 
 start "Aether" "%JAVA_BIN%" -Xmx2G -Djava.library.path="%~dp0natives" "-DFabricMcEmu=net.minecraft.client.main.Main" -cp "%~dp0lib/*" net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir "%~dp0." --assetsDir "%~dp0assets" --assetIndex 1.8 --username Player --uuid 00000000-0000-3000-8000-000000000000 --accessToken 0 --version 1.8.9
 BAT
-if [ -z "${AETHER_SKIP_LAUNCHER_BUILD:-}" ] && command -v cargo >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+if [ -d "${AETHER_LAUNCHER_DIR:-$ROOT/../aether-launcher/fabric}" ] && [ -z "${AETHER_SKIP_LAUNCHER_BUILD:-}" ] && command -v cargo >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
     echo "building the Rust/Tauri launcher executable..."
-    ( cd "$ROOT/launcher-tauri" && npm run tauri -- build --no-bundle )
+    ( cd "${AETHER_LAUNCHER_DIR:-$ROOT/../aether-launcher/fabric}" && npm run tauri -- build --no-bundle )
 fi
-LAUNCHER_EXE="$ROOT/launcher-tauri/src-tauri/target/release/aether-launcher.exe"
+LAUNCHER_EXE="${AETHER_LAUNCHER_DIR:-$ROOT/../aether-launcher/fabric}/src-tauri/target/release/aether-launcher.exe"
 if [ -f "$LAUNCHER_EXE" ]; then
     cp "$LAUNCHER_EXE" "$DIST/AetherLauncher.exe"
 fi

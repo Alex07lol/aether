@@ -2,6 +2,7 @@ package dev.aether.fabric.mixin;
 
 import dev.aether.fabric.AetherFabricClient;
 import dev.aether.fabric.Bench;
+import dev.aether.fabric.ui.StartupSplash;
 import dev.aether.fabric.effect.CpsCounter;
 import dev.aether.fabric.effect.OldAnimations;
 import dev.aether.fabric.effect.ZoomScroll;
@@ -50,6 +51,42 @@ public abstract class MinecraftMixin {
         return screen;
     }
 
+    @Inject(method = "startGame", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/Minecraft;createDisplay()V"), require = 0)
+    private void aether$splashDisplay(CallbackInfo ci) {
+        StartupSplash.advance(StartupSplash.Stage.DISPLAY);
+    }
+
+    @Inject(method = "startGame", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/Minecraft;refreshResources()V"), require = 0)
+    private void aether$splashResources(CallbackInfo ci) {
+        StartupSplash.advance(StartupSplash.Stage.RESOURCES);
+    }
+
+    @Inject(method = "startGame", at = @At(value = "NEW",
+        target = "Lnet/minecraft/client/renderer/texture/TextureMap;"), require = 0)
+    private void aether$splashTextures(CallbackInfo ci) {
+        StartupSplash.advance(StartupSplash.Stage.TEXTURES);
+    }
+
+    @Inject(method = "startGame", at = @At(value = "NEW",
+        target = "Lnet/minecraft/client/resources/model/ModelManager;"), require = 0)
+    private void aether$splashModels(CallbackInfo ci) {
+        StartupSplash.advance(StartupSplash.Stage.MODELS);
+    }
+
+    @Inject(method = "startGame", at = @At(value = "NEW",
+        target = "Lnet/minecraft/client/gui/GuiIngame;"), require = 0)
+    private void aether$splashInterface(CallbackInfo ci) {
+        StartupSplash.advance(StartupSplash.Stage.INTERFACE);
+    }
+
+    @Inject(method = "startGame", at = @At("RETURN"), require = 0)
+    private void aether$splashReady(CallbackInfo ci) { StartupSplash.ready(); }
+
+    @Inject(method = "displayCrashReport", at = @At("HEAD"), require = 0)
+    private void aether$splashCrash(CallbackInfo ci) { StartupSplash.stop(); }
+
     @Inject(method = "<init>", at = @At("RETURN"), require = 1)
     private void aether$receiveSession(CallbackInfo ci) {
         dev.aether.fabric.account.AetherAccounts.receiveLauncherSession((Minecraft) (Object) this);
@@ -69,6 +106,7 @@ public abstract class MinecraftMixin {
 
     @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"), require = 0)
     private void aether$releaseScaledWorld(CallbackInfo ci) {
+        StartupSplash.stop();
         dev.aether.fabric.graphics.VulkanControls.shutdown();
         dev.aether.fabric.performance.ItemOcclusion.release();
         dev.aether.fabric.graphics.WorldScaleRenderer.shutdown();
@@ -81,6 +119,7 @@ public abstract class MinecraftMixin {
 
     @Inject(method = "runGameLoop", at = @At("RETURN"), require = 0)
     private void aether$recordFrameDiagnostics(CallbackInfo ci) {
+        StartupSplash.firstFrame();
         dev.aether.module.impl.performance.AdaptiveModule.frame(Minecraft.getMinecraft());
         dev.aether.fabric.graphics.VulkanControls.frame(Minecraft.getMinecraft());
         Bench.frame();

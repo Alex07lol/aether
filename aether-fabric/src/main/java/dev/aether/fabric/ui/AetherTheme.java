@@ -50,14 +50,33 @@ public enum AetherTheme {
         0xF5242933, 0xFF2B303B, 0xFF2E3440, 0xFF3B4252, 0xFF4C566A,
         0xFFECEFF4, 0xFFD8DEE9, 0xFF9AA5B8, 0xFF88C0D0, 0xFF81A1C1,
         0xFF434C5E, 0xFFBF616A, 0xFFA3BE8C
-    );
+    ),
+    FOREST("Forest", 0xF50B201D, 0xFF11332B, 0xFF164036, 0xFF215547, 0xFF316252,
+        0xFFF0FFF9, 0xFFB9DBCF, 0xFF94BAAD, 0xFF59E4AD, 0xFF59E4AD, 0xFF436359, 0xFFFF8787, 0xFF59E4AD),
+    MOCHA("Mocha", 0xF51C1616, 0xFF2D2321, 0xFF3A2C29, 0xFF4C3B36, 0xFF614B40,
+        0xFFFFF5EC, 0xFFE2C9B8, 0xFFBB9F8F, 0xFFF4BB80, 0xFFF4BB80, 0xFF67534C, 0xFFFF8686, 0xFF84E9B2),
+    FROST("Frost", 0xF5364961, 0xFF435975, 0xFF506785, 0xFF627999, 0xFF7C95B0,
+        0xFFFFFFFF, 0xFFE7F0FF, 0xFFCCDDF0, 0xFF91D5FF, 0xFF91D5FF, 0xFF263D5D, 0xFFFF9898, 0xFF84E9B2),
+    ROSE("Rose", 0xF51E131B, 0xFF321E29, 0xFF432738, 0xFF553247, 0xFF714154,
+        0xFFFFF0F5, 0xFFE6BACD, 0xFFCA94AD, 0xFFFF86AE, 0xFFFF86AE, 0xFF704457, 0xFFFF8985, 0xFF7BE7AC);
+
+    int background(Appearance a) {
+        int rgb = a.surface.isEmpty() ? base : Integer.parseInt(a.surface,16);
+        return (rgb & 0xffffff) | ((a.opacity * 255 / 100) << 24);
+    }
+
+    int highlight(Appearance a) {
+        return a.accent.isEmpty() ? primary : 0xff000000 | Integer.parseInt(a.accent,16);
+    }
+
+    int defaultAccent() { return primary; }
+    int defaultSecondary() { return secondary; }
 
     private final int base, primary, secondary;
     static void override(Appearance a) {
         for (AetherTheme t : THEMES) {
-            int rgb = a.surface.isEmpty() ? t.base : Integer.parseInt(a.surface,16);
-            t.bg = (rgb & 0xffffff) | ((a.opacity * 255 / 100) << 24);
-            t.modsAccent = a.accent.isEmpty() ? t.primary : 0xff000000 | Integer.parseInt(a.accent,16);
+            t.bg = t.background(a);
+            t.modsAccent = t.highlight(a);
             t.accent = a.accent.isEmpty() ? t.secondary : t.modsAccent;
         }
     }

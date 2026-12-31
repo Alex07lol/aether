@@ -51,19 +51,19 @@ final class CapePatterns {
                 g.fillPolygon(new int[]{0,80,60,82,160,73},new int[]{190,89,139,119,194,150},6);
             }
         } else if (gold) {
-            g.setColor(new Color(0x0d1825));
-            g.fillRect(3,3,154,250);
+            g.setColor(new Color(0x321d16));
+            g.fillRect(0,0,160,256);
             g.setColor(accent);
-            g.setStroke(new BasicStroke(5));
-            g.drawOval(26,70,108,108);
-            g.translate(80,124);
-            for (int i=0;i<8;i++) {
-                g.setColor(new Color(0xffda76));
-                g.fillPolygon(new int[]{-14,0,0},new int[]{0,i%2==0?-77:-50,0},3);
-                g.setColor(new Color(0xb26a21));
-                g.fillPolygon(new int[]{14,0,0},new int[]{0,i%2==0?-77:-50,0},3);
-                g.rotate(Math.PI/4);
-            }
+            g.setStroke(new BasicStroke(4));
+            g.drawRect(7,7,146,242);
+            for (int x : new int[]{7,129}) for (int y : new int[]{7,225}) g.drawRect(x,y,24,24);
+            g.fillRect(75,160,10,38);
+            g.fillRect(68,198,24,10);
+            g.fillPolygon(new int[]{42,60,100,118,118,98,62,42},new int[]{168,152,152,168,180,165,165,180},8);
+            g.setColor(new Color(0xffda76));
+            g.fillPolygon(new int[]{66,80,94,94,66},new int[]{78,50,78,152,152},5);
+            g.setColor(new Color(0xfff1ca));
+            g.fillRect(70,78,10,74);
         } else {
             for (int i=0;i<52;i++) {
                 int x=rng.nextInt(240)-40, y=rng.nextInt(350)-45;
@@ -76,11 +76,30 @@ final class CapePatterns {
                 g.draw(new Arc2D.Double(28,68,104,104,28,285,Arc2D.OPEN));
                 g.setColor(new Color(0x0d0435));
                 g.fillOval(44,84,72,72);
-            } else if (!red) {
-                g.setColor(new Color(4,15,32,185));
-                g.fillOval(5,49,150,150);
-                g.setPaint(new GradientPaint(0,66,Color.WHITE,0,151,new Color(0x249dff)));
-                g.fillPolygon(new int[]{10,84,150,86,60,110,84},new int[]{177,59,165,133,142,118,97},7);
+            } else if (red) {
+                for (int y=0;y<256;y+=8) for (int x=0;x<160;x+=8) {
+                    int r=126+rng.nextInt(48)+(int)(65*Math.sin(y*Math.PI/256));
+                    g.setColor(new Color(r,12,29));
+                    g.fillRect(x,y,8,8);
+                }
+                g.setColor(Color.WHITE);
+                g.fillPolygon(new int[]{14,80,146,86,86,110,80,50,74,74},
+                        new int[]{181,63,181,153,134,145,101,145,134,153},10);
+            } else {
+                g.setColor(new Color(0x101940));
+                g.fillRect(0,0,160,256);
+                g.setColor(new Color(0xe3f2ff));
+                for (int i=0;i<55;i++) g.fillRect(rng.nextInt(160),rng.nextInt(210),3,3);
+                g.fillOval(40,70,81,81);
+                g.setColor(new Color(0x101940));
+                g.fillOval(61,58,75,75);
+                for (int i=0;i<3;i++) {
+                    g.setColor(new Color(52-i*12,62-i*13,134-i*22));
+                    for (int x=0;x<160;x+=5) {
+                        int y=197+18*i+(int)(14*Math.sin(i*2+x*.058));
+                        g.fillRect(x,y,5,256-y);
+                    }
+                }
             }
         }
         g.dispose();

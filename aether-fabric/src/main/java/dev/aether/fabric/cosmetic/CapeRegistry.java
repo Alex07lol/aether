@@ -46,12 +46,15 @@ final class CapeRegistry {
         return "0".equals(session.getToken()) || session.getToken()==null || session.getToken().isEmpty();
     }
 
+    static void publishOffline(String name, String cape, String media) throws Exception {
+        JsonObject request = OfflineCapeKey.request(name, cape);
+        if (media != null) request.addProperty("media", media);
+        if (!post("offline", request.toString()).get("ok").getAsBoolean()) throw new IOException();
+    }
+
     static void publish(Session session, String cape, String media) throws Exception {
-        if (media!=null) cape=mediaId(media);
         if (offline(session)) {
-            JsonObject request=OfflineCapeKey.request(session.getUsername(),cape);
-            if (media!=null) request.addProperty("media",media);
-            if (!post("offline",request.toString()).get("ok").getAsBoolean()) throw new IOException();
+            publishOffline(session.getUsername(), cape, media);
             return;
         }
         String uuid = id(session.getProfile().getId());

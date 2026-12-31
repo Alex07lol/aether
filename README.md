@@ -68,7 +68,7 @@ The historical `oneconfig/` checkout is retained as a separate source tree, not 
 ## Next Milestones
 
 1. Expand implemented renderers for armor, potion, CPS, ping, crosshair, and cosmetic previews.
-2. Replace the Java/Swing launcher with the Rust/Tauri desktop launcher. The Tauri app lives in launcher-tauri/; build Windows installers with scripts/build-launcher.ps1 (or scripts/build-launcher.sh).
+2. Build the Windows Fabric launcher from the separate [launcher repository](https://github.com/Alex07lol/aether-launcher/tree/main/fabric). See [client updates](UPDATES.md) for signing and release setup.
 3. Add reusable HUD presets to the Profiles page (import/export of profiles is done).
 4. Add entity and block-entity culling plus the particle limiter (see
    [docs/PLAYABLE_PLAN.md](docs/PLAYABLE_PLAN.md) for the full gap list).

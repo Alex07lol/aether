@@ -14,6 +14,18 @@ public final class AppearanceTest {
             a.background="/private/local.mov";
             a.radius=4;
             a.accent="112233";
+            Appearance draft=a.copy();
+            draft.palette="Forest";
+            draft.radius=16;
+            draft.accent="ABCDEF";
+            int original=AetherTheme.FOREST.modsAccent;
+            if(a.radius!=4 || !"112233".equals(a.accent) || !a.palette.isEmpty()
+                    || AetherTheme.FOREST.highlight(draft)!=0xffabcdef
+                    || AetherTheme.FOREST.modsAccent!=original) throw new AssertionError("Draft isolation");
+            draft.save(false);
+            Appearance pending=Appearance.read(dir.resolve("theme.properties"),false);
+            if(!"Forest".equals(pending.palette) || pending.radius!=16 || !pending.background.isEmpty()
+                    || Files.exists(dir.resolve("appearance.properties"))) throw new AssertionError("Draft export");
             a.save(false);
             a.save(true);
             Appearance exported=Appearance.read(dir.resolve("theme.properties"),false);

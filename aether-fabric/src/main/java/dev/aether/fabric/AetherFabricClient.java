@@ -36,6 +36,7 @@ public final class AetherFabricClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        dev.aether.fabric.ui.StartupSplash.advance(dev.aether.fabric.ui.StartupSplash.Stage.MODULES);
         // Safe mode (set by the launcher) starts the game with no Aether modules and no saved
         // config touched, so a broken module or layout can be recovered from.
         if (Boolean.getBoolean("aether.safeMode")) {
@@ -194,6 +195,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new TextureQualityModule());
         AbstractModule.registerModule(new EdgeSmoothingModule());
         AbstractModule.registerModule(new UiBlurModule());
+        AbstractModule.registerModule(new WavyCapesModule());
         CapeModule cape = new CapeModule();
         AbstractModule.registerModule(cape);
         cape.enable();

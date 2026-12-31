@@ -13,6 +13,8 @@ public final class CapeModule extends AbstractModule {
             .category(ModuleCategory.COSMETICS)
             .description("Wear a built-in or imported cape")
             .build());
+        addBool("autoShare", "Auto-share equipped cape", true)
+            .description("Publish your equipped cape to other Aether players, including imported images");
         addText("selected", "Selected Cape", "midnight");
     }
 }

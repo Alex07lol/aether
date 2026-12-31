@@ -36,6 +36,7 @@
     "EntityRendererMixin",
     "ItemModelMesherMixin",
     "AbstractClientPlayerMixin",
+    "LayerCapeMixin",
     "ActiveRenderInfoMixin",
     "EntityLivingBaseTickCullMixin",
     "GuiDisconnectedMixin",
