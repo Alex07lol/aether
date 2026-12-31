@@ -991,6 +991,299 @@ fn quantise_uv(value: f32) -> u8 {
     (value.clamp(0.0, MAX_UV) * UV_STEPS).round() as u8
 }
 
+fn tint_code(kind: TintKind) -> u8 {
+    match kind {
+        TintKind::None => 0,
+        TintKind::Grass => 1,
+        TintKind::Foliage => 2,
+        TintKind::DryFoliage => 3,
+        TintKind::Water => 4,
+        TintKind::Birch => 5,
+        TintKind::Spruce => 6,
+        TintKind::LilyPad => 7,
+    }
+}
+
+fn tint_from(code: u8) -> Option<TintKind> {
+    Some(match code {
+        0 => TintKind::None,
+        1 => TintKind::Grass,
+        2 => TintKind::Foliage,
+        3 => TintKind::DryFoliage,
+        4 => TintKind::Water,
+        5 => TintKind::Birch,
+        6 => TintKind::Spruce,
+        7 => TintKind::LilyPad,
+        _ => return None,
+    })
+}
+
+impl ModelSetV774 {
+    pub fn encode(&self) -> Vec<u8> {
+        use mako_assets::cache::{FORMAT_VERSION, Writer};
+        let mut w = Writer::new();
+        w.u32(FORMAT_VERSION);
+        w.count(self.placed.len());
+        for placed in &self.placed {
+            w.bool(placed.reseed);
+            w.count(placed.parts.len());
+            for choice in placed.parts.iter() {
+                w.count(choice.upto.len());
+                for (upto, model) in choice.upto.iter() {
+                    w.i32(*upto);
+                    w.u32(*model);
+                }
+            }
+        }
+        w.count(self.state_to_placed.len());
+        for slot in &self.state_to_placed {
+            w.u32(*slot);
+        }
+        w.count(self.shifted.len());
+        for shifted in &self.shifted {
+            w.bool(*shifted);
+        }
+        w.count(self.quads.len());
+        for quad in &self.quads {
+            for corner in quad.corners {
+                for value in corner {
+                    w.u16(value);
+                }
+            }
+            for uv in quad.uvs {
+                w.u8(uv[0]);
+                w.u8(uv[1]);
+            }
+            w.u16(quad.tile);
+            w.u8(quad.tint_index as u8);
+            w.u8(quad.cull);
+            w.u8(quad.shade);
+            w.u8(quad.normal);
+        }
+        w.count(self.boxes.len());
+        for pair in &self.boxes {
+            for point in pair {
+                for value in point {
+                    w.f32(*value);
+                }
+            }
+        }
+        w.count(self.models.len());
+        for model in &self.models {
+            w.u32(model.start);
+            w.u32(model.len);
+            w.u32(model.box_start);
+            w.u32(model.box_len);
+            w.bool(model.ambient_occlusion);
+            w.u8(model.pass);
+            w.bool(model.occludes);
+            w.bool(model.enclosed);
+            w.bool(model.is_leaves);
+            w.bool(model.shades);
+            w.bool(model.is_liquid);
+            w.bool(model.is_translucent);
+            w.u8(tint_code(model.tint_kind));
+            w.u16(model.particle);
+        }
+        w.count(self.state_to_model.len());
+        for slot in &self.state_to_model {
+            w.u32(*slot);
+        }
+        w.count(self.state_to_water.len());
+        for slot in &self.state_to_water {
+            w.u32(*slot);
+        }
+        w.count(self.lidless.len());
+        for (state, model) in &self.lidless {
+            w.u32(*state);
+            w.u32(*model);
+        }
+        w.count(self.textures.len());
+        for name in &self.textures {
+            w.str(name);
+        }
+        w.count(self.fluids.len());
+        for value in &self.fluids {
+            w.u8(*value);
+        }
+        w.count(self.lights.len());
+        for value in &self.lights {
+            w.u8(*value);
+        }
+        for pair in self.fluid_tiles {
+            w.u16(pair[0]);
+            w.u16(pair[1]);
+        }
+        w.finish()
+    }
+
+    pub fn decode(reader: &mut mako_assets::cache::Reader<'_>) -> Option<Self> {
+        let placed_count = reader.count(5, 1_000_000)?;
+        let mut placed = Vec::with_capacity(placed_count);
+        for _ in 0..placed_count {
+            let reseed = reader.bool()?;
+            let part_count = reader.count(4, 1_000_000)?;
+            let mut parts = Vec::with_capacity(part_count);
+            for _ in 0..part_count {
+                let choice_count = reader.count(8, 1_000_000)?;
+                let mut upto = Vec::with_capacity(choice_count);
+                for _ in 0..choice_count {
+                    upto.push((reader.i32()?, reader.u32()?));
+                }
+                parts.push(Choice {
+                    upto: upto.into_boxed_slice(),
+                });
+            }
+            placed.push(Placed {
+                reseed,
+                parts: parts.into_boxed_slice(),
+            });
+        }
+        let state_count = reader.count(4, 1_000_000)?;
+        let mut state_to_placed = Vec::with_capacity(state_count);
+        for _ in 0..state_count {
+            state_to_placed.push(reader.u32()?);
+        }
+        let shift_count = reader.count(1, 1_000_000)?;
+        let mut shifted = Vec::with_capacity(shift_count);
+        for _ in 0..shift_count {
+            shifted.push(reader.bool()?);
+        }
+        let quad_count = reader.count(38, 10_000_000)?;
+        let mut quads = Vec::with_capacity(quad_count);
+        for _ in 0..quad_count {
+            let mut corners = [[0u16; 3]; 4];
+            for corner in &mut corners {
+                for value in corner {
+                    *value = reader.u16()?;
+                }
+            }
+            let mut uvs = [[0u8; 2]; 4];
+            for uv in &mut uvs {
+                uv[0] = reader.u8()?;
+                uv[1] = reader.u8()?;
+            }
+            quads.push(V774Quad {
+                corners,
+                uvs,
+                tile: reader.u16()?,
+                tint_index: reader.u8()? as i8,
+                cull: reader.u8()?,
+                shade: reader.u8()?,
+                normal: reader.u8()?,
+            });
+        }
+        let box_count = reader.count(24, 1_000_000)?;
+        let mut boxes = Vec::with_capacity(box_count);
+        for _ in 0..box_count {
+            let mut pair = [[0f32; 3]; 2];
+            for point in &mut pair {
+                for value in point {
+                    let parsed = reader.f32()?;
+                    if !parsed.is_finite() {
+                        return None;
+                    }
+                    *value = parsed;
+                }
+            }
+            boxes.push(pair);
+        }
+        let model_count = reader.count(27, 1_000_000)?;
+        let mut models = Vec::with_capacity(model_count);
+        for _ in 0..model_count {
+            let start = reader.u32()?;
+            let len = reader.u32()?;
+            let box_start = reader.u32()?;
+            let box_len = reader.u32()?;
+            if start.checked_add(len)? as usize > quads.len()
+                || box_start.checked_add(box_len)? as usize > boxes.len()
+            {
+                return None;
+            }
+            let model = V774Model {
+                start,
+                len,
+                box_start,
+                box_len,
+                ambient_occlusion: reader.bool()?,
+                pass: reader.u8()?,
+                occludes: reader.bool()?,
+                enclosed: reader.bool()?,
+                is_leaves: reader.bool()?,
+                shades: reader.bool()?,
+                is_liquid: reader.bool()?,
+                is_translucent: reader.bool()?,
+                tint_kind: tint_from(reader.u8()?)?,
+                particle: reader.u16()?,
+            };
+            models.push(model);
+        }
+        let state_model_count = reader.count(4, 1_000_000)?;
+        let mut state_to_model = Vec::with_capacity(state_model_count);
+        for _ in 0..state_model_count {
+            let slot = reader.u32()?;
+            if slot != NO_MODEL && slot as usize >= models.len() {
+                return None;
+            }
+            state_to_model.push(slot);
+        }
+        let state_water_count = reader.count(4, 1_000_000)?;
+        let mut state_to_water = Vec::with_capacity(state_water_count);
+        for _ in 0..state_water_count {
+            let slot = reader.u32()?;
+            if slot != NO_MODEL && slot as usize >= models.len() {
+                return None;
+            }
+            state_to_water.push(slot);
+        }
+        let lidless_count = reader.count(8, 1_000_000)?;
+        let mut lidless = HashMap::with_capacity(lidless_count);
+        for _ in 0..lidless_count {
+            let state = reader.u32()?;
+            let model = reader.u32()?;
+            if model as usize >= models.len() {
+                return None;
+            }
+            lidless.insert(state, model);
+        }
+        let texture_count = reader.count(4, 100_000)?;
+        let mut textures = Vec::with_capacity(texture_count);
+        for _ in 0..texture_count {
+            textures.push(reader.string(1024)?);
+        }
+        let fluid_count = reader.count(1, 1_000_000)?;
+        let mut fluids = Vec::with_capacity(fluid_count);
+        for _ in 0..fluid_count {
+            fluids.push(reader.u8()?);
+        }
+        let light_count = reader.count(1, 1_000_000)?;
+        let mut lights = Vec::with_capacity(light_count);
+        for _ in 0..light_count {
+            lights.push(reader.u8()?);
+        }
+        let mut fluid_tiles = [[0u16; 2]; 2];
+        for pair in &mut fluid_tiles {
+            pair[0] = reader.u16()?;
+            pair[1] = reader.u16()?;
+        }
+        Some(ModelSetV774 {
+            placed,
+            state_to_placed,
+            shifted,
+            quads,
+            boxes,
+            models,
+            state_to_model,
+            state_to_water,
+            lidless,
+            textures,
+            fluids,
+            lights,
+            fluid_tiles,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use mako_assets::{Image, pack_atlas};
@@ -1084,6 +1377,34 @@ mod tests {
             r##"{"parent": "minecraft:block/cube_all", "textures": {"all": "minecraft:block/oak_leaves"}}"##,
         );
         files
+    }
+
+    #[test]
+    fn model_set_round_trips_through_the_binary_format() {
+        use mako_assets::cache::{FORMAT_VERSION, Reader};
+        let reg = BlockRegistry::from_blocks_report(SAMPLE_REPORT).unwrap();
+        let assets = sample_assets();
+        let set = ModelSetV774::build(&reg, &mut |p| assets.get(p).cloned());
+        let bytes = set.encode();
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(reader.u32(), Some(FORMAT_VERSION));
+        let back = ModelSetV774::decode(&mut reader).unwrap();
+        assert!(reader.done());
+        assert_eq!(back.model_count(), set.model_count());
+        assert_eq!(back.quad_count(), set.quad_count());
+        assert_eq!(back.textures(), set.textures());
+        assert_eq!(back.fluid_tiles(true), set.fluid_tiles(true));
+        assert_eq!(back.fluid_tiles(false), set.fluid_tiles(false));
+        for state in 0..reg.state_count() as u32 {
+            let expected = set.model(state).map(|model| set.quads(model));
+            let actual = back.model(state).map(|model| back.quads(model));
+            assert_eq!(actual, expected, "state {state}");
+        }
+        let mut broken = bytes.clone();
+        broken.truncate(broken.len() / 2);
+        let mut reader = Reader::new(&broken);
+        assert_eq!(reader.u32(), Some(FORMAT_VERSION));
+        assert!(ModelSetV774::decode(&mut reader).is_none());
     }
 
     #[test]

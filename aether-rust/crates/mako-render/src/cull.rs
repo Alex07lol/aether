@@ -276,7 +276,9 @@ fn compute_pipeline(
     module: &Deferred<wgpu::ShaderModule>,
     entry: &'static str,
     phase: Option<f64>,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> Deferred<wgpu::ComputePipeline> {
+    let cache = cache.cloned();
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(entry),
         bind_group_layouts: &[Some(layout)],
@@ -293,7 +295,7 @@ fn compute_pipeline(
                 constants: phase.map(|phase| ("phase", phase)).as_slice(),
                 ..Default::default()
             },
-            cache: None,
+            cache: cache.as_ref(),
         })
     })
 }
@@ -320,7 +322,7 @@ fn section_of(eye: Vec3) -> IVec3 {
 }
 
 impl GpuCull {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
         let module = shader_module(device, wgpu::include_wgsl!("cull.wgsl"));
         let uniform = wgpu::BindGroupLayoutEntry {
             binding: 0,
@@ -348,11 +350,11 @@ impl GpuCull {
         });
         let phased = |entry| {
             [0.0, 1.0, 2.0]
-                .map(|phase| compute_pipeline(device, &layout, &module, entry, Some(phase)))
+                .map(|phase| compute_pipeline(device, &layout, &module, entry, Some(phase), cache))
         };
         let kernels = Kernels {
             test: phased("test"),
-            scan_blocks: compute_pipeline(device, &layout, &module, "scan_blocks", None),
+            scan_blocks: compute_pipeline(device, &layout, &module, "scan_blocks", None, cache),
             scan_pages: phased("scan_pages"),
             write: phased("write"),
         };
@@ -384,7 +386,14 @@ impl GpuCull {
             "pair_from_finer",
         ];
         let reduce = std::array::from_fn(|i| {
-            compute_pipeline(device, &reduce_layouts[i], &hiz_module, reducers[i], None)
+            compute_pipeline(
+                device,
+                &reduce_layouts[i],
+                &hiz_module,
+                reducers[i],
+                None,
+                cache,
+            )
         });
         let stat_slots = (0..STAT_SLOTS)
             .map(|_| StatSlot {
@@ -1190,7 +1199,7 @@ mod tests {
         let (device, _queue) =
             pollster::block_on(adapter.request_device(&Default::default())).expect("device");
         let started = std::time::Instant::now();
-        let _cull = GpuCull::new(&device);
+        let _cull = GpuCull::new(&device, None);
         println!(
             "{:?}: cull pipelines in {:?}",
             adapter.get_info().backend,

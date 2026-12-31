@@ -3,6 +3,7 @@
 mod animation;
 mod atlas;
 mod block_models;
+pub mod cache;
 mod font_glyphs;
 mod install;
 mod items;
@@ -97,7 +98,7 @@ fn square_entity_tile(image: Image) -> Image {
     }
 }
 
-const BLOCK_TEXTURE_DIRS: [&str; 2] = [
+pub(crate) const BLOCK_TEXTURE_DIRS: [&str; 2] = [
     "assets/minecraft/textures/blocks/",
     "assets/minecraft/textures/block/",
 ];
@@ -167,7 +168,8 @@ pub struct DecodedBlocks {
 
 pub struct VersionJar {
     archive: zip::ZipArchive<BufReader<std::fs::File>>,
-    packs: Vec<ResourcePack>,
+    pub(crate) packs: Vec<ResourcePack>,
+    pub(crate) hash: [u8; 32],
     cached_names: Option<Vec<String>>,
 }
 
@@ -309,11 +311,13 @@ impl MinecraftDir {
         if !path.is_file() {
             return Err(Error::VersionNotInstalled(id.to_string()));
         }
+        let hash = cache::hash_file(&path)?;
         let file = std::fs::File::open(path)?;
         let archive = zip::ZipArchive::new(BufReader::with_capacity(64 * 1024, file))?;
         Ok(VersionJar {
             archive,
             packs: Vec::new(),
+            hash,
             cached_names: None,
         })
     }

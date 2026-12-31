@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use mako_assets::cache::{self, Reader, Writer};
 use mako_assets::{Blockstate, ModelJsonCache, VersionJar, bake_cached, blockstate_path};
 use mako_world::BlockState;
 use mako_world::blocks::render_tables;
@@ -343,15 +344,198 @@ pub fn install_from_jar(jar: &mut VersionJar) {
         return;
     }
     let started = std::time::Instant::now();
-    let set = ModelSet::build(&mut |path| jar.read(path).ok());
+    let key = jar.cache_key("block-models-189");
+    let (set, loaded) = match cache::load("models", &key, ModelSet::decode) {
+        Some(set) => (set, true),
+        None => {
+            let set = ModelSet::build(&mut |path| jar.read(path).ok());
+            cache::store("models", &key, &set.encode());
+            (set, false)
+        }
+    };
     log::info!(
-        "baked {} block models ({} quads, {} extra textures) in {:?}",
+        "{} {} block models ({} quads, {} extra textures) in {:?}",
+        if loaded { "loaded" } else { "baked" },
         set.model_count(),
         set.quad_count(),
         set.extra_textures().len(),
         started.elapsed()
     );
     install(set);
+}
+
+fn dynamic_code(kind: Dynamic) -> u8 {
+    match kind {
+        Dynamic::Static => 0,
+        Dynamic::Stairs => 1,
+        Dynamic::Fence => 2,
+        Dynamic::Pane => 3,
+        Dynamic::Wall => 4,
+        Dynamic::Gate => 5,
+        Dynamic::Door => 6,
+        Dynamic::Vine => 7,
+        Dynamic::Wire => 8,
+        Dynamic::Tripwire => 9,
+        Dynamic::Stem => 10,
+        Dynamic::Fire => 11,
+        Dynamic::Repeater => 12,
+        Dynamic::Pot => 13,
+    }
+}
+
+fn dynamic_from(code: u8) -> Option<Dynamic> {
+    Some(match code {
+        0 => Dynamic::Static,
+        1 => Dynamic::Stairs,
+        2 => Dynamic::Fence,
+        3 => Dynamic::Pane,
+        4 => Dynamic::Wall,
+        5 => Dynamic::Gate,
+        6 => Dynamic::Door,
+        7 => Dynamic::Vine,
+        8 => Dynamic::Wire,
+        9 => Dynamic::Tripwire,
+        10 => Dynamic::Stem,
+        11 => Dynamic::Fire,
+        12 => Dynamic::Repeater,
+        13 => Dynamic::Pot,
+        _ => return None,
+    })
+}
+
+impl ModelSet {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.u32(cache::FORMAT_VERSION);
+        w.count(self.quads.len());
+        for quad in &self.quads {
+            for corner in quad.corners {
+                for value in corner {
+                    w.u16(value);
+                }
+            }
+            for uv in quad.uvs {
+                w.u8(uv[0]);
+                w.u8(uv[1]);
+            }
+            w.u16(quad.tile);
+            w.u8(quad.tint);
+            w.u8(quad.cull);
+            w.u8(quad.shade);
+            w.u8(quad.normal);
+        }
+        w.count(self.models.len());
+        for model in &self.models {
+            w.u32(model.start);
+            w.u32(model.len);
+            w.bool(model.ambient_occlusion);
+            w.bool(model.translucent);
+            w.u16(model.particle);
+        }
+        w.count(self.slots.len());
+        for slot in &self.slots {
+            w.u32(*slot);
+        }
+        w.count(self.entries.len());
+        for entry in &self.entries {
+            match entry {
+                None => w.u8(0),
+                Some(entry) => {
+                    w.u8(1);
+                    w.u8(dynamic_code(entry.kind));
+                    w.u32(entry.base);
+                }
+            }
+        }
+        w.count(self.textures.len());
+        for name in &self.textures {
+            w.str(name);
+        }
+        w.count(self.first_extra_tile);
+        w.finish()
+    }
+
+    pub fn decode(reader: &mut Reader<'_>) -> Option<Self> {
+        let quad_count = reader.count(38, 10_000_000)?;
+        let mut quads = Vec::with_capacity(quad_count);
+        for _ in 0..quad_count {
+            let mut corners = [[0u16; 3]; 4];
+            for corner in &mut corners {
+                for value in corner {
+                    *value = reader.u16()?;
+                }
+            }
+            let mut uvs = [[0u8; 2]; 4];
+            for uv in &mut uvs {
+                uv[0] = reader.u8()?;
+                uv[1] = reader.u8()?;
+            }
+            quads.push(ModelQuad {
+                corners,
+                uvs,
+                tile: reader.u16()?,
+                tint: reader.u8()?,
+                cull: reader.u8()?,
+                shade: reader.u8()?,
+                normal: reader.u8()?,
+            });
+        }
+        let model_count = reader.count(12, 1_000_000)?;
+        let mut models = Vec::with_capacity(model_count);
+        for _ in 0..model_count {
+            let start = reader.u32()?;
+            let len = reader.u32()?;
+            if start.checked_add(len)? as usize > quads.len() {
+                return None;
+            }
+            models.push(Model {
+                start,
+                len,
+                ambient_occlusion: reader.bool()?,
+                translucent: reader.bool()?,
+                particle: reader.u16()?,
+            });
+        }
+        let slot_count = reader.count(4, 10_000_000)?;
+        let mut slots = Vec::with_capacity(slot_count);
+        for _ in 0..slot_count {
+            let slot = reader.u32()?;
+            if slot != NO_MODEL && slot as usize >= models.len() {
+                return None;
+            }
+            slots.push(slot);
+        }
+        let entry_count = reader.count(1, STATE_COUNT)?;
+        let mut entries = Vec::with_capacity(entry_count);
+        for _ in 0..entry_count {
+            entries.push(match reader.u8()? {
+                0 => None,
+                1 => {
+                    let kind = dynamic_from(reader.u8()?)?;
+                    let base = reader.u32()?;
+                    if base as usize > slot_count {
+                        return None;
+                    }
+                    Some(Entry { kind, base })
+                }
+                _ => return None,
+            });
+        }
+        let texture_count = reader.count(4, 100_000)?;
+        let mut textures = Vec::with_capacity(texture_count);
+        for _ in 0..texture_count {
+            textures.push(reader.string(1024)?);
+        }
+        let first_extra_tile = reader.count(0, 65_535)?;
+        Some(ModelSet {
+            quads,
+            models,
+            slots,
+            entries,
+            textures,
+            first_extra_tile,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -534,6 +718,31 @@ mod tests {
             assert!(atlas.tiles.contains_key(name), "{name}");
         }
         assert!(set.first_extra_tile() + set.extra_textures().len() < MAX_TILES);
+    }
+
+    #[test]
+    fn model_set_round_trips_through_the_binary_format() {
+        let set = build();
+        let bytes = set.encode();
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(reader.u32(), Some(cache::FORMAT_VERSION));
+        let back = ModelSet::decode(&mut reader).unwrap();
+        assert!(reader.done());
+        assert_eq!(back.model_count(), set.model_count());
+        assert_eq!(back.quad_count(), set.quad_count());
+        assert_eq!(back.extra_textures(), set.extra_textures());
+        assert_eq!(back.first_extra_tile(), set.first_extra_tile());
+        let state = BlockState::new(50, 5);
+        assert_eq!(back.model(state, 0), set.model(state, 0));
+        assert_eq!(
+            back.quads(back.model(state, 0).unwrap()),
+            set.quads(set.model(state, 0).unwrap())
+        );
+        let mut broken = bytes.clone();
+        broken.truncate(broken.len() / 2);
+        let mut reader = Reader::new(&broken);
+        assert_eq!(reader.u32(), Some(cache::FORMAT_VERSION));
+        assert!(ModelSet::decode(&mut reader).is_none());
     }
 
     #[test]

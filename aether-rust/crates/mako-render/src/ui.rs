@@ -1470,7 +1470,9 @@ impl UiRenderer {
         uniforms: &FrameUniforms,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ui glyphs"),
             size: wgpu::Extent3d {
@@ -1694,7 +1696,7 @@ impl UiRenderer {
                             })],
                         }),
                         multiview_mask: None,
-                        cache: None,
+                        cache: cache.as_ref(),
                     })
                 };
                 let premultiplied = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;

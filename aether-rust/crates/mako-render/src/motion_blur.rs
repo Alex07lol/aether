@@ -27,6 +27,7 @@ impl MotionBlur {
         format: wgpu::TextureFormat,
         size: (u32, u32),
         source: Option<&wgpu::TextureView>,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let texture = |label| {
             device
@@ -149,7 +150,7 @@ impl MotionBlur {
                 targets: &[Some(format.into()), Some(format.into())],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         Self {
             scene,

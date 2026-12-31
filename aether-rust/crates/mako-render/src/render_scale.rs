@@ -25,6 +25,7 @@ impl ScaledScene {
         format: wgpu::TextureFormat,
         size: (u32, u32),
         depth: wgpu::TextureView,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let color = device
             .create_texture(&wgpu::TextureDescriptor {
@@ -108,7 +109,7 @@ impl ScaledScene {
                 targets: &[Some(format.into())],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         Self {
             color,

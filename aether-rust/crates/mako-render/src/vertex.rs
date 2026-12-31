@@ -38,6 +38,8 @@ pub const MODEL_NO_SHADE: u32 = 6;
 /// Vertex alpha for face vertices, stored in the bits model vertices use for fraction and shade.
 pub const ALPHA_SHIFT: u32 = 19;
 pub const ALPHA_MASK: u32 = 0xFF;
+/// Face vertices from greedy meshing: the shader tiles the texture from world position.
+pub const TILED_SHIFT: u32 = 27;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Pod, Zeroable)]
@@ -106,6 +108,10 @@ impl PackedVertex {
 
     pub const fn is_model(self) -> bool {
         (self.w0 >> FACE_SHIFT) & 7 == FACE_MODEL
+    }
+
+    pub const fn tiled(self) -> bool {
+        (self.w2 >> TILED_SHIFT) & 1 != 0
     }
 
     pub const fn unpack_model(self) -> ModelVertexFields {
@@ -273,6 +279,33 @@ mod tests {
         assert_eq!(v.w1, 7 | (9 << 12) | (2 << 24) | (3 << 28));
         assert_eq!(v.w2, 200 | (33 << 8) | (3 << 16) | (201 << 19));
         assert_eq!(v.local_position(), [1.0 / 16.0, 2.0 / 16.0, 3.0 / 16.0]);
+    }
+
+    #[test]
+    fn tiled_bit_is_free_for_face_vertices() {
+        let f = VertexFields {
+            x: 16,
+            y: 32,
+            z: 48,
+            corner: 2,
+            face: 3,
+            tile: 11,
+            overlay: 7,
+            tint: 5,
+            rotation: 0,
+            sky: 240,
+            block: 0,
+            ao: 4,
+            alpha: 255,
+        };
+        let plain = PackedVertex::pack(f);
+        assert!(!plain.tiled());
+        let mut tiled = plain;
+        tiled.w2 |= 1 << TILED_SHIFT;
+        assert!(tiled.tiled());
+        assert_eq!(tiled.w0, plain.w0);
+        assert_eq!(tiled.w1, plain.w1);
+        assert_eq!(tiled.unpack(), f);
     }
 
     #[test]

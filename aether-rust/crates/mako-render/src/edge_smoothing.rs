@@ -7,7 +7,12 @@ pub(crate) struct EdgeSmoothing {
 }
 
 impl EdgeSmoothing {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Self {
         let color = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("edge smoothing scene"),
@@ -92,7 +97,7 @@ impl EdgeSmoothing {
                 targets: &[Some(format.into())],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         Self {
             scene: color,

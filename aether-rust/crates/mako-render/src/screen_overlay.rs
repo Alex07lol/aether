@@ -275,7 +275,9 @@ impl ScreenOverlay {
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("screen overlay"),
             entries: &[
@@ -347,7 +349,7 @@ impl ScreenOverlay {
                                 })],
                             }),
                             multiview_mask: None,
-                            cache: None,
+                            cache: cache.as_ref(),
                         })
                     };
                 let blend = pipeline(

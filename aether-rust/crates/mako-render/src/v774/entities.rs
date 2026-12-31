@@ -645,7 +645,9 @@ impl EntitiesV774 {
         uniforms: &FrameUniforms,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let sheet = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("v774 entity sheet"),
             size: wgpu::Extent3d {
@@ -802,7 +804,7 @@ impl EntitiesV774 {
                             })],
                         }),
                         multiview_mask: None,
-                        cache: None,
+                        cache: cache.as_ref(),
                     })
                 };
                 let alpha = wgpu::BlendState::ALPHA_BLENDING;
@@ -1160,6 +1162,7 @@ mod tests {
             &uniforms,
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureFormat::Depth32Float,
+            None,
         );
         let rgba = vec![255u8; 64 * 64 * 4];
         assert!(pass.write_texture(&queue, 0, [64, 64], &rgba));

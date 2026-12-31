@@ -559,7 +559,9 @@ impl WorldRenderer {
         color_format: wgpu::TextureFormat,
         device_type: wgpu::DeviceType,
         multi_draw: bool,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let page_vertices = vertex_page_len(device_type, device.limits().max_buffer_size);
         if multi_draw {
             log::info!("chunk draws use one GPU command per pass and vertex page");
@@ -568,7 +570,7 @@ impl WorldRenderer {
         }
         let cull = (multi_draw && crate::cull::supported(device.features())).then(|| {
             log::info!("chunk sections are culled on the GPU (two-phase depth pyramid)");
-            GpuCull::new(device)
+            GpuCull::new(device, cache.as_ref())
         });
         log::info!(
             "chunk vertex pages are {} vertices ({} MiB)",
@@ -756,7 +758,7 @@ impl WorldRenderer {
                             })],
                         }),
                         multiview_mask: None,
-                        cache: None,
+                        cache: cache.as_ref(),
                     })
                 };
                 let back = Some(wgpu::Face::Back);
@@ -1917,6 +1919,7 @@ mod tests {
             wgpu::TextureFormat::Bgra8UnormSrgb,
             adapter.get_info().device_type,
             false,
+            None,
         )
     }
 
@@ -2036,7 +2039,7 @@ mod tests {
     fn gpu_culling_builds_its_shaders_and_tracks_translucent_sections() {
         let mut r = renderer();
         r.multi_draw = true;
-        let mut cull = GpuCull::new(&r.device);
+        let mut cull = GpuCull::new(&r.device, None);
         let depth = r
             .device
             .create_texture(&wgpu::TextureDescriptor {

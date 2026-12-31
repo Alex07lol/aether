@@ -69,6 +69,10 @@ struct VertexOutput {
     @location(5) rel: vec3<f32>,
     @location(6) @interpolate(flat) one_sided: f32,
     @location(7) @interpolate(flat) alpha: f32,
+    @location(8) @interpolate(flat) tiled: f32,
+    @location(9) @interpolate(flat) face: u32,
+    @location(10) @interpolate(flat) tile: u32,
+    @location(11) @interpolate(flat) overlay_tile: u32,
 };
 
 fn corner_uv(face: u32, corner: u32) -> vec2<f32> {
@@ -244,26 +248,82 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.overlay = select(0.0, 1.0, overlay_tile != 0u);
     // Model quads are one-sided like the vanilla block models: the back is culled.
     out.one_sided = select(0.0, 1.0, face == 7u);
+    out.tiled = select(0.0, 1.0, ((w2 >> 27u) & 1u) != 0u && face < 6u);
+    out.face = face;
+    out.tile = tile;
+    out.overlay_tile = overlay_tile;
     return out;
 }
 
-fn surface(uv0: vec2<f32>, uv1: vec2<f32>, tint: vec3<f32>, overlay: f32, shade: vec3<f32>) -> vec4<f32> {
-    let base = textureSample(atlas, atlas_sampler, uv0);
+struct SurfaceUvs {
+    uv0: vec2<f32>,
+    uv1: vec2<f32>,
+    dx0: vec2<f32>,
+    dy0: vec2<f32>,
+    dx1: vec2<f32>,
+    dy1: vec2<f32>,
+};
+
+// Greedy-merged faces repeat one atlas tile per block. The position gives the tile offset,
+// and gradients from the unwrapped position keep mip levels clean across tile edges.
+fn surface_uvs(in: VertexOutput) -> SurfaceUvs {
+    let plain_dx0 = dpdx(in.uv0);
+    let plain_dy0 = dpdy(in.uv0);
+    let plain_dx1 = dpdx(in.uv1);
+    let plain_dy1 = dpdy(in.uv1);
+    let world = in.rel + frame.eye.xyz;
+    var raw: vec2<f32>;
+    switch in.face {
+        case 0u, 1u: {
+            raw = vec2<f32>(world.x, world.z);
+        }
+        case 2u: {
+            raw = vec2<f32>(-world.x, -world.y);
+        }
+        case 3u: {
+            raw = vec2<f32>(world.x, -world.y);
+        }
+        case 4u: {
+            raw = vec2<f32>(-world.z, -world.y);
+        }
+        default: {
+            raw = vec2<f32>(world.z, -world.y);
+        }
+    }
+    let raw_dx = dpdx(raw);
+    let raw_dy = dpdy(raw);
+    let cuv = fract(raw);
+    let r0 = statics.tiles[in.tile];
+    let r1 = statics.tiles[in.overlay_tile];
+    let span0 = r0.zw - r0.xy;
+    let span1 = r1.zw - r1.xy;
+    if in.tiled < 0.5 {
+        return SurfaceUvs(in.uv0, in.uv1, plain_dx0, plain_dy0, plain_dx1, plain_dy1);
+    }
+    return SurfaceUvs(
+        mix(r0.xy, r0.zw, cuv),
+        mix(r1.xy, r1.zw, cuv),
+        span0 * raw_dx,
+        span0 * raw_dy,
+        span1 * raw_dx,
+        span1 * raw_dy,
+    );
+}
+
+fn surface(u: SurfaceUvs, tint: vec3<f32>, overlay: f32, shade: vec3<f32>) -> vec4<f32> {
+    let base = textureSampleGrad(atlas, atlas_sampler, u.uv0, u.dx0, u.dy0);
     // Only grass block sides carry an overlay; skip the second atlas read for every other face.
-    // Derivatives are taken here, in uniform control flow, so the branch can sample with them.
-    let dx = dpdx(uv1);
-    let dy = dpdy(uv1);
     if overlay == 0.0 {
         return vec4<f32>(base.rgb * tint * shade, base.a);
     }
-    let over = textureSampleGrad(atlas, atlas_sampler, uv1, dx, dy);
+    let over = textureSampleGrad(atlas, atlas_sampler, u.uv1, u.dx1, u.dy1);
     let rgb = mix(base.rgb, over.rgb * tint, over.a);
     return vec4<f32>(rgb * shade, base.a);
 }
 
 @fragment
 fn fs_opaque(in: VertexOutput) -> @location(0) vec4<f32> {
-    let c = surface(in.uv0, in.uv1, in.tint, in.overlay, in.shade);
+    let c = surface(surface_uvs(in), in.tint, in.overlay, in.shade);
     return vec4<f32>(apply_fog(c.rgb, in.rel), 1.0);
 }
 
@@ -272,7 +332,7 @@ fn fs_cutout(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(
     if !front && in.one_sided > 0.5 {
         discard;
     }
-    let c = surface(in.uv0, in.uv1, in.tint, in.overlay, in.shade);
+    let c = surface(surface_uvs(in), in.tint, in.overlay, in.shade);
     if c.a < 0.1 {
         discard;
     }
@@ -281,6 +341,6 @@ fn fs_cutout(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(
 
 @fragment
 fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
-    let c = surface(in.uv0, in.uv1, in.tint, in.overlay, in.shade);
+    let c = surface(surface_uvs(in), in.tint, in.overlay, in.shade);
     return vec4<f32>(apply_fog(c.rgb, in.rel), c.a * in.alpha);
 }

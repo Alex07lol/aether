@@ -1,5 +1,6 @@
 mod cpu;
 mod gpu;
+mod render_check;
 mod server;
 mod sim;
 mod terrain;
@@ -165,6 +166,33 @@ fn table(report: &Value) {
 
 const SERVE_USAGE: &str =
     "usage: mako-bench serve [--scene hills|caves] [--view N] [--port P] [--sweep-ticks N]";
+const RENDER_CHECK_USAGE: &str = "usage: mako-bench render-check [--reference FILE] [--save FILE] [--diff FILE] [--size WxH] [--tolerance N]";
+
+fn render_check(args: &[String]) -> Result<()> {
+    let mut settings = render_check::Settings {
+        reference: None,
+        save: None,
+        diff: None,
+        size: (640, 360),
+        tolerance: 0,
+    };
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = || iter.next().context(RENDER_CHECK_USAGE);
+        match arg.as_str() {
+            "--reference" => settings.reference = Some(value()?.into()),
+            "--save" => settings.save = Some(value()?.into()),
+            "--diff" => settings.diff = Some(value()?.into()),
+            "--size" => settings.size = parse_size(value()?)?,
+            "--tolerance" => settings.tolerance = value()?.parse()?,
+            _ => bail!("unknown argument {arg}\n{RENDER_CHECK_USAGE}"),
+        }
+    }
+    if settings.size.0 == 0 || settings.size.1 == 0 {
+        bail!("{RENDER_CHECK_USAGE}");
+    }
+    render_check::run(&settings)
+}
 
 fn serve(args: &[String]) -> Result<()> {
     let mut cfg = server::Config {
@@ -201,6 +229,9 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("serve") {
         return serve(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("render-check") {
+        return render_check(&args[1..]);
     }
     let mut settings = gpu::Settings {
         frames: 3000,

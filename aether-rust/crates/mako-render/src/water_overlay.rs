@@ -48,7 +48,9 @@ impl WaterOverlay {
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("water overlay"),
             size: std::mem::size_of::<OverlayUniform>() as u64,
@@ -132,7 +134,7 @@ impl WaterOverlay {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache.as_ref(),
                 })
             })
         };

@@ -2729,7 +2729,9 @@ impl EntityRenderer {
         uniforms: &FrameUniforms,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let sheet = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("entity sheet"),
             size: wgpu::Extent3d {
@@ -2826,6 +2828,7 @@ impl EntityRenderer {
         });
         let pipelines = {
             let device = device.clone();
+            let cache = cache.clone();
             Deferred::after_first_frame(move || {
                 let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("entities"),
@@ -2884,7 +2887,7 @@ impl EntityRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache.as_ref(),
                 })
                     };
                 let make = |label, cull, compare, depth_write| {
@@ -2981,6 +2984,7 @@ impl EntityRenderer {
         };
         let depth_reset = {
             let device = device.clone();
+            let cache = cache.clone();
             Deferred::after_first_frame(move || {
                 let shader = device.create_shader_module(wgpu::include_wgsl!("depth_reset.wgsl"));
                 let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -3017,7 +3021,7 @@ impl EntityRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache.as_ref(),
                 })
             })
         };

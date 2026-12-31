@@ -223,7 +223,9 @@ impl BoxRenderer {
         uniforms: &FrameUniforms,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let fog = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("boxes fog"),
             contents: bytemuck::bytes_of(&FogUniform::disabled()),
@@ -302,7 +304,7 @@ impl BoxRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache.as_ref(),
                 })
             })
         };

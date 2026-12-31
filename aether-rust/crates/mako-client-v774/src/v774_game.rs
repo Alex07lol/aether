@@ -1589,10 +1589,29 @@ pub fn load_assets_with(
         .with_context(|| format!("Minecraft {VERSION_ID} is not installed"))?
         .with_packs(packs.clone());
     let atlas = jar
-        .block_atlas_with_entities()
+        .cached_block_atlas_with_entities("atlas-12111")
         .context("cannot build the block texture atlas")?;
     let animations = jar.block_animations(&atlas);
-    let models = ModelSetV774::build(&registry, &mut |path| jar.read(path).ok());
+    let report_stamp = std::fs::metadata(&report)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    let models_key = jar.cache_key(&format!(
+        "models-12111:{}:{report_stamp}",
+        registry.state_count()
+    ));
+    let models = match mako_assets::cache::load("models", &models_key, ModelSetV774::decode) {
+        Some(models) => {
+            log::info!("1.21.11 block models loaded from the disk cache");
+            models
+        }
+        None => {
+            let models = ModelSetV774::build(&registry, &mut |path| jar.read(path).ok());
+            mako_assets::cache::store("models", &models_key, &models.encode());
+            models
+        }
+    };
     mako_render::v774::biome_tint::install_from_jar(&mut jar);
     log::info!(
         "1.21.11 assets: {} block states, {} models, {} textures",

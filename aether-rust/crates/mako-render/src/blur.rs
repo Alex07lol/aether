@@ -86,7 +86,12 @@ pub(crate) struct BlurPipelines {
 }
 
 impl BlurPipelines {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, plain: bool) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        plain: bool,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Self {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -149,7 +154,7 @@ impl BlurPipelines {
                     targets: &[Some(format.into())],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache,
             })
         };
         Self {

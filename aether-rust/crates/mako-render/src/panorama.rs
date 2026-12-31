@@ -181,7 +181,9 @@ impl PanoramaRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         color_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("panorama uniform"),
             size: std::mem::size_of::<PanoramaUniform>() as u64,
@@ -241,6 +243,7 @@ impl PanoramaRenderer {
         });
         let pipelines = {
             let device = device.clone();
+            let cache = cache.clone();
             Deferred::now(move || {
                 let shader = device.create_shader_module(wgpu::include_wgsl!("panorama.wgsl"));
                 let cube = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -270,7 +273,7 @@ impl PanoramaRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache.as_ref(),
                 });
                 let overlay_layout =
                     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -301,7 +304,7 @@ impl PanoramaRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache.as_ref(),
                 });
                 Pipelines { cube, overlay }
             })
@@ -318,7 +321,10 @@ impl PanoramaRenderer {
             pipelines,
             blur_pipelines: {
                 let device = device.clone();
-                Deferred::now(move || BlurPipelines::new(&device, color_format, true))
+                let cache = cache.clone();
+                Deferred::now(move || {
+                    BlurPipelines::new(&device, color_format, true, cache.as_ref())
+                })
             },
             blur: None,
         }
@@ -515,7 +521,8 @@ mod tests {
     #[test]
     fn builds_and_accepts_six_faces() {
         let (device, queue) = noop_device();
-        let mut panorama = PanoramaRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+        let mut panorama =
+            PanoramaRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, None);
         let faces = std::array::from_fn(|_| face(2, 2));
         assert!(panorama.set_textures(&faces));
         let mut bad = faces.clone();
@@ -529,7 +536,8 @@ mod tests {
     #[test]
     fn draws_two_frames_into_a_target() {
         let (device, queue) = noop_device();
-        let mut panorama = PanoramaRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+        let mut panorama =
+            PanoramaRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, None);
         assert!(panorama.set_textures(&std::array::from_fn(|_| face(2, 2))));
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("panorama test target"),

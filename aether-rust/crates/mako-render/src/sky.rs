@@ -459,7 +459,9 @@ impl SkyRenderer {
         uniforms: &FrameUniforms,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let uniform = uniforms.buffer().clone();
         let vertices = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sky vertices"),
@@ -646,7 +648,7 @@ impl SkyRenderer {
                             })],
                         }),
                         multiview_mask: None,
-                        cache: None,
+                        cache: cache.as_ref(),
                     })
                 };
                 let additive = wgpu::BlendState {

@@ -267,6 +267,36 @@ impl ResourcePack {
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.files.names.iter().map(String::as_str)
     }
+
+    /// A digest of what this pack can change: its name, files and, for folder packs, their
+    /// sizes and times.
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(self.name.as_bytes());
+        hash.update([0]);
+        hash.update(self.files.size.to_le_bytes());
+        let mut names: Vec<&str> = self.files.names.iter().map(String::as_str).collect();
+        names.sort_unstable();
+        for name in names {
+            hash.update(name.as_bytes());
+            hash.update([0]);
+            if let Source::Folder(root) = &self.files.source
+                && let Ok(meta) = std::fs::metadata(root.join(name))
+            {
+                hash.update(meta.len().to_le_bytes());
+                if let Ok(modified) = meta.modified()
+                    && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+                {
+                    hash.update(since.as_nanos().to_le_bytes());
+                }
+            }
+        }
+        let digest = hash.finalize();
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&digest);
+        out
+    }
 }
 
 impl PackFiles {

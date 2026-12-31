@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
@@ -34,6 +35,7 @@ use crate::outline::{OutlineRenderer, OutlineStyle};
 use crate::pacing::{InFlight, PresentPacer, frames_in_flight};
 use crate::panorama::{self, PanoramaRenderer};
 use crate::particles::{ParticleBatch, ParticleRenderer};
+use crate::pipeline_cache;
 use crate::queue_gate::{Gate, GatedQueue, SPIN, Writes};
 use crate::render_scale::{self, ScaledScene};
 
@@ -227,6 +229,8 @@ pub struct Renderer {
     low_latency: bool,
     latency: Arc<AtomicBool>,
     fullscreen: bool,
+    pipeline_cache: Option<wgpu::PipelineCache>,
+    pipeline_cache_path: Option<PathBuf>,
     last_fog: Option<FogUniform>,
     hit_colour: ([f32; 3], f32),
     frame_uniforms: FrameUniforms,
@@ -243,6 +247,9 @@ pub struct Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
+        if let (Some(cache), Some(path)) = (&self.pipeline_cache, &self.pipeline_cache_path) {
+            pipeline_cache::save(cache, path);
+        }
         self.worker = None;
         crate::deferred::renderer_closed();
     }
@@ -651,6 +658,7 @@ fn timing_features() -> wgpu::Features {
 async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), RenderError> {
     let optional = (wgpu::Features::INDIRECT_FIRST_INSTANCE
         | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
+        | wgpu::Features::PIPELINE_CACHE
         | timing_features())
         & adapter.features();
     let (device, queue) = adapter
@@ -698,6 +706,7 @@ struct Gpu {
     queue: wgpu::Queue,
     adapter_info: wgpu::AdapterInfo,
     multi_draw: bool,
+    pipeline_cache: Option<(wgpu::PipelineCache, PathBuf)>,
 }
 
 fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
@@ -727,11 +736,14 @@ async fn find_gpu(
         .await?;
     let adapter_time = begun.elapsed();
     let (device, queue) = open_device(&adapter).await?;
+    let adapter_info = adapter.get_info();
+    let pipeline_cache = pipeline_cache::open(&device, &adapter_info);
     let gpu = Gpu {
         device,
         queue,
-        adapter_info: adapter.get_info(),
+        adapter_info,
         multi_draw: multi_draw_supported(&adapter),
+        pipeline_cache,
     };
     Ok(FoundGpu {
         adapter,
@@ -958,6 +970,7 @@ impl Renderer {
             queue,
             adapter_info,
             multi_draw: multi_draw_supported(&adapter),
+            pipeline_cache: None,
         };
         Ok(Self::build(None, gpu, config, atlas, size, None))
     }
@@ -975,7 +988,9 @@ impl Renderer {
             queue,
             adapter_info,
             multi_draw,
+            pipeline_cache,
         } = gpu;
+        let cache = pipeline_cache.as_ref().map(|(cache, _)| cache);
         crate::deferred::renderer_opened(adapter_info.backend);
         let gpu_timer = GpuTimer::new(&device, queue.get_timestamp_period());
         let gate = Arc::new(Gate::default());
@@ -1011,25 +1026,52 @@ impl Renderer {
                     format,
                     device_type,
                     multi_draw,
+                    cache,
                 );
                 world.set_occlusion_refresh(OCCLUSION_REFRESH);
                 world
             });
-            let ui_renderer = scope
-                .spawn(|| UiRenderer::new(&device, &queue, &frame_uniforms, format, DEPTH_FORMAT));
-            let box_renderer =
-                scope.spawn(|| BoxRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT));
-            let entity_renderer =
-                scope.spawn(|| EntityRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT));
-            let entities_v774_renderer = scope.spawn(|| {
-                crate::v774::EntitiesV774::new(&device, &frame_uniforms, format, DEPTH_FORMAT)
+            let ui_renderer = scope.spawn(|| {
+                UiRenderer::new(
+                    &device,
+                    &queue,
+                    &frame_uniforms,
+                    format,
+                    DEPTH_FORMAT,
+                    cache,
+                )
             });
-            let outline = scope
-                .spawn(|| OutlineRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT));
-            let sky = scope
-                .spawn(|| SkyRenderer::new(&device, &queue, &frame_uniforms, format, DEPTH_FORMAT));
-            let water_overlay = scope.spawn(|| WaterOverlay::new(&device, format, DEPTH_FORMAT));
-            let screen_overlay = scope.spawn(|| ScreenOverlay::new(&device, format, DEPTH_FORMAT));
+            let box_renderer = scope
+                .spawn(|| BoxRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT, cache));
+            let entity_renderer = scope.spawn(|| {
+                EntityRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT, cache)
+            });
+            let entities_v774_renderer = scope.spawn(|| {
+                crate::v774::EntitiesV774::new(
+                    &device,
+                    &frame_uniforms,
+                    format,
+                    DEPTH_FORMAT,
+                    cache,
+                )
+            });
+            let outline = scope.spawn(|| {
+                OutlineRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT, cache)
+            });
+            let sky = scope.spawn(|| {
+                SkyRenderer::new(
+                    &device,
+                    &queue,
+                    &frame_uniforms,
+                    format,
+                    DEPTH_FORMAT,
+                    cache,
+                )
+            });
+            let water_overlay =
+                scope.spawn(|| WaterOverlay::new(&device, format, DEPTH_FORMAT, cache));
+            let screen_overlay =
+                scope.spawn(|| ScreenOverlay::new(&device, format, DEPTH_FORMAT, cache));
             let cracks = scope.spawn(|| {
                 CrackRenderer::new(
                     &device,
@@ -1038,21 +1080,37 @@ impl Renderer {
                     atlas,
                     format,
                     DEPTH_FORMAT,
+                    cache,
                 )
             });
             let weather_renderer =
-                scope.spawn(|| WeatherRenderer::new(&device, &queue, format, DEPTH_FORMAT));
+                scope.spawn(|| WeatherRenderer::new(&device, &queue, format, DEPTH_FORMAT, cache));
             let clouds = scope.spawn(|| {
-                CloudRenderer::new(&device, &queue, &frame_uniforms, format, DEPTH_FORMAT)
+                CloudRenderer::new(
+                    &device,
+                    &queue,
+                    &frame_uniforms,
+                    format,
+                    DEPTH_FORMAT,
+                    cache,
+                )
             });
             let shadow_renderer = scope.spawn(|| {
-                ShadowRenderer::new(&device, &queue, &frame_uniforms, format, DEPTH_FORMAT)
+                ShadowRenderer::new(
+                    &device,
+                    &queue,
+                    &frame_uniforms,
+                    format,
+                    DEPTH_FORMAT,
+                    cache,
+                )
             });
-            let particles = scope
-                .spawn(|| ParticleRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT));
-            let tiles =
-                scope.spawn(|| TileRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT));
-            let panorama = scope.spawn(|| PanoramaRenderer::new(&device, &queue, format));
+            let particles = scope.spawn(|| {
+                ParticleRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT, cache)
+            });
+            let tiles = scope
+                .spawn(|| TileRenderer::new(&device, &frame_uniforms, format, DEPTH_FORMAT, cache));
+            let panorama = scope.spawn(|| PanoramaRenderer::new(&device, &queue, format, cache));
             (
                 joined(world),
                 joined(ui_renderer),
@@ -1079,12 +1137,18 @@ impl Renderer {
         particles.set_items(&device, &entity_renderer.sheet_view());
         let blur_pipelines = {
             let device = device.clone();
-            Deferred::after_first_frame(move || BlurPipelines::new(&device, format, false))
+            let cache = cache.cloned();
+            Deferred::after_first_frame(move || {
+                BlurPipelines::new(&device, format, false, cache.as_ref())
+            })
         };
-        let mut lod = LodRenderer::new(config.format, DEPTH_FORMAT, multi_draw);
+        let mut lod = LodRenderer::new(config.format, DEPTH_FORMAT, multi_draw, cache.cloned());
         lod.set_palette(Some(Arc::new(LodPalette::from_atlas(atlas))));
         let depth_view = create_depth_view(&device, config.width, config.height);
         world.set_depth(&depth_view, config.width, config.height);
+        if let Some((cache, path)) = &pipeline_cache {
+            pipeline_cache::save(cache, path);
+        }
         log::info!("renderer ready, format {:?}", config.format);
         Self {
             surface,
@@ -1178,6 +1242,8 @@ impl Renderer {
             low_latency: false,
             latency: Arc::new(AtomicBool::new(false)),
             fullscreen: false,
+            pipeline_cache: pipeline_cache.as_ref().map(|(cache, _)| cache.clone()),
+            pipeline_cache_path: pipeline_cache.map(|(_, path)| path),
         }
     }
 
@@ -1414,6 +1480,7 @@ impl Renderer {
             atlas,
             self.config.format,
             DEPTH_FORMAT,
+            self.pipeline_cache.as_ref(),
         );
         Ok(())
     }
@@ -2043,6 +2110,7 @@ impl Renderer {
                 self.config.format,
                 size,
                 depth,
+                self.pipeline_cache.as_ref(),
             ));
         }
         let (width, height) = self.scene_size();
@@ -2113,6 +2181,7 @@ impl Renderer {
                         self.config.format,
                         size,
                         source,
+                        self.pipeline_cache.as_ref(),
                     ));
                 }
             }
@@ -2130,7 +2199,12 @@ impl Renderer {
                 .as_ref()
                 .is_none_or(|edge| edge.size() != size)
             {
-                self.edge_post = Some(EdgeSmoothing::new(&self.device, self.config.format, size));
+                self.edge_post = Some(EdgeSmoothing::new(
+                    &self.device,
+                    self.config.format,
+                    size,
+                    self.pipeline_cache.as_ref(),
+                ));
             }
         } else {
             self.edge_post = None;

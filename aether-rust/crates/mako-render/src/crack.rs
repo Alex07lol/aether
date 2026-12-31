@@ -278,7 +278,9 @@ impl CrackRenderer {
         atlas: &BlockAtlas,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Option<Self> {
+        let cache = cache.cloned();
         let Some((size, rgba)) = stage_layers(atlas) else {
             log::warn!("destroy stage textures are missing, block cracks are not drawn");
             return None;
@@ -431,7 +433,7 @@ impl CrackRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache.as_ref(),
                 })
             })
         };

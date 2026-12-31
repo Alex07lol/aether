@@ -648,6 +648,7 @@ mod tests {
             wgpu::TextureFormat::Bgra8UnormSrgb,
             adapter.get_info().device_type,
             false,
+            None,
         )
     }
 

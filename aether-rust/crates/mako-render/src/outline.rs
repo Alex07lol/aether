@@ -56,6 +56,7 @@ impl OutlineRenderer {
         uniforms: &FrameUniforms,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("outline"),
@@ -84,6 +85,7 @@ impl OutlineRenderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
+        let cache = cache.cloned();
         let pipelines = {
             let device = device.clone();
             Deferred::after_first_frame(move || {
@@ -95,6 +97,7 @@ impl OutlineRenderer {
                     ("vs_main", "fs_main"),
                     color_format,
                     depth_format,
+                    cache.as_ref(),
                 );
                 let faces = Self::pipeline(
                     &device,
@@ -103,6 +106,7 @@ impl OutlineRenderer {
                     ("vs_face", "fs_fill"),
                     color_format,
                     depth_format,
+                    cache.as_ref(),
                 );
                 Pipelines { edges, faces }
             })
@@ -122,6 +126,7 @@ impl OutlineRenderer {
         (vertex, fragment): (&str, &str),
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("outline"),
@@ -152,7 +157,7 @@ impl OutlineRenderer {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         })
     }
 

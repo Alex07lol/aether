@@ -892,8 +892,7 @@ impl ClientAssets {
                 }
             };
             crate::startup::mark("assets: block models read");
-            let decoded = jar.decode_block_textures()?;
-            let atlas = jar.block_atlas_from(&decoded)?;
+            let (decoded, atlas) = jar.cached_block_atlas("atlas-189")?;
             (Some(decoded), atlas, colormaps)
         };
         crate::startup::mark("assets: block atlas packed");
@@ -1462,7 +1461,7 @@ pub fn load_atlas(checker: bool) -> BlockAtlas {
     let loaded = version(Vec::new()).and_then(|mut jar| {
         mako_render::block_models::install_from_jar(&mut jar);
         mako_render::biome_colors::install_from_jar(&mut jar);
-        jar.block_atlas()
+        jar.cached_block_atlas("atlas-189").map(|(_, atlas)| atlas)
     });
     match loaded {
         Ok(atlas) => atlas,

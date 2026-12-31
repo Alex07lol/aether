@@ -180,7 +180,9 @@ impl ShadowRenderer {
         uniforms: &FrameUniforms,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let uniform = uniforms.buffer().clone();
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("entity shadow"),
@@ -265,7 +267,7 @@ impl ShadowRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache.as_ref(),
                 })
             })
         };

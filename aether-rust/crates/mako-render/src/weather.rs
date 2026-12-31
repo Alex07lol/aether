@@ -321,7 +321,9 @@ impl WeatherRenderer {
         queue: &GatedQueue,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("weather uniform"),
             size: std::mem::size_of::<WeatherUniform>() as u64,
@@ -420,7 +422,7 @@ impl WeatherRenderer {
                             })],
                         }),
                         multiview_mask: None,
-                        cache: None,
+                        cache: cache.as_ref(),
                     })
                 };
                 let additive = wgpu::BlendState {

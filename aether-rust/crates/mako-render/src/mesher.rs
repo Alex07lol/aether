@@ -1,6 +1,6 @@
 use mako_world::blocks::{RenderKind, RenderTables, StateRender, render_tables, tint};
 use mako_world::flow;
-use mako_world::light::{MAX_LIGHT, light_tables};
+use mako_world::light::{LightData, MAX_LIGHT, light_tables};
 use mako_world::model_state;
 use mako_world::{BlockState, ColumnPos, SECTION_SIZE, Section, SectionPos, World};
 use rayon::prelude::*;
@@ -8,7 +8,10 @@ use rayon::prelude::*;
 use crate::biome_colors::{self, BiomeColors, ColumnNoise, Kind};
 use crate::block_models::{self, Model, ModelSet};
 use crate::occlusion::Connectivity;
-use crate::vertex::{FACE_CROSS, MODEL_BIAS, ModelVertexFields, PackedVertex, VertexFields};
+use crate::vertex::{
+    FACE_CROSS, FACE_SHIFT, MODEL_BIAS, ModelVertexFields, POS_MASK, POS_SCALE, PackedVertex,
+    TILED_SHIFT, VertexFields, Y_SHIFT, Z_SHIFT,
+};
 use crate::visibility::PASS_SLOT_ORDER;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +113,32 @@ const FLAG_NEIGHBOUR_LIGHT: u32 = 2;
 const FLAG_LEAVES: u32 = 4;
 const FLAG_ROTATE_TOP: u32 = 8;
 const GROUP_SHIFT: u32 = 4;
+const BIT_OCCLUDES: u8 = 1;
+const BIT_NEIGHBOUR_LIGHT: u8 = 2;
+const BIT_LEAVES: u8 = 4;
+const BIT_ROTATE_TOP: u8 = 8;
+
+/// Compact copy of the hot neighbour flags: the 256 KiB flag table misses cache in the face loop.
+fn state_bits() -> &'static [u8] {
+    static BITS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    BITS.get_or_init(|| {
+        let tables = render_tables();
+        let light = light_tables();
+        (0..=u16::MAX)
+            .map(|id| {
+                let state = BlockState(id);
+                let info = tables.state(state);
+                let neighbour_light = !info.occludes && light.opacity(state) >= MAX_LIGHT;
+                let leaves = matches!(state.id(), 18 | 161);
+                let rotate_top = matches!(state.id(), 2 | 3 | 12);
+                (u8::from(info.occludes) * BIT_OCCLUDES)
+                    | (u8::from(neighbour_light) * BIT_NEIGHBOUR_LIGHT)
+                    | (u8::from(leaves) * BIT_LEAVES)
+                    | (u8::from(rotate_top) * BIT_ROTATE_TOP)
+            })
+            .collect()
+    })
+}
 
 fn neighbour_flags() -> &'static [u32] {
     static FLAGS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
@@ -145,7 +174,7 @@ pub(crate) fn variant_rotation(x: i32, y: i32, z: i32) -> u32 {
     ((position_random(x, y, z) >> 16) as i32).unsigned_abs() % 4
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct VertexLight {
     sky: u32,
     block: u32,
@@ -169,25 +198,29 @@ fn max_light(a: u8, b: u8) -> u8 {
 struct Cells<'a> {
     padded: &'a [BlockState; PAD_VOLUME],
     light: &'a [u8; PAD_VOLUME],
-    flags: &'a [u32],
+    bits: &'a [u8],
 }
 
 impl Cells<'_> {
     /// A cell's light and whether it shades the corners beside it. Leaves do, Fancy or Fast
     /// (real 1.8.9 frames with smooth lighting max, run 51073332905).
+    #[inline]
     fn cell(&self, i: usize) -> (u8, bool) {
-        let flags = self.flags[usize::from(self.padded[i].0)];
-        let own = self.light[i];
-        let shades = flags & (FLAG_OCCLUDES | FLAG_LEAVES) != 0;
-        if flags & FLAG_NEIGHBOUR_LIGHT == 0 {
-            return (own, shades);
+        let bits = self.bits[usize::from(self.padded[i].0)];
+        let shades = bits & (BIT_OCCLUDES | BIT_LEAVES) != 0;
+        if bits & BIT_NEIGHBOUR_LIGHT == 0 {
+            return (self.light[i], shades);
         }
-        let light = FACE_OFFSETS.iter().fold(own, |best, offset| {
+        (self.neighbour_light(i), shades)
+    }
+
+    fn neighbour_light(&self, i: usize) -> u8 {
+        let own = self.light[i];
+        FACE_OFFSETS.iter().fold(own, |best, offset| {
             self.light
                 .get(i.wrapping_add_signed(*offset))
                 .map_or(best, |l| max_light(best, *l))
-        });
-        (light, shades)
+        })
     }
 
     fn cell_light(&self, i: usize) -> u8 {
@@ -213,7 +246,12 @@ impl Cells<'_> {
         if !any_solid && light.iter().flatten().all(|&l| l == center) {
             return [VertexLight::flat(center); 4];
         }
-        FACE_CORNER_SLOTS[face].map(|[a, b]| {
+        let mut out = [VertexLight {
+            sky: 0,
+            block: 0,
+            ao: 0,
+        }; 4];
+        for (corner, &[a, b]) in FACE_CORNER_SLOTS[face].iter().enumerate() {
             let solid1 = solid[a][1];
             let solid2 = solid[1][b];
             let (corner_light, corner_solid) = if solid1 && solid2 {
@@ -236,12 +274,13 @@ impl Cells<'_> {
             } else {
                 0
             };
-            VertexLight {
+            out[corner] = VertexLight {
                 sky: sky * 4,
                 block: block * 4,
                 ao,
-            }
-        })
+            };
+        }
+        out
     }
 }
 
@@ -677,15 +716,54 @@ fn load_padded(
         return;
     };
     let blocks = section.blocks();
+    let sky_light = section.sky_light();
+    let block_light = section.block_light();
     for y in 0..SECTION_SIZE {
         for z in 0..SECTION_SIZE {
             let src = Section::index(0, y, z);
             let dst = pad_index(0, y, z);
             padded[dst..dst + SECTION_SIZE].copy_from_slice(&blocks[src..src + SECTION_SIZE]);
-            let sky = section.sky_light().row(src);
-            let block = section.block_light().row(src);
-            for x in 0..SECTION_SIZE {
-                light[dst + x] = sky[x] << 4 | block[x];
+            let out = &mut light[dst..dst + SECTION_SIZE];
+            match (sky_light, block_light) {
+                (LightData::Uniform(sky), LightData::Uniform(block)) => {
+                    out.fill((sky << 4) | block);
+                }
+                (LightData::Packed(sky), LightData::Uniform(block)) => {
+                    let base = src >> 1;
+                    for (pair, byte) in out
+                        .as_chunks_mut::<2>()
+                        .0
+                        .iter_mut()
+                        .zip(&sky[base..base + 8])
+                    {
+                        pair[0] = ((byte & 15) << 4) | block;
+                        pair[1] = ((byte >> 4) << 4) | block;
+                    }
+                }
+                (LightData::Uniform(sky), LightData::Packed(block)) => {
+                    let base = src >> 1;
+                    for (pair, byte) in out
+                        .as_chunks_mut::<2>()
+                        .0
+                        .iter_mut()
+                        .zip(&block[base..base + 8])
+                    {
+                        pair[0] = (sky << 4) | (byte & 15);
+                        pair[1] = (sky << 4) | (byte >> 4);
+                    }
+                }
+                (LightData::Packed(sky), LightData::Packed(block)) => {
+                    let base = src >> 1;
+                    for (pair, (s, b)) in out
+                        .as_chunks_mut::<2>()
+                        .0
+                        .iter_mut()
+                        .zip(sky[base..base + 8].iter().zip(&block[base..base + 8]))
+                    {
+                        pair[0] = ((s & 15) << 4) | (b & 15);
+                        pair[1] = ((s >> 4) << 4) | (b >> 4);
+                    }
+                }
             }
         }
     }
@@ -720,15 +798,41 @@ fn load_padded(
     }
 }
 
+const GREEDY_PLANES: usize = SECTION_SIZE + 1;
+const GREEDY_GRID_LEN: usize = 6 * GREEDY_PLANES * SECTION_SIZE * SECTION_SIZE;
+const GREEDY_ROWS: usize = 6 * GREEDY_PLANES * SECTION_SIZE;
+const GREEDY_PLANE_COUNT: usize = 6 * GREEDY_PLANES;
+/// Normal axis, then the two axes of the face grid.
+const GREEDY_NORMAL: [usize; 6] = [1, 1, 2, 2, 0, 0];
+const GREEDY_T1: [usize; 6] = [0, 0, 0, 0, 1, 1];
+const GREEDY_T2: [usize; 6] = [2, 2, 1, 1, 2, 2];
+
+/// Faces merge only when every corner keeps the same tile, tint, light and AO.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GreedyKey {
+    pass_slot: u8,
+    tile: u16,
+    overlay: u16,
+    tint: u8,
+    alpha: u8,
+    lights: [VertexLight; 4],
+}
+
 pub struct Mesher {
     padded: Box<[BlockState; PAD_VOLUME]>,
     light: Box<[u8; PAD_VOLUME]>,
     lists: [[Vec<PackedVertex>; FACE_SLOTS]; 3],
+    greedy_keys: Vec<GreedyKey>,
+    greedy_grid: Vec<u32>,
+    greedy_rows: Vec<u16>,
+    greedy_planes: Vec<u16>,
     tables: &'static RenderTables,
     flags: &'static [u32],
+    bits: &'static [u8],
     flood_stack: Vec<u16>,
     tinter: Tinter,
     settings: TerrainSettings,
+    greedy: bool,
     models: Option<&'static ModelSet>,
     pots: Vec<(u16, u8)>,
 }
@@ -749,14 +853,26 @@ impl Mesher {
             padded: Box::new([BlockState::AIR; PAD_VOLUME]),
             light: Box::new([0; PAD_VOLUME]),
             lists: Default::default(),
+            greedy_keys: Vec::new(),
+            greedy_grid: vec![0; GREEDY_GRID_LEN],
+            greedy_rows: vec![0; GREEDY_ROWS],
+            greedy_planes: vec![0; GREEDY_PLANE_COUNT],
             tables: render_tables(),
             flags: neighbour_flags(),
+            bits: state_bits(),
             flood_stack: Vec::new(),
             tinter: Tinter::new(),
             models: None,
             pots: Vec::new(),
             settings,
+            greedy: true,
         }
+    }
+
+    /// Turn greedy merging off to draw every face with corner UVs (the old path).
+    pub fn with_greedy(mut self, greedy: bool) -> Self {
+        self.greedy = greedy;
+        self
     }
 
     pub fn with_biome_colors(mut self, colors: &'static BiomeColors) -> Self {
@@ -800,7 +916,7 @@ impl Mesher {
     }
 
     fn connectivity(&mut self) -> Connectivity {
-        let flags = self.flags;
+        let bits = self.bits;
         let fancy = self.settings.fancy;
         let mut rows = [0u16; 256];
         let mut open_cells = 0;
@@ -809,8 +925,8 @@ impl Mesher {
                 let base = pad_index(0, y, z);
                 let mut row = 0u16;
                 for (x, state) in self.padded[base..base + SECTION_SIZE].iter().enumerate() {
-                    let f = flags[usize::from(state.0)];
-                    let occludes = f & FLAG_OCCLUDES != 0 || (!fancy && f & FLAG_LEAVES != 0);
+                    let f = bits[usize::from(state.0)];
+                    let occludes = f & BIT_OCCLUDES != 0 || (!fancy && f & BIT_LEAVES != 0);
                     if state.0 < 16 || !occludes {
                         row |= 1 << x;
                     }
@@ -829,15 +945,23 @@ impl Mesher {
     fn build(&mut self, section: SectionPos) {
         let tables = self.tables;
         let flags = self.flags;
+        let bits = self.bits;
         let settings = self.settings;
         let cells = Cells {
             padded: &self.padded,
             light: &self.light,
-            flags,
+            bits,
         };
         let padded = cells.padded;
         let models = self.models.or_else(block_models::installed);
         let lists = &mut self.lists;
+        let greedy_keys = &mut self.greedy_keys;
+        let greedy_grid = &mut self.greedy_grid;
+        let greedy_rows = &mut self.greedy_rows;
+        let greedy_planes = &mut self.greedy_planes;
+        greedy_keys.clear();
+        greedy_rows.fill(0);
+        greedy_planes.fill(0);
         let pots = &self.pots;
         let tinter = &mut self.tinter;
         for y in 0..SECTION_SIZE {
@@ -873,7 +997,7 @@ impl Mesher {
                                 };
                                 let ctx = ModelContext {
                                     cells: &cells,
-                                    flags,
+                                    bits,
                                     fancy: settings.fancy,
                                     // Light sources take the flat light path in vanilla.
                                     smooth: if light_tables().emission(state) == 0 {
@@ -896,8 +1020,8 @@ impl Mesher {
                         }
                         continue;
                     }
-                    let state_flags = flags[usize::from(state.0)];
-                    let fast_leaves = !settings.fancy && state_flags & FLAG_LEAVES != 0;
+                    let state_bits = bits[usize::from(state.0)];
+                    let fast_leaves = !settings.fancy && state_bits & BIT_LEAVES != 0;
                     let pass = match info.kind {
                         RenderKind::Solid => PASS_OPAQUE,
                         RenderKind::Cutout if fast_leaves => PASS_OPAQUE,
@@ -935,7 +1059,7 @@ impl Mesher {
                         continue;
                     }
                     let top_rotation =
-                        if settings.alternate_blocks && state_flags & FLAG_ROTATE_TOP != 0 {
+                        if settings.alternate_blocks && state_bits & BIT_ROTATE_TOP != 0 {
                             let wx = section.x * SECTION_SIZE as i32 + x as i32;
                             let wy = section.y * SECTION_SIZE as i32 + y as i32;
                             let wz = section.z * SECTION_SIZE as i32 + z as i32;
@@ -960,11 +1084,13 @@ impl Mesher {
                         let neighbour = padded[n];
                         let mut shared_leaf_face = false;
                         if neighbour.0 >= 16 {
-                            let nf = flags[usize::from(neighbour.0)];
-                            let neighbour_occludes = nf & FLAG_OCCLUDES != 0
-                                || (!settings.fancy && nf & FLAG_LEAVES != 0);
+                            let nb = bits[usize::from(neighbour.0)];
+                            let neighbour_occludes =
+                                nb & BIT_OCCLUDES != 0 || (!settings.fancy && nb & BIT_LEAVES != 0);
                             if (neighbour_occludes && !(face == 0 && liquid_top_visible))
-                                || (info.group != 0 && u32::from(info.group) == nf >> GROUP_SHIFT)
+                                || (info.group != 0
+                                    && u32::from(info.group)
+                                        == flags[usize::from(neighbour.0)] >> GROUP_SHIFT)
                             {
                                 continue;
                             }
@@ -972,7 +1098,7 @@ impl Mesher {
                             // would draw one on the same plane. The cutout pass draws both sides,
                             // so the two copies fight over depth and flicker as the camera moves.
                             // Draw the shared face once (from the lower block) and always draw it.
-                            if state_flags & FLAG_LEAVES != 0 && nf & FLAG_LEAVES != 0 {
+                            if state_bits & BIT_LEAVES != 0 && nb & BIT_LEAVES != 0 {
                                 if !POSITIVE_FACES[face] {
                                     continue;
                                 }
@@ -1018,20 +1144,44 @@ impl Mesher {
                                 face_info.tint[face] = info.tint[0];
                             }
                         }
-                        emit_face(
-                            &mut lists[slot],
-                            &face_info,
-                            face,
-                            origin,
-                            &tops,
-                            &lights,
-                            (rotation, tint),
-                            alpha,
-                        );
+                        if info.liquid || rotation != 0 || !self.greedy {
+                            emit_face(
+                                &mut lists[slot],
+                                &face_info,
+                                face,
+                                origin,
+                                &tops,
+                                &lights,
+                                (rotation, tint),
+                                alpha,
+                            );
+                        } else {
+                            let face_plane = face * GREEDY_PLANES;
+                            let normal = GREEDY_NORMAL[face];
+                            let t1 = GREEDY_T1[face];
+                            let t2 = GREEDY_T2[face];
+                            let plane = origin[normal] as usize + usize::from(POSITIVE_FACES[face]);
+                            let a = origin[t1] as usize;
+                            let b = origin[t2] as usize;
+                            let pi = face_plane + plane;
+                            let row = pi * SECTION_SIZE + b;
+                            greedy_grid[row * SECTION_SIZE + a] = greedy_keys.len() as u32 + 1;
+                            greedy_rows[row] |= 1 << a;
+                            greedy_planes[pi] |= 1 << b;
+                            greedy_keys.push(GreedyKey {
+                                pass_slot: (pass as u8) << 3 | slot as u8,
+                                tile: face_info.tex[face],
+                                overlay: face_info.overlay[face],
+                                tint: tint as u8,
+                                alpha: alpha as u8,
+                                lights,
+                            });
+                        }
                     }
                 }
             }
         }
+        emit_greedy(lists, greedy_keys, greedy_grid, greedy_rows, greedy_planes);
     }
 
     fn finish(&self, connectivity: Connectivity) -> SectionMesh {
@@ -1048,6 +1198,105 @@ impl Mesher {
             face_counts,
             connectivity,
             tints: self.tinter.palette,
+        }
+    }
+}
+
+fn emit_greedy(
+    lists: &mut [[Vec<PackedVertex>; FACE_SLOTS]; 3],
+    keys: &[GreedyKey],
+    grid: &mut [u32],
+    rows: &[u16],
+    planes: &[u16],
+) {
+    for (face, corners) in FACE_CORNERS.iter().enumerate() {
+        let normal = GREEDY_NORMAL[face];
+        let t1 = GREEDY_T1[face];
+        let t2 = GREEDY_T2[face];
+        let face_plane = face * GREEDY_PLANES;
+        for plane in 0..GREEDY_PLANES {
+            let pi = face_plane + plane;
+            let mut bmask = planes[pi];
+            if bmask == 0 {
+                continue;
+            }
+            let grid_plane = pi * SECTION_SIZE * SECTION_SIZE;
+            let row_plane = pi * SECTION_SIZE;
+            while bmask != 0 {
+                let b = bmask.trailing_zeros() as usize;
+                bmask &= bmask - 1;
+                let mut mask = rows[row_plane + b];
+                while mask != 0 {
+                    let a = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let base = grid_plane + b * SECTION_SIZE + a;
+                    let first = grid[base];
+                    if first == 0 {
+                        continue;
+                    }
+                    let key = keys[first as usize - 1];
+                    let mut w = 1;
+                    while a + w < SECTION_SIZE {
+                        let v = grid[base + w];
+                        if v == 0 || keys[v as usize - 1] != key {
+                            break;
+                        }
+                        w += 1;
+                    }
+                    let mut h = 1;
+                    'grow: while b + h < SECTION_SIZE {
+                        let row = grid_plane + (b + h) * SECTION_SIZE + a;
+                        for v in &grid[row..row + w] {
+                            if *v == 0 || keys[*v as usize - 1] != key {
+                                break 'grow;
+                            }
+                        }
+                        h += 1;
+                    }
+                    for bb in b..b + h {
+                        let row = grid_plane + bb * SECTION_SIZE + a;
+                        grid[row..row + w].fill(0);
+                    }
+                    let list =
+                        &mut lists[(key.pass_slot >> 3) as usize][(key.pass_slot & 7) as usize];
+                    let tint = u32::from(key.tint);
+                    let w1 = u32::from(key.tile)
+                        | (u32::from(key.overlay) << 12)
+                        | ((tint & 0xF) << 24)
+                        | (((tint >> 4) & 3) << 30);
+                    let w2_fixed = (u32::from(key.alpha) << 19)
+                        | (((tint >> 6) & 1) << 31)
+                        | (1 << TILED_SHIFT);
+                    let plane_pos = plane as u32 * FULL;
+                    let a0 = a as u32 * FULL;
+                    let b0 = b as u32 * FULL;
+                    let dw = w as u32 * FULL;
+                    let dh = h as u32 * FULL;
+                    let face_bits = (face as u32) << 29;
+                    let mut quad = [PackedVertex {
+                        w0: 0,
+                        w1: 0,
+                        w2: 0,
+                    }; 4];
+                    for (corner, c) in corners.iter().enumerate() {
+                        let mut pos = [0u32; 3];
+                        pos[normal] = plane_pos;
+                        pos[t1] = a0 + c[t1] * dw;
+                        pos[t2] = b0 + c[t2] * dh;
+                        let light = key.lights[corner];
+                        quad[corner] = PackedVertex {
+                            w0: pos[0]
+                                | (pos[1] << 9)
+                                | (pos[2] << 18)
+                                | ((corner as u32) << 27)
+                                | face_bits,
+                            w1,
+                            w2: w2_fixed | light.sky | (light.block << 8) | (light.ao << 16),
+                        };
+                    }
+                    list.extend_from_slice(&quad);
+                }
+            }
         }
     }
 }
@@ -1082,20 +1331,35 @@ pub(crate) fn vertex_bounds(vertices: &[PackedVertex]) -> [[i8; 3]; 2] {
     if vertices.is_empty() {
         return SECTION_BOUNDS;
     }
-    let mut lo = [f32::MAX; 3];
-    let mut hi = [f32::MIN; 3];
+    let mut lo = [i32::MAX; 3];
+    let mut hi = [i32::MIN; 3];
     for v in vertices {
-        let p = if v.is_model() {
-            v.model_position()
+        let (low, high) = if v.is_model() {
+            let p = v.model_position();
+            (p.map(|x| x.floor() as i32), p.map(|x| x.ceil() as i32))
         } else {
-            v.local_position()
+            let face = (v.w0 >> FACE_SHIFT) & 7;
+            let bias = if face == FACE_CROSS {
+                POS_SCALE as i32
+            } else {
+                0
+            };
+            let p = [
+                (v.w0 & POS_MASK) as i32 - bias,
+                ((v.w0 >> Y_SHIFT) & POS_MASK) as i32,
+                ((v.w0 >> Z_SHIFT) & POS_MASK) as i32 - bias,
+            ];
+            (p.map(|c| c >> 4), p.map(|c| (c + 15) >> 4))
         };
-        for ((lo, hi), p) in lo.iter_mut().zip(&mut hi).zip(p) {
-            *lo = lo.min(p);
-            *hi = hi.max(p);
+        for i in 0..3 {
+            lo[i] = lo[i].min(low[i]);
+            hi[i] = hi[i].max(high[i]);
         }
     }
-    [lo.map(|v| v.floor() as i8), hi.map(|v| v.ceil() as i8)]
+    [
+        [lo[0] as i8, lo[1] as i8, lo[2] as i8],
+        [hi[0] as i8, hi[1] as i8, hi[2] as i8],
+    ]
 }
 
 fn face_slot(face: usize, tops: &[[u32; 2]; 2]) -> usize {
@@ -1274,7 +1538,7 @@ fn interpolate_light(lights: &[VertexLight; 4], face: usize, corner: &[u16; 3]) 
 
 struct ModelContext<'a> {
     cells: &'a Cells<'a>,
-    flags: &'a [u32],
+    bits: &'a [u8],
     fancy: bool,
     smooth: u8,
 }
@@ -1300,8 +1564,8 @@ fn emit_model(
             let n = i.wrapping_add_signed(FACE_OFFSETS[cull]);
             let state = ctx.cells.padded[n];
             if state.0 >= 16 {
-                let nf = ctx.flags[usize::from(state.0)];
-                if nf & FLAG_OCCLUDES != 0 || (!ctx.fancy && nf & FLAG_LEAVES != 0) {
+                let nf = ctx.bits[usize::from(state.0)];
+                if nf & BIT_OCCLUDES != 0 || (!ctx.fancy && nf & BIT_LEAVES != 0) {
                     continue;
                 }
             }
@@ -1535,7 +1799,8 @@ mod tests {
         w.set_block(3, 3, 3, STONE);
         w.set_block(4, 3, 3, STONE);
         let m = mesh(&w, 0, 0, 0);
-        assert_eq!(m.quad_count(), 10);
+        // Four side faces merge across the two blocks, leaving the two end faces.
+        assert_eq!(m.quad_count(), 6);
         for f in fields(&m) {
             if f.face == 4 {
                 assert_eq!(f.x, 5 * 16);
@@ -1547,18 +1812,110 @@ mod tests {
     }
 
     #[test]
+    fn greedy_meshing_merges_faces_with_equal_light_and_ao() {
+        let mut w = world();
+        for x in 3..5 {
+            for z in 3..5 {
+                w.set_block(x, 3, z, STONE);
+            }
+        }
+        w.compute_light();
+        let m = mesh(&w, 0, 0, 0);
+        let top: Vec<Vec<VertexFields>> = fields(&m)
+            .chunks(4)
+            .map(|q| q.to_vec())
+            .filter(|q| q.iter().all(|f| f.face == 0 && f.y == 4 * 16))
+            .collect();
+        assert_eq!(top.len(), 1);
+        let quad = &top[0];
+        let min_x = quad.iter().map(|f| f.x).min().unwrap();
+        let max_x = quad.iter().map(|f| f.x).max().unwrap();
+        let min_z = quad.iter().map(|f| f.z).min().unwrap();
+        let max_z = quad.iter().map(|f| f.z).max().unwrap();
+        assert_eq!(
+            (min_x, max_x, min_z, max_z),
+            (3 * 16, 5 * 16, 3 * 16, 5 * 16)
+        );
+        assert!(m.vertices.iter().all(|v| v.tiled()));
+    }
+
+    #[test]
+    fn greedy_meshing_keeps_faces_apart_when_light_or_ao_differs() {
+        // A block above and beside the right face changes its AO and light, not the left face.
+        let mut w = world();
+        w.set_block(3, 3, 3, STONE);
+        w.set_block(4, 3, 3, STONE);
+        w.set_block(5, 4, 3, STONE);
+        w.compute_light();
+        let top = fields(&mesh(&w, 0, 0, 0))
+            .chunks(4)
+            .filter(|q| q.iter().all(|f| f.face == 0 && f.y == 4 * 16))
+            .count();
+        assert_eq!(top, 2);
+
+        // With flat light AO is zero everywhere, so only the block light can keep the faces apart.
+        let mut w = world();
+        w.set_block(3, 3, 3, STONE);
+        w.set_block(4, 3, 3, STONE);
+        w.set_block(3, 5, 3, BlockState::new(89, 0));
+        w.compute_light();
+        let m = mesh_with(&w, 0, 0, 0, smooth(0));
+        let top: Vec<Vec<VertexFields>> = fields(&m)
+            .chunks(4)
+            .map(|q| q.to_vec())
+            .filter(|q| q.iter().all(|f| f.face == 0 && f.y == 4 * 16))
+            .collect();
+        assert_eq!(top.len(), 2);
+        assert!(top.iter().all(|q| q.iter().all(|f| f.ao == 0)));
+    }
+
+    #[test]
+    fn greedy_meshing_leaves_liquids_and_rotated_faces_on_corner_uvs() {
+        let mut w = world();
+        w.set_block(3, 3, 3, WATER);
+        let m = mesh(&w, 0, 0, 0);
+        assert!(!m.vertices.is_empty());
+        assert!(m.vertices.iter().all(|v| !v.tiled()));
+
+        let mut w = world();
+        for x in 0..16 {
+            w.set_block(x, 4, 0, GRASS);
+        }
+        let m = mesh_with(
+            &w,
+            0,
+            0,
+            0,
+            TerrainSettings {
+                alternate_blocks: true,
+                ..TerrainSettings::default()
+            },
+        );
+        let fields = fields(&m);
+        for (vertex, field) in m.vertices.iter().zip(&fields) {
+            assert_eq!(field.face == 0 && field.rotation != 0, !vertex.tiled());
+        }
+        assert!(
+            fields
+                .iter()
+                .filter(|f| f.face == 0)
+                .any(|f| f.rotation != 0)
+        );
+    }
+
+    #[test]
     fn glass_glass_is_culled_but_leaves_share_one_face() {
         let mut w = world();
         w.set_block(3, 3, 3, GLASS);
         w.set_block(4, 3, 3, GLASS);
         let m = mesh(&w, 0, 0, 0);
-        assert_eq!(m.quad_count(), 10);
-        assert_eq!(m.counts, [0, 40, 0]);
+        assert_eq!(m.quad_count(), 6);
+        assert_eq!(m.counts, [0, 24, 0]);
 
         let mut w = world();
         w.set_block(3, 3, 3, LEAVES);
         w.set_block(4, 3, 3, LEAVES);
-        assert_eq!(mesh(&w, 0, 0, 0).quad_count(), 11);
+        assert_eq!(mesh(&w, 0, 0, 0).quad_count(), 7);
     }
 
     #[test]
@@ -1568,7 +1925,7 @@ mod tests {
         w.set_block(4, 3, 3, BlockState::new(95, 2));
         assert_eq!(mesh(&w, 0, 0, 0).quad_count(), 12);
         w.set_block(4, 3, 3, BlockState::new(95, 1));
-        assert_eq!(mesh(&w, 0, 0, 0).quad_count(), 10);
+        assert_eq!(mesh(&w, 0, 0, 0).quad_count(), 6);
     }
 
     #[test]
@@ -2196,7 +2553,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(mesh(&w, 0, 0, 0).quad_count(), 6 * 256);
+        // Each shell face is one 16 x 16 quad with equal light and AO at its corners.
+        let m = mesh(&w, 0, 0, 0);
+        assert_eq!(m.quad_count(), 6);
+        assert!(m.vertices.iter().all(|v| v.tiled()));
     }
 
     #[test]
@@ -2217,7 +2577,7 @@ mod tests {
             assert_eq!(*mesh, m.mesh_section(&w, *pos));
         }
         assert_eq!(par.len(), 9);
-        assert_eq!(par[4].1.quad_count(), 512);
+        assert_eq!(par[4].1.quad_count(), 240);
     }
 
     #[test]
@@ -2618,16 +2978,21 @@ mod tests {
             };
             // The lower two rows of the wall, seen from -z, in sixteenths of a block.
             let all = fields(&mesh_with(&w, -1, 0, 0, settings));
+            let bounds = |q: &[VertexFields]| {
+                let min_x = q.iter().map(|f| f.x).min().unwrap();
+                let max_x = q.iter().map(|f| f.x).max().unwrap();
+                let min_y = q.iter().map(|f| f.y).min().unwrap();
+                let max_y = q.iter().map(|f| f.y).max().unwrap();
+                [min_x, max_x, min_y, max_y]
+            };
             let quads: Vec<&[VertexFields]> = all
                 .chunks(4)
                 .filter(|q| {
-                    q.iter()
-                        .all(|f| f.z == 5 * 16 && f.x >= 12 * 16 && f.y <= 6 * 16)
+                    q.iter().all(|f| f.z == 5 * 16)
+                        && q.iter().any(|f| f.x != q[0].x)
+                        && q.iter().any(|f| f.y != q[0].y)
                 })
-                .filter(|q| q.iter().any(|f| f.y > 4 * 16) && q.iter().any(|f| f.y < 6 * 16))
-                .filter(|q| q.iter().any(|f| f.x != q[0].x) && q.iter().any(|f| f.y != q[0].y))
                 .collect();
-            assert_eq!(quads.len(), 8, "fancy {fancy} smooth {mode}");
             // Their brightness over the part of the frame that was measured.
             let (mut sum, mut samples) = (0.0, 0);
             for row in 0..40 {
@@ -2637,15 +3002,20 @@ mod tests {
                     let quad = quads
                         .iter()
                         .find(|q| {
-                            let low = q.iter().map(|f| (f.x, f.y)).min().unwrap();
-                            let (left, bottom) = (low.0 as f32, low.1 as f32);
-                            (left..left + 16.0).contains(&x) && (bottom..bottom + 16.0).contains(&y)
+                            let [min_x, max_x, min_y, max_y] = bounds(q);
+                            (min_x as f32..max_x as f32).contains(&x)
+                                && (min_y as f32..max_y as f32).contains(&y)
                         })
                         .unwrap();
+                    let [min_x, max_x, min_y, max_y] = bounds(quad);
+                    let width = (max_x - min_x) as f32;
+                    let height = (max_y - min_y) as f32;
+                    let wx = (x - min_x as f32) / width;
+                    let wy = (y - min_y as f32) / height;
                     for corner in quad.iter() {
-                        let weight = (1.0 - (corner.x as f32 - x).abs() / 16.0)
-                            * (1.0 - (corner.y as f32 - y).abs() / 16.0);
-                        sum += weight * (1.0 - 0.2 * corner.ao as f32);
+                        let cx = if corner.x == min_x { 1.0 - wx } else { wx };
+                        let cy = if corner.y == min_y { 1.0 - wy } else { wy };
+                        sum += cx * cy * (1.0 - 0.2 * corner.ao as f32);
                     }
                     samples += 1;
                 }
@@ -2685,8 +3055,8 @@ mod tests {
             },
         );
         // The face between the two leaves is drawn once, in the slot that is always drawn.
-        assert_eq!(fancy.quad_count(), 11);
-        assert_eq!(fancy.counts, [0, 44, 0]);
+        assert_eq!(fancy.quad_count(), 7);
+        assert_eq!(fancy.counts, [0, 28, 0]);
         assert_eq!(
             fancy.face_counts[PASS_CUTOUT][layout_position(PASS_CUTOUT, FACE_CROSS as usize)],
             4
@@ -2695,8 +3065,8 @@ mod tests {
             fancy.face_counts[PASS_CUTOUT][layout_position(PASS_CUTOUT, 5)],
             4
         );
-        assert_eq!(fast.quad_count(), 10);
-        assert_eq!(fast.counts, [40, 0, 0]);
+        assert_eq!(fast.quad_count(), 6);
+        assert_eq!(fast.counts, [24, 0, 0]);
     }
 
     #[test]
@@ -3107,6 +3477,110 @@ mod tests {
                     tinter.layers[layer][kind as usize][COLUMNS - 1],
                     expect(15, 15)
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn vertex_bounds_matches_float_formula() {
+        let mut vertices = Vec::new();
+        for face in 0..7u32 {
+            for &(x, y, z) in &[
+                (0, 0, 0),
+                (1, 17, 255),
+                (256, 271, 31),
+                (300, 12, 400),
+                (511, 511, 511),
+            ] {
+                vertices.push(PackedVertex::pack(VertexFields {
+                    x,
+                    y,
+                    z,
+                    corner: 0,
+                    face,
+                    tile: 0,
+                    overlay: 0,
+                    tint: 0,
+                    rotation: 0,
+                    sky: 0,
+                    block: 0,
+                    ao: 0,
+                    alpha: 255,
+                }));
+            }
+        }
+        vertices.push(PackedVertex::pack_model(crate::vertex::ModelVertexFields {
+            x: 300,
+            y: 150,
+            z: 64,
+            u: 0,
+            v: 0,
+            tile: 0,
+            tint: 0,
+            shade: 0,
+            sky: 0,
+            block: 0,
+            ao: 0,
+        }));
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for v in &vertices {
+            let p = if v.is_model() {
+                v.model_position()
+            } else {
+                v.local_position()
+            };
+            for ((lo, hi), p) in lo.iter_mut().zip(&mut hi).zip(p) {
+                *lo = lo.min(p);
+                *hi = hi.max(p);
+            }
+        }
+        let expect = [lo.map(|v| v.floor() as i8), hi.map(|v| v.ceil() as i8)];
+        assert_eq!(vertex_bounds(&vertices), expect);
+    }
+
+    #[test]
+    fn load_padded_matches_old_light_formula_for_all_light_kinds() {
+        use std::sync::Arc;
+
+        use mako_world::light::LIGHT_BYTES;
+
+        let packed = |step: usize, start: usize| {
+            let mut bytes = [0u8; LIGHT_BYTES];
+            for (i, byte) in bytes.iter_mut().enumerate() {
+                *byte = ((i * step + start) % 256) as u8;
+            }
+            LightData::Packed(Arc::new(bytes))
+        };
+        let sky_kinds = [LightData::Uniform(11), packed(7, 1)];
+        let block_kinds = [LightData::Uniform(3), packed(13, 5)];
+        let outside = 0x5A;
+        for sky_light in &sky_kinds {
+            for block_light in &block_kinds {
+                let mut section = Section::empty();
+                section.set_light(block_light.clone(), sky_light.clone());
+                let mut around: [Option<Section>; 27] = std::array::from_fn(|_| None);
+                around[13] = Some(section);
+                let mut padded = Box::new([BlockState::AIR; PAD_VOLUME]);
+                let mut light = Box::new([0xAAu8; PAD_VOLUME]);
+                load_padded(&mut padded, &mut light, &around, outside, None);
+                let section = around[13].as_ref().unwrap();
+                for y in 0..SECTION_SIZE {
+                    for z in 0..SECTION_SIZE {
+                        let src = Section::index(0, y, z);
+                        for x in 0..SECTION_SIZE {
+                            let cell = src + x;
+                            let expect = section.sky_light().get(cell) << 4
+                                | section.block_light().get(cell);
+                            assert_eq!(
+                                light[pad_index(x, y, z)],
+                                expect,
+                                "mismatch sky={sky_light:?} block={block_light:?} at ({x}, {y}, {z})"
+                            );
+                            assert_eq!(padded[pad_index(x, y, z)], section.blocks()[cell]);
+                        }
+                    }
+                }
             }
         }
     }

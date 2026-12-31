@@ -94,7 +94,9 @@ impl TileRenderer {
         uniforms: &FrameUniforms,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
+        let cache = cache.cloned();
         let sheet = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("tile entity sheet"),
             size: wgpu::Extent3d {
@@ -223,7 +225,7 @@ impl TileRenderer {
                             })],
                         }),
                         multiview_mask: None,
-                        cache: None,
+                        cache: cache.as_ref(),
                     })
                 };
                 let opaque = make("tile entities", "vs_main", "fs_main", None, true);

@@ -997,3 +997,63 @@ Founder laptop (Ryzen 5 PRO 5650U, Vega 7, GNOME Wayland 60 Hz, Mailbox, AC, `th
 - Tried: reading the grass overlay texture only where it is used (explicit gradients). One interleaved round at 1080p: rd 16 Fancy 261 before, 247 after; rd 8 Fast 353 before, 345 after. No gain, not kept.
 - Quick setup now warms up 3 s instead of 1 s and says how the number was measured.
 - `tools/verify.sh` at the founder's own options (render distance 32, 3 s warm-up, no 1.8.9 assets) gives 50 FPS here; a direct comparison gave 43 and 35 for `77793802` against 40 and 37 for this branch, so the low value is not new. The 1000 FPS floor of the script is for the PC. The script read the far terrain draw calls instead of the world draw calls; fixed.
+
+## Greedy meshing with equal light and AO (2026-12-29, CPU-only sandbox)
+
+The 1.8.9 mesher (`crates/mako-render/src/mesher.rs`) collects full cube faces into a per-face, per-plane 16 x 16 grid and merges equal cells into rectangles. The key holds pass, slot, tile, overlay, tint, alpha and the four corner light and AO values, so a merge never changes a corner's smooth light or AO. Merged quads carry a tiled bit (bit 27 of `w2`, free for face vertices); the fragment shader rebuilds repeating tile UVs from world position with unwrapped gradients, so mip levels do not jump at tile edges. Liquids, cross quads, block models and rotated top faces keep the old per-face path.
+
+`cargo build --profile release-fast -p mako-bench`, `target/release-fast/mako-bench --cpu-only`, hills scene, radius 12 (2951 sections), 2 threads, 5 interleaved before/after pairs on the same sandbox (no GPU, no display), medians:
+
+| Metric | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Quads | 754,372 | 453,916 | -39.8 % (1.66x fewer) |
+| Meshing, 1 thread | 624.9 ms (211.8 us/section) | 706.9 ms (239.6 us/section) | +13.1 % |
+| Meshing, 2 threads | 350.5 ms (118.8 us/section) | 376.5 ms (127.6 us/section) | +7.4 % |
+
+Quad count falls 40 %, but CPU meshing time rises 7-13 % on this 2-thread sandbox: collecting keys and merging costs more than the fewer vertex packs save. The GPU-side gain (draw, vertex and primitive work) and FPS could not be measured: the sandbox has no display, no GPU and no Vulkan ICD, so `mako-bench` without `--cpu-only` cannot start. The shader change was checked only by the naga parse/validation test and unit tests of quad geometry, lights and tiled bits, not by a visual diff. The section below removes this CPU regression.
+
+## Greedy meshing CPU overhead (2026-12-31, CPU-only sandbox)
+
+The first greedy version spent more CPU time in the face loop and in the final vertex pass than it saved. The mesher now keeps a compact 1-byte copy of the hot block flag bits (the 4-byte table was 256 KiB and missed cache in the face loop), reloads interior light rows by matching uniform and packed light storage instead of unpacking row by row, computes face vertex bounds in integer units, inlines the common cell-light path, writes smooth light corners in a plain loop, and skips empty planes and batches the four vertices of each merged quad. Greedy keys and merge rules are unchanged.
+
+`cargo build --profile release-fast -p mako-bench`, `target/release-fast/mako-bench --cpu-only`, hills scene, radius 12 (2951 sections), 2 threads, 7 interleaved before/after pairs on the same sandbox (no GPU, no display, no Vulkan ICD), medians:
+
+| Metric | Before | After (greedy) | Change |
+| --- | ---: | ---: | ---: |
+| Quads | 754,372 | 453,916 | -39.8 % (1.66x fewer) |
+| Meshing, 1 thread | 453.1 ms (153.6 us/section) | 422.4 ms (143.2 us/section) | -5.4 % (paired range -2.6 to -11.0 %) |
+| Meshing, 2 threads | 281.8 ms (95.5 us/section) | 231.2 ms (78.4 us/section) | -9.7 % (paired range -1.0 to -21.6 %) |
+
+Every pair was faster than the old per-face mesher. The GPU benchmark and a visual diff were not run: this sandbox has no GPU, no display and no Vulkan ICD, so `mako-bench` without `--cpu-only` cannot start. The shader change is still checked only by the naga parse/validation test and unit tests of quad geometry, lights and tiled bits. Run the GPU bench and a visual diff on a machine with a GPU before merge.
+
+## GPU bench and offscreen shader check (2026-12-31)
+
+### GPU benchmark on a machine with a GPU
+
+The GPU part of `mako-bench` opens a window (vsync off), so run it on a machine with a GPU and a display. Build the old (before greedy meshing) and new binaries, then run them in alternating pairs to reduce drift:
+
+```
+cargo build --release -p mako-bench
+cp target/release/mako-bench /tmp/mako-bench-before
+# switch to the greedy meshing branch and build it
+cargo build --release -p mako-bench
+for i in 1 2 3; do
+  /tmp/mako-bench-before --frames 3000 --radius 12 > /tmp/before-$i.json
+  target/release/mako-bench --frames 3000 --radius 12 > /tmp/after-$i.json
+done
+```
+
+Use the same `--scene` (default hills), `--size` (default 1280x720) and other options for both binaries. Compare these `gpu_part` fields: `avg_fps`, `frame_ms_avg`, `frame_ms_p99`, `avg_drawn_quads`, `avg_draw_calls`, and `gpu.passes`.
+
+### Offscreen render-and-compare (`render-check`)
+
+`mako-bench render-check` renders the greedy-meshed scene and a reference image offscreen with `Renderer::offscreen` and `Renderer::capture`. It needs no display. The scene is a flat stone floor (64 x 64 blocks) with one raised step; the camera and checker atlas are fixed. The reference image is rendered in the same run by meshing the same world with `Mesher::with_greedy(false)`, which draws every face with the old corner UVs and no tiled bit. A PNG from an earlier run can be used instead with `--reference`. The tool reports the number of pixels that differ, the largest channel difference and the mean difference, and exits with an error when any pixel differs by more than `--tolerance` (default 0).
+
+```
+target/release/mako-bench render-check --save greedy.png --diff diff.png
+target/release/mako-bench render-check --reference greedy.png --diff diff.png --tolerance 1
+```
+
+Options: `--reference FILE` (compare against this PNG instead of the old-path render), `--save FILE` (write the greedy render), `--diff FILE` (write a mask: red where pixels differ, black where they match), `--size WxH` (default 640x360), `--tolerance N` (largest allowed difference per channel, default 0).
+
+This sandbox has no GPU, no display and no Vulkan ICD, so the offscreen render itself was not run here. The image comparison and the scene meshing are covered by unit tests in `render_check.rs`.

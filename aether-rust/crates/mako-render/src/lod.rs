@@ -239,6 +239,7 @@ impl LodGpu {
         multi_draw: bool,
         fog_uniform: &FogUniform,
         palette: Option<&LodPalette>,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let capacity = capacity.within(device.limits().max_buffer_size);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -418,7 +419,7 @@ impl LodGpu {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         let pools = Pools {
             slots: (0..capacity.slots).rev().collect(),
@@ -503,6 +504,7 @@ pub struct LodRenderer {
     gpu: Option<LodGpu>,
     fog: FogUniform,
     cache: LodCache<GpuTile>,
+    pipeline_cache: Option<wgpu::PipelineCache>,
     workers: Option<LodWorkers>,
     source: Option<Arc<dyn SurfaceSource>>,
     palette: Option<Arc<LodPalette>>,
@@ -520,6 +522,7 @@ impl LodRenderer {
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
         multi_draw: bool,
+        pipeline_cache: Option<wgpu::PipelineCache>,
     ) -> Self {
         Self {
             formats: (color_format, depth_format),
@@ -527,6 +530,7 @@ impl LodRenderer {
             gpu: None,
             fog: FogUniform::disabled(),
             cache: LodCache::default(),
+            pipeline_cache,
             workers: None,
             source: None,
             palette: None,
@@ -628,6 +632,7 @@ impl LodRenderer {
                 self.multi_draw,
                 &self.fog,
                 self.palette.as_deref(),
+                self.pipeline_cache.as_ref(),
             )
         });
         let cam_x = camera.x.floor() as i32;
@@ -950,6 +955,7 @@ mod tests {
             wgpu::TextureFormat::Bgra8UnormSrgb,
             wgpu::TextureFormat::Depth32Float,
             multi_draw,
+            None,
         )
     }
 
