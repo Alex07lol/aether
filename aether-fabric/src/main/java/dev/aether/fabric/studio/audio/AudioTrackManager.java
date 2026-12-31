@@ -40,18 +40,21 @@ public final class AudioTrackManager {
         return gameTrack;
     }
 
-    /** Discovers available OS audio capture devices via Java Sound without blocking. */
+    /** Enumerate real capture mixers on a worker thread, plus Windows WASAPI loopback. */
     public static List<String> listCaptureDevices() {
         List<String> names = new ArrayList<String>();
-        names.add("Default");
+        if (GameStream.isWindows()) {
+            names.add(RecordingAudio.DESKTOP_WIN);
+        }
+
         try {
             for (Mixer.Info info : AudioSystem.getMixerInfo()) {
                 Mixer m = AudioSystem.getMixer(info);
-                if (m.getTargetLineInfo().length > 0 && m.isLineSupported(new javax.sound.sampled.Line.Info(TargetDataLine.class))) {
+                if (m.getTargetLineInfo(new javax.sound.sampled.Line.Info(TargetDataLine.class)).length > 0 && !names.contains(info.getName())) {
                     names.add(info.getName());
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError ignored) {
         }
         return Collections.unmodifiableList(names);
     }

@@ -4,8 +4,13 @@ import dev.aether.fabric.input.RawMouseInput;
 import dev.aether.fabric.net.AutoReconnectState;
 import dev.aether.fabric.service.CombatSessionTracker;
 import dev.aether.fabric.service.NotificationService;
+import dev.aether.fabric.studio.CapturePolicy;
+import dev.aether.fabric.studio.autoclip.AutoClipConfig;
 import dev.aether.fabric.studio.ReplayPlayer;
 import dev.aether.fabric.studio.ReplaySession;
+import dev.aether.fabric.studio.autoclip.AutoClipService;
+import dev.aether.fabric.studio.autoclip.CombatTracker;
+import dev.aether.fabric.studio.blur.BlurRuntimeManager;
 import dev.aether.module.AbstractModule;
 import dev.aether.module.impl.graphics.FullbrightModule;
 import dev.aether.module.impl.hud.HealthDurabilityAlertsModule;
@@ -34,6 +39,8 @@ public final class AetherModuleEffects {
     private static long lastLowHealthAlertMs;
     private static long lastLowArmorAlertMs;
 
+    private static final CapturePolicy CAPTURE = new CapturePolicy();
+
     private AetherModuleEffects() {}
 
     public static void tick(Minecraft mc, boolean allowMovement) {
@@ -43,11 +50,14 @@ public final class AetherModuleEffects {
         applySprint(mc, allowMovement);
         applyRawInput(mc, allowMovement);
         HitEffects.tick(mc);
+        AutoClipService.instance().onClientTick(mc, allowMovement);
+        BlurRuntimeManager.instance().tickDeferred(mc.mcDataDir);
         FreelookState.sync(mc, allowMovement);
         SnaplookState.sync(mc, allowMovement);
         trackPlayerTelemetry(mc);
         syncStudioReplay(mc, allowMovement);
         ReplaySession.instance().tick(mc);
+        dev.aether.fabric.studio.CapturePrivacy.tick(mc);
         ReplayPlayer.instance().tick();
         dev.aether.fabric.service.DiscordIpcClient.instance().tick(mc);
         dev.aether.fabric.performance.WindowsPriorityBoost.sync(
@@ -55,21 +65,36 @@ public final class AetherModuleEffects {
     }
 
     private static void syncStudioReplay(Minecraft mc, boolean allowMovement) {
-        if (mc.thePlayer == null || mc.theWorld == null) return;
-        AbstractModule studio = setting(AetherStudioModule.ID);
-        if (studio == null) return;
-        ReplaySession session = ReplaySession.instance();
-        int modFps = studio.intValue("recordingFps", 60);
-        if (modFps != session.targetFps()) session.setTargetFps(modFps);
-        int modWin = studio.intValue("instantReplaySeconds", 60);
-        if (modWin != session.instantReplaySeconds()) session.setInstantReplaySeconds(modWin);
-        boolean wantBuffer = studio.boolValue("replayBuffer", false);
-        if (wantBuffer && !session.isBuffering() && !session.isRecording()) {
-            session.startBuffer(mc);
-        } else if (!wantBuffer && session.isBuffering()) {
-            session.stopBuffer();
+        if (mc.thePlayer == null || mc.theWorld == null) {
+            CAPTURE.reset();
+            return; // ReplaySession.tick handles disconnect cleanup.
         }
-        if (allowMovement && mc.currentScreen == null) {
+        AbstractModule studio = setting(AetherStudioModule.ID);
+        ReplaySession session = ReplaySession.instance();
+        if (studio != null) {
+            int modFps = studio.intValue("recordingFps", 60);
+            if (modFps != session.targetFps()) session.setTargetFps(modFps);
+            int modWin = studio.intValue("instantReplaySeconds", 60);
+            if (modWin != session.instantReplaySeconds()) session.setInstantReplaySeconds(modWin);
+        }
+        AutoClipConfig cfg = AutoClipConfig.instance();
+        boolean replay = studio != null && studio.boolValue("replayBuffer", false);
+        session.setManualReplay(replay);
+        ReplaySession.LifecycleState state = session.state();
+        switch (CAPTURE.next(studio != null && mc.getCurrentServerData() != null && studio.boolValue("autoRecord", false),
+                replay, cfg.enabled && cfg.tempDiskBuffer && !session.isJpegBuffer(),
+                state == ReplaySession.LifecycleState.FINALIZING || state == ReplaySession.LifecycleState.STARTING,
+                session.isRecording(), session.isBuffering(), state == ReplaySession.LifecycleState.FAILED)) {
+            case RECORD: session.start(mc); break;
+            case BUFFER: session.startBuffer(mc, !replay); break;
+            case STOP_BUFFER: session.stopBuffer(); break;
+            default: break;
+        }
+        if (studio != null && allowMovement && mc.currentScreen == null) {
+            if (dev.aether.fabric.ui.KeyState.pressed(studio.intValue("recordKey", Keyboard.KEY_F10))) {
+                if (session.isRecording()) session.stop();
+                else if (state != ReplaySession.LifecycleState.STARTING && state != ReplaySession.LifecycleState.FINALIZING) session.start(mc);
+            }
             int saveKey = studio.intValue("saveClipKey", Keyboard.KEY_F9);
             if (saveKey != Keyboard.KEY_NONE && dev.aether.fabric.ui.KeyState.pressed(saveKey)) {
                 session.saveInstantClip(mc);
@@ -87,22 +112,29 @@ public final class AetherModuleEffects {
         if (mc.getCurrentServerData() != null) {
             AutoReconnectState.recordServer(mc.getCurrentServerData());
             AutoReconnectState.resetAttempts();
-            AbstractModule studio = setting(AetherStudioModule.ID);
-            if (studio != null && studio.boolValue("autoRecord", false)
-                && !ReplaySession.instance().isRecording()) {
-                ReplaySession.instance().start(mc);
-            }
         }
         int hurt = mc.thePlayer.hurtTime;
         if (hurt > lastHurtTime) {
             CombatSessionTracker.recordSelfDamaged();
             DamageOverlayState.trigger();
+            net.minecraft.entity.EntityLivingBase lastAttacker = mc.thePlayer.getLastAttacker();
+            if (lastAttacker instanceof net.minecraft.entity.player.EntityPlayer) {
+                AutoClipService.instance().onSelfDamaged(
+                    CombatTracker.DamageKind.PLAYER_ATTACK, lastAttacker.getEntityId(), lastAttacker.getName());
+            } else if (mc.thePlayer.isBurning()) {
+                AutoClipService.instance().onSelfDamaged(CombatTracker.DamageKind.FIRE, null, null);
+            } else if (mc.thePlayer.fallDistance > 3.0F) {
+                AutoClipService.instance().onSelfDamaged(CombatTracker.DamageKind.FALL, null, null);
+            } else {
+                AutoClipService.instance().onSelfDamaged(CombatTracker.DamageKind.AMBIGUOUS, null, null);
+            }
         }
         lastHurtTime = hurt;
 
         boolean dead = mc.thePlayer.getHealth() <= 0.0F;
         if (dead && !wasDead) {
             CombatSessionTracker.recordDeath();
+            AutoClipService.instance().onLocalDeath();
             wasDead = true;
         } else if (!dead) {
             wasDead = false;
@@ -119,10 +151,11 @@ public final class AetherModuleEffects {
 
         if (++pingSampleTicks >= 10) {
             pingSampleTicks = 0;
-            if (mc.getNetHandler() != null && mc.thePlayer.getUniqueID() != null) {
+            if (enabled(TelemetryHudModule.Mode.PING_GRAPH.id)
+                    && mc.getNetHandler() != null && mc.thePlayer.getUniqueID() != null) {
                 NetworkPlayerInfo info = mc.getNetHandler().getPlayerInfo(mc.thePlayer.getUniqueID());
-                if (info != null && info.getResponseTime() >= 0) {
-                    TelemetryHudModule.pingRing().record(info.getResponseTime());
+                if (info != null) {
+                    TelemetryHudModule.recordPingSample(info.getResponseTime());
                 }
             }
         }
@@ -158,7 +191,7 @@ public final class AetherModuleEffects {
     /** Raw Input keeps the vanilla helper whenever a screen is open or the game is not focused. */
     private static void applyRawInput(Minecraft mc, boolean allowMovement) {
         AbstractModule raw = setting(RawInputModule.ID);
-        boolean on = allowMovement && raw != null && raw.isEnabled() && !RawMouseInput.isUnavailable();
+        boolean on = allowMovement && mc.inGameHasFocus && mc.currentScreen == null && raw != null && raw.isEnabled() && !RawMouseInput.isUnavailable();
         if (on) {
             RawMouseInput.enable(mc);
         } else {
@@ -179,13 +212,22 @@ public final class AetherModuleEffects {
         }
     }
 
+    private static boolean physicallyDown(int key) {
+        if (key < 0) {
+            int button = key + 100;
+            return org.lwjgl.input.Mouse.isCreated() && button >= 0
+                && button < org.lwjgl.input.Mouse.getButtonCount() && org.lwjgl.input.Mouse.isButtonDown(button);
+        }
+        return key > 0 && key < 256 && Keyboard.isCreated() && Keyboard.isKeyDown(key);
+    }
+
     private static void applySneak(Minecraft mc, boolean allowMovement) {
         int sneakKey = mc.gameSettings.keyBindSneak.getKeyCode();
         boolean force = allowMovement && mc.thePlayer != null && enabled(ToggleSneakModule.ID)
-            && sneakKey > Keyboard.KEY_NONE;
+            && sneakKey != Keyboard.KEY_NONE;
         if (forcedSneakKey != Keyboard.KEY_NONE && (!force || forcedSneakKey != sneakKey)) {
             KeyBinding.setKeyBindState(forcedSneakKey,
-                Keyboard.isCreated() && Keyboard.isKeyDown(forcedSneakKey));
+                physicallyDown(forcedSneakKey));
             forcedSneakKey = Keyboard.KEY_NONE;
         }
         if (force) {
@@ -201,10 +243,10 @@ public final class AetherModuleEffects {
         int sprintKey = mc.gameSettings.keyBindSprint.getKeyCode();
         if (forcedSprintKey != Keyboard.KEY_NONE && (!on || forcedSprintKey != sprintKey)) {
             KeyBinding.setKeyBindState(forcedSprintKey,
-                Keyboard.isCreated() && Keyboard.isKeyDown(forcedSprintKey));
+                physicallyDown(forcedSprintKey));
             forcedSprintKey = Keyboard.KEY_NONE;
         }
-        if (on && sprintKey > Keyboard.KEY_NONE) {
+        if (on && sprintKey != Keyboard.KEY_NONE) {
             KeyBinding.setKeyBindState(sprintKey, true);
             forcedSprintKey = sprintKey;
         }
@@ -216,7 +258,6 @@ public final class AetherModuleEffects {
     }
 
     private static boolean enabled(String id) {
-        AbstractModule module = AbstractModule.getModule(id);
-        return module != null && module.isEnabled();
+        return setting(id) != null;
     }
 }

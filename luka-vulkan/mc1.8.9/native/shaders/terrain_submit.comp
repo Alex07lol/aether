@@ -1,0 +1,84 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define VISIBILITY
+#include "blocks.glsl"
+
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 2, std430) buffer Terrain { uint words[]; };
+layout(push_constant) uniform Batch {
+    uint src, dst, counts, count, table, width, facing, reserved;
+} pc;
+shared uint prefix[64];
+
+vec3 read3(uint i) {
+    return uintBitsToFloat(uvec3(words[i], words[i+1], words[i+2]));
+}
+
+bool inView(uint slot) {
+    uint row = (pc.table + slot) * 4;
+    Draw d = draws[words[row+3]];
+    mat4 clip = environments[d.textures.w].projection * d.modelView;
+    // Packed terrain coordinates span [-8,24), including overhanging models.
+    vec4 center = clip * vec4(read3(row) + 8.0, 1);
+    mat4 rows = transpose(clip);
+    for (int a = 0; a < 3; ++a) {
+        if (center.w + center[a] < -dot(abs((rows[3]+rows[a]).xyz), vec3(16.01)) ||
+            center.w - center[a] < -dot(abs((rows[3]-rows[a]).xyz), vec3(16.01))) return false;
+    }
+    return true;
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x, i = gl_GlobalInvocationID.x;
+    uint at = pc.src + i * 12;
+    uint n = 0;
+    uvec2 runs[4];
+    if (i < pc.count && inView(words[at])) {
+        uint vertex = words[at+1];
+        if (pc.width == 1) {
+            // The sorted index slice is already complete. Forward its fields
+            // directly after compaction instead of routing them through runs.
+            n = 1;
+        } else {
+            vec3 eye = read3(at+9);
+            bool open = false;
+            // Seven adjacent face buckets can form at most four disjoint runs.
+            for (uint b = 0; b < 7; ++b) {
+                uint q = words[at+2+b];
+                if (q == 0) continue;
+                float eyeAxis = eye[(b/2+1)%3];
+                bool show = pc.facing == 0 || b == 6 || ((b&1)==0 ? eyeAxis < 18.0 : eyeAxis > -2.0);
+                if (show) {
+                    if (!open) runs[n++] = uvec2(vertex, 0);
+                    runs[n-1].y += q * 6;
+                }
+                open = show;
+                vertex += q * 4;
+            }
+        }
+    }
+    prefix[lane] = n;
+    barrier();
+    for (uint step = 1; step < 64; step *= 2) {
+        uint v = lane >= step ? prefix[lane-step] : 0;
+        barrier();
+        prefix[lane] += v;
+        barrier();
+    }
+    if (lane == 63) words[pc.counts + gl_WorkGroupID.x] = prefix[lane];
+    uint outAt = pc.dst + (gl_WorkGroupID.x * 64 * pc.width + prefix[lane] - n) * 5;
+    for (uint j = 0; j < n; ++j) {
+        if (pc.width == 1) {
+            words[outAt] = words[at+3];
+            words[outAt+2] = words[at+2];
+            words[outAt+3] = words[at+1];
+        } else {
+            words[outAt] = runs[j].y;
+            words[outAt+2] = 0;
+            words[outAt+3] = runs[j].x;
+        }
+        words[outAt+1] = 1;
+        words[outAt+4] = pc.table;
+        outAt += 5;
+    }
+}

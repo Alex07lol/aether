@@ -1,0 +1,33 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "terrain_worker.glsl"
+#include "terrain_indices.glsl"
+
+// Combine sorted tiles by counting how many keys precede each quad.
+float distanceKey(uint i, vec3 eye) {
+    uint a=3+3*i;
+    precise vec3 d=uintBitsToFloat(uvec3(w[a],w[a+1],w[a+2]))-eye;
+    precise float key=d.x*d.x + d.y*d.y + d.z*d.z;
+    return key;
+}
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    if (i>=pc.count) return;
+    vec3 eye=uintBitsToFloat(uvec3(w[0],w[1],w[2]));
+    uint index=w[pc.dst+i];
+    float key=distanceKey(index,eye);
+    uint rank=i%2048;
+    for (uint base=0; base<pc.count; base+=2048) {
+        if (i/2048==base/2048) continue;
+        uint low=base, high=min(base+2048,pc.count);
+        while (low<high) {
+            uint mid=(low+high)/2;
+            uint other=w[pc.dst+mid];
+            float d=distanceKey(other,eye);
+            if (d>key || (d==key && other<index)) low=mid+1;
+            else high=mid;
+        }
+        rank+=low-base;
+    }
+    emitOrder(pc.dst+pc.count,rank,index);
+}

@@ -53,4 +53,17 @@ public final class FastMathModule extends AbstractModule {
     public static float cos(float rad) {
         return SIN_TABLE[(int) (rad * RAD_TO_INDEX + 1024.0F) & 4095];
     }
+
+    /** Fast rational-polynomial atan2 approximation (~0.0003 rad max error, zero allocations). */
+    public static double atan2(double y, double x) {
+        if (x == 0.0D && y == 0.0D) return 0.0D;
+        double ax = x < 0.0D ? -x : x;
+        double ay = y < 0.0D ? -y : y;
+        double a = Math.min(ax, ay) / Math.max(ax, ay);
+        double s = a * a;
+        double r = ((-0.0464964749D * s + 0.15931422D) * s - 0.327622764D) * s * a + a;
+        if (ay > ax) r = 1.5707963267948966D - r;
+        if (x < 0.0D) r = 3.141592653589793D - r;
+        return y < 0.0D ? -r : r;
+    }
 }

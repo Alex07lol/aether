@@ -18,9 +18,74 @@ public final class CombatSessionTracker {
     private static int confirmedHits;
     private static double distanceTravelled;
 
+    private static final java.util.Map<Integer, Contact> contacts = new java.util.HashMap<>();
+    private static final class Contact {
+        final String name;
+        long attack, hurt;
+        Contact(String name) { this.name = name; }
+    }
+
+    public static synchronized void clearContacts() {
+        contacts.clear();
+        lastComboTargetId = -1;
+        comboCount = 0;
+    }
+
+    public static synchronized void attack(int id, String name, long now) {
+        contacts.values().removeIf(c -> now - Math.max(c.attack, c.hurt) > 10000);
+        Contact c = contacts.get(id);
+        if (c == null || !c.name.equals(name)) contacts.put(id, c = new Contact(name));
+        c.attack = now;
+        recordAttackAttempt(id);
+    }
+
+    // A hurt packet has no attacker field. Require a recent local swing on this
+    // exact target, consume it once, and never infer a kill from hurt/death alone.
+    public static synchronized void hurt(int id, String name, long now, long resetMs) {
+        Contact c = contacts.get(id);
+        if (c == null || !c.name.equals(name) || c.attack == 0 || now < c.attack || now - c.attack > 800) return;
+        c.attack = 0;
+        c.hurt = now;
+        recordConfirmedHit(id, resetMs);
+    }
+
+    private static final String VERB =
+        "(?:killed|slain|slew|smashed|eliminated|destroyed|knocked|thrown|shot|defeated|voided|pushed)";
+    private static final String PREFIX = "^(?:\\[[^\\]]{1,32}\\]\\s*)*";
+    private static final String USER = "([a-zA-Z0-9_]{1,16})(?![a-zA-Z0-9_])";
+    private static final java.util.regex.Pattern PASSIVE = java.util.regex.Pattern.compile(
+        PREFIX + USER + "\\s+(?:was |got )?" + VERB + "(?: .{1,60})? by " + USER,
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern ACTIVE = java.util.regex.Pattern.compile(
+        PREFIX + USER + "\\s+" + VERB + "\\s+" + USER, java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    public static synchronized void killMessage(String line, String local, long now) {
+        if (contacts.isEmpty() || line == null || local == null || local.isEmpty()
+                || line.contains(":") || line.contains("<") || line.contains(">")) return;
+        line = line.trim();
+        java.util.regex.Matcher match = PASSIVE.matcher(line);
+        boolean passive = match.find();
+        if (!passive) {
+            match = ACTIVE.matcher(line);
+            if (!match.find()) return;
+        }
+        if (!local.equalsIgnoreCase(match.group(passive ? 2 : 1))) return;
+        String victim = match.group(passive ? 1 : 2);
+        java.util.Iterator<Contact> it = contacts.values().iterator();
+        while (it.hasNext()) {
+            Contact c = it.next();
+            if (c.hurt != 0 && now >= c.hurt && now - c.hurt <= 10000 && victim.equalsIgnoreCase(c.name)) {
+                it.remove();
+                recordKill();
+                return;
+            }
+        }
+    }
+
     private CombatSessionTracker() {}
 
     public static synchronized void resetSession() {
+        clearContacts();
         sessionStartMs = System.currentTimeMillis();
         kills = 0;
         deaths = 0;
@@ -57,6 +122,7 @@ public final class CombatSessionTracker {
 
     public static synchronized void recordSelfDamaged() {
         comboCount = 0;
+        for (Contact c : contacts.values()) c.attack = 0;
     }
 
     public static synchronized void recordKill() {
@@ -66,6 +132,7 @@ public final class CombatSessionTracker {
     }
 
     public static synchronized void recordDeath() {
+        clearContacts();
         deaths++;
         currentStreak = 0;
         comboCount = 0;

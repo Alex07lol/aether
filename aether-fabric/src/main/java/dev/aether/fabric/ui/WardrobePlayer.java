@@ -23,7 +23,16 @@ final class WardrobePlayer {
         current = null;
     }
 
-    private static int mannequin() {
+    private BufferedImage face;
+
+    void setFace(BufferedImage image) {
+        if (face == image) return;
+        if (mannequin != 0) TextureUtil.deleteTexture(mannequin);
+        mannequin = 0;
+        face = image;
+    }
+
+    private int mannequin() {
         BufferedImage skin = new BufferedImage(64,64,BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = skin.createGraphics();
         Random random = new Random(42);
@@ -44,6 +53,7 @@ final class WardrobePlayer {
         g.setColor(new Color(0x172034));
         g.fillRect(9,12,2,1);
         g.fillRect(13,12,2,1);
+        if (face != null) g.drawImage(face,8,8,8,8,null);
         g.dispose();
         int id = MenuArt.upload(skin);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);

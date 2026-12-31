@@ -28,12 +28,18 @@ public final class GlintTint {
 
     private static final Map<String, ResourceLocation> CACHE = new HashMap<String, ResourceLocation>();
     private static boolean failed;
+    private static boolean suppressed;
 
     private GlintTint() {
     }
 
-    /** True when the module is on and No Glint is on. */
+    public static void setSuppressed(boolean value) {
+        suppressed = value;
+    }
+
+    /** True when the module is on and No Glint is on, or glint is suppressed for a distant item. */
     public static boolean hidden() {
+        if (suppressed) return true;
         AbstractModule module = AbstractModule.getModule(GlintColorModule.ID);
         return module != null && module.isEnabled() && module.boolValue("noGlint", false);
     }

@@ -1,5 +1,7 @@
 package dev.aether.fabric.mixin;
 
+import static dev.aether.fabric.graphics.VideoProfile.Option.*;
+
 import dev.aether.fabric.effect.ItemPhysics;
 import dev.aether.fabric.effect.ItemTweaks;
 import net.minecraft.block.Block;
@@ -83,5 +85,30 @@ public abstract class RenderEntityItemMixin {
     private static boolean aether$isBlock(EntityItem item) {
         ItemStack stack = item.getEntityItem();
         return stack != null && stack.getItem() != null && Block.getBlockFromItem(stack.getItem()) != null;
+    }
+
+    @Inject(method="m_03196414", at=@At("HEAD"), cancellable=true, require=1)
+    private void aether$singleCopy(ItemStack stack, CallbackInfoReturnable<Integer> result) {
+        if (ITEMS.get()==1) result.setReturnValue(1);
+    }
+
+    @Inject(method = "doRender(Lnet/minecraft/entity/item/EntityItem;DDDFF)V", at = @At("HEAD"), require = 0)
+    private void aether$suppressDistantGlint(EntityItem entity, double x, double y, double z,
+                                             float entityYaw, float partialTicks,
+                                             org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (x * x + y * y + z * z > 256.0D) {
+            dev.aether.module.AbstractModule cull = dev.aether.module.AbstractModule.getModule(
+                dev.aether.module.impl.performance.EntityCullingModule.ID);
+            if (cull != null && cull.isEnabled()) {
+                dev.aether.fabric.effect.GlintTint.setSuppressed(true);
+            }
+        }
+    }
+
+    @Inject(method = "doRender(Lnet/minecraft/entity/item/EntityItem;DDDFF)V", at = @At("RETURN"), require = 0)
+    private void aether$restoreGlint(EntityItem entity, double x, double y, double z,
+                                     float entityYaw, float partialTicks,
+                                     org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        dev.aether.fabric.effect.GlintTint.setSuppressed(false);
     }
 }

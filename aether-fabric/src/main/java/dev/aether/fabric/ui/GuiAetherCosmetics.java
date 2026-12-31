@@ -195,7 +195,9 @@ public final class GuiAetherCosmetics extends GuiScreen {
             if (details && !shareStatus.equals(SharedCapes.status(mc))) dirty();
             if (chrome==0) chrome=paint();
             if (mc.theWorld==null) {
-                drawRect(0,0,mc.displayWidth,mc.displayHeight,0xff061423);
+                AetherTheme t = AetherTheme.current();
+                int bg = t == AetherTheme.GRAPHITE ? 0xff061423 : ((t.bg & 0x00FFFFFF) | 0xFF000000);
+                drawRect(0,0,mc.displayWidth,mc.displayHeight,bg);
                 GlStateManager.enableBlend();
                 GlStateManager.color(1,1,1,1);
             }

@@ -15,7 +15,6 @@ public abstract class ServerListPingRetryMixin {
         try {
             pinger.ping(server);
         } catch (Exception failure) {
-            failure.printStackTrace();
             if (!(failure instanceof java.io.IOException) && !(failure instanceof io.netty.channel.ChannelException))
                 throw failure;
             System.out.println("[Aether] Retrying server list ping after " + failure.getClass().getSimpleName());

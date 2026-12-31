@@ -29,7 +29,7 @@ public final class UiBlurRenderer {
         | GL11.GL_VIEWPORT_BIT | GL11.GL_TRANSFORM_BIT | GL11.GL_LIGHTING_BIT
         | GL11.GL_FOG_BIT | GL11.GL_SCISSOR_BIT;
 
-    private static final String VERTEX_SHADER =
+    static final String VERTEX_SHADER =
         "#version 120\n"
         + "void main() {\n"
         + "    gl_TexCoord[0] = gl_MultiTexCoord0;\n"
@@ -72,6 +72,8 @@ public final class UiBlurRenderer {
             || mc.thePlayer == null) {
             return;
         }
+        if (mc.currentScreen instanceof dev.aether.fabric.ui.WorldCover
+                && ((dev.aether.fabric.ui.WorldCover) mc.currentScreen).coversWorld()) return;
         AbstractModule module = AbstractModule.getModule(UiBlurModule.ID);
         if (module == null || !module.isEnabled()) {
             return;
@@ -84,7 +86,8 @@ public final class UiBlurRenderer {
         int width = mc.displayWidth;
         int height = mc.displayHeight;
         if (width <= 0 || height <= 0 || radius == 0) return;
-        int scale = module.boolValue("half_resolution", false) ? 2 : 1;
+        int scale = module.boolValue("quarter_resolution", false) ? 4
+                : module.boolValue("half_resolution", false) ? 2 : 1;
         int previousFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         float spread = radius * (amount / 100.0F);
@@ -144,7 +147,7 @@ public final class UiBlurRenderer {
         }
     }
 
-    private static void drawQuad(int texture) {
+    static void drawQuad(int texture) {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
         GL11.glBegin(GL11.GL_QUADS);
         GL11.glTexCoord2f(0.0F, 0.0F);
@@ -203,7 +206,7 @@ public final class UiBlurRenderer {
         return true;
     }
 
-    private static int makeTexture(int width, int height) {
+    static int makeTexture(int width, int height) {
         int texture = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
@@ -225,21 +228,25 @@ public final class UiBlurRenderer {
         targetHeight = -1;
     }
 
-    private static int linkProgram(String vertexSource, String fragmentSource) {
+    static int linkProgram(String vertexSource, String fragmentSource) {
         int vertex = compileShader(GL20.GL_VERTEX_SHADER, vertexSource);
-        int fragment = compileShader(GL20.GL_FRAGMENT_SHADER, fragmentSource);
-        int program = GL20.glCreateProgram();
-        GL20.glAttachShader(program, vertex);
-        GL20.glAttachShader(program, fragment);
-        GL20.glLinkProgram(program);
-        if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == 0) {
-            String log = GL20.glGetProgramInfoLog(program, 1024);
-            GL20.glDeleteProgram(program);
-            throw new IllegalStateException("shader link failed: " + log);
+        int fragment = 0, program = 0;
+        try {
+            fragment = compileShader(GL20.GL_FRAGMENT_SHADER, fragmentSource);
+            program = GL20.glCreateProgram();
+            GL20.glAttachShader(program, vertex);
+            GL20.glAttachShader(program, fragment);
+            GL20.glLinkProgram(program);
+            if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == 0)
+                throw new IllegalStateException("shader link failed: " + GL20.glGetProgramInfoLog(program, 1024));
+            return program;
+        } catch (RuntimeException | LinkageError failure) {
+            if (program != 0) GL20.glDeleteProgram(program);
+            throw failure;
+        } finally {
+            GL20.glDeleteShader(vertex);
+            if (fragment != 0) GL20.glDeleteShader(fragment);
         }
-        GL20.glDeleteShader(vertex);
-        GL20.glDeleteShader(fragment);
-        return program;
     }
 
     private static int compileShader(int type, String source) {

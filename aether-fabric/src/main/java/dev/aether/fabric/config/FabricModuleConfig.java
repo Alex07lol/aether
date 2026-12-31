@@ -17,6 +17,73 @@ public final class FabricModuleConfig {
     private static final long SAVE_DELAY_NANOS = 300_000_000L;
     private static Path file;
     private static boolean loading;
+    private static final Properties profiles = new Properties();
+    private static Properties global;
+    private static String active, lastAddress;
+    private static boolean lastEnabled;
+
+    private static boolean scoped(AbstractModule m) {
+        switch (m.metadata().category()) {
+            case HUD: case GRAPHICS: return true;
+            default: return false;
+        }
+    }
+
+    private static Properties snapshot(boolean onlyScoped) {
+        Properties values = new Properties();
+        for (AbstractModule module : AbstractModule.modules()) {
+            if (onlyScoped && !scoped(module)) continue;
+            String prefix = module.metadata().id() + ".";
+            values.setProperty(prefix + "enabled", Boolean.toString(module.isEnabled()));
+            for (Setting<?> setting : module.settings()) {
+                Object value = setting.value();
+                values.setProperty(prefix + setting.id(), setting.type() == Setting.SettingType.COLOR
+                        ? Integer.toHexString((Integer) value) : String.valueOf(value));
+            }
+        }
+        return values;
+    }
+
+    private static void remember() {
+        Properties current = snapshot(true);
+        for (String key : current.stringPropertyNames()) profiles.setProperty(active + key, current.getProperty(key));
+    }
+
+    public static synchronized void switchServer(String address) {
+        if (file == null) return;
+        AbstractModule module = AbstractModule.getModule("server_profiles");
+        boolean enabled = module != null && module.isEnabled();
+        if (enabled == lastEnabled && java.util.Objects.equals(address, lastAddress)) return;
+        lastEnabled = enabled;
+        lastAddress = address;
+        String next = enabled && address != null && !address.trim().isEmpty()
+                ? "profile." + java.util.UUID.nameUUIDFromBytes(address.trim().toLowerCase(java.util.Locale.ROOT)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "." : null;
+        if (java.util.Objects.equals(active, next)) return;
+        if (active == null) global = snapshot(true);
+        else remember();
+        active = next;
+        loading = true;
+        try {
+            for (AbstractModule m : AbstractModule.modules()) {
+                if (!scoped(m)) continue;
+                String prefix = m.metadata().id() + ".";
+                for (Setting<?> setting : m.settings()) {
+                    String key = prefix + setting.id();
+                    restore(setting, active == null ? global.getProperty(key)
+                            : profiles.getProperty(active + key, global.getProperty(key)));
+                }
+                String key = prefix + "enabled";
+                if (Boolean.parseBoolean(active == null ? global.getProperty(key)
+                        : profiles.getProperty(active + key, global.getProperty(key)))) m.enable();
+                else m.disable();
+            }
+        } finally {
+            loading = false;
+            if (active == null) global = null;
+        }
+        changed();
+    }
     private static boolean dirty;
     private static long saveAfter;
     private static boolean shutdownHookInstalled;
@@ -48,6 +115,13 @@ public final class FabricModuleConfig {
                 System.err.println("[Aether] Could not load module settings: " + error.getMessage());
                 return;
             }
+        }
+        profiles.clear();
+        active = lastAddress = null;
+        global = null;
+        lastEnabled = false;
+        for (String key : values.stringPropertyNames()) {
+            if (key.startsWith("profile.")) profiles.setProperty(key, values.getProperty(key));
         }
         loading = true;
         try {
@@ -108,17 +182,12 @@ public final class FabricModuleConfig {
     /** Also runs during JVM shutdown so a quick exit does not discard a recent change. */
     public static synchronized void flush() {
         if (!dirty || file == null) return;
-        Properties values = new Properties();
-        for (AbstractModule module : AbstractModule.modules()) {
-            String prefix = module.metadata().id() + ".";
-            values.setProperty(prefix + "enabled", Boolean.toString(module.isEnabled()));
-            for (Setting<?> setting : module.settings()) {
-                Object value = setting.value();
-                String serialized = setting.type() == Setting.SettingType.COLOR
-                    ? Integer.toHexString((Integer) value) : String.valueOf(value);
-                values.setProperty(prefix + setting.id(), serialized);
-            }
+        Properties values = snapshot(false);
+        if (active != null) {
+            remember();
+            values.putAll(global);
         }
+        values.putAll(profiles);
         try {
             Files.createDirectories(file.getParent());
             Path temporary = Files.createTempFile(file.getParent(), "aether-", ".tmp");

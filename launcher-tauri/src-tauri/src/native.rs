@@ -81,10 +81,16 @@ pub(super) fn launch(
     }
     let dir = state.game_dir.join("rust");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let shared_options = state.game_dir.join("options.txt");
+    let legacy_rust_options = dir.join("options.txt");
+    if !shared_options.is_file() && legacy_rust_options.is_file() {
+        let _ = fs::copy(&legacy_rust_options, &shared_options);
+    }
     settings.username = clean_username(&settings.username);
     let mut cmd = command(&exe, &settings, server.as_deref());
     let log = fs::File::create(dir.join("game.log")).map_err(|e| e.to_string())?;
-    cmd.env("AETHER_CAPE_DIR", state.game_dir.join("aether/capes"))
+    cmd.env("AETHER_GAME_DIR", &state.game_dir)
+        .env("AETHER_CAPE_DIR", state.game_dir.join("aether/capes"))
         .env("AETHER_REPLAY_DIR", state.game_dir.join("aether/replays"))
         .current_dir(&dir)
         .env("AETHER_RUST_CONFIG_DIR", &dir)

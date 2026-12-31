@@ -16,17 +16,25 @@ public final class NotificationsModule extends AbstractModule {
             .description("Control HUD notification toasts, duration, and Do-Not-Disturb mode")
             .build());
         addBool("doNotDisturb", "Do Not Disturb", false)
-            .onChange(() -> NotificationService.setDoNotDisturb(boolValue("doNotDisturb", false)));
-        addNumber("durationSeconds", "Duration (s)", 4, 1, 10, 1);
+            .onChange(this::sync);
+        addNumber("durationSeconds", "Duration (s)", 4, 1, 10, 1).onChange(this::sync);
     }
 
     @Override
     protected void onEnable() {
+        sync();
+    }
+
+    private void sync() {
+        if (!isEnabled()) return;
+        NotificationService.setDurationSeconds(intValue("durationSeconds", 4));
         NotificationService.setDoNotDisturb(boolValue("doNotDisturb", false));
     }
 
     @Override
     protected void onDisable() {
+        NotificationService.setDurationSeconds(0);
+        NotificationService.setDoNotDisturb(false);
         NotificationService.clear();
     }
 }

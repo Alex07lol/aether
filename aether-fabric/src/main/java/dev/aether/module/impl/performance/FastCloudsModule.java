@@ -25,7 +25,7 @@ public class FastCloudsModule extends AbstractModule {
             .description("Batches fancy clouds and can skip the cloud wall quads")
             .build());
 
-        addBool("simple", "Skip Cloud Walls", true)
+        addBool("simple", "Skip Cloud Walls", false)
             .description("Draw only cloud tops and bottoms; much fewer vertices, close to the vanilla look");
     }
 }

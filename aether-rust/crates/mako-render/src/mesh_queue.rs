@@ -17,7 +17,6 @@ const IN_FLIGHT_PER_WORKER: usize = 32;
 pub const UPLOAD_BYTES_PER_FRAME: usize = 1 << 20;
 const MAX_WORKERS: usize = 8;
 const PARK_TIMEOUT: Duration = Duration::from_millis(250);
-const SUBMIT_BUDGET: Duration = Duration::from_micros(1500);
 const NEAR_FIRST: i32 = 12;
 const DEMOTIONS_PER_POP: usize = 2048;
 
@@ -76,7 +75,7 @@ pub struct MeshQueue {
     order: BinaryHeap<Rank>,
     parked: HashSet<SectionPos>,
     park_times: VecDeque<(Instant, SectionPos)>,
-    in_flight: HashSet<SectionPos>,
+    in_flight: HashMap<SectionPos, u64>,
     ready: Vec<(u32, SectionPos, SectionMesh)>,
     arrived: VecDeque<Outcome>,
     taken: Vec<(SectionPos, bool)>,
@@ -141,7 +140,7 @@ impl MeshQueue {
                 let (_, _, mesh) = self.ready.swap_remove(i);
                 self.discard(mesh);
             }
-            if self.in_flight.contains(&pos) {
+            if self.in_flight.contains_key(&pos) {
                 self.push(&[pos]);
             }
         }
@@ -164,7 +163,7 @@ impl MeshQueue {
     pub fn has_work_where(&self, mut wanted: impl FnMut(SectionPos) -> bool) -> bool {
         self.pending.keys().any(|&pos| wanted(pos))
             || self.parked.iter().any(|&pos| wanted(pos))
-            || self.in_flight.iter().any(|&pos| wanted(pos))
+            || self.in_flight.keys().any(|&pos| wanted(pos))
             || self.ready.iter().any(|(_, pos, _)| wanted(*pos))
     }
 
@@ -174,6 +173,7 @@ impl MeshQueue {
         self.parked.clear();
         self.park_times.clear();
         self.in_flight.clear();
+        self.arrived.clear();
         self.ready.clear();
         self.epoch = self.epoch.wrapping_add(1);
     }
@@ -189,6 +189,9 @@ impl MeshQueue {
         order.clear();
         order.extend(self.pending.keys().map(|&pos| entry(center, pos, false)));
         self.order = BinaryHeap::from(order);
+        for (priority, pos, _) in &mut self.ready {
+            *priority = rank(center, *pos);
+        }
     }
 
     fn comes_first(&self, view: &WorldRenderer, pos: SectionPos) -> bool {
@@ -237,9 +240,9 @@ impl MeshQueue {
         }
     }
 
-    fn unpark_expired(&mut self, now: Instant) {
+    fn unpark_expired(&mut self, now: Instant, deadline: Instant) {
         while let Some(&(since, pos)) = self.park_times.front() {
-            if now.duration_since(since) < PARK_TIMEOUT {
+            if Instant::now() >= deadline || now.duration_since(since) < PARK_TIMEOUT {
                 break;
             }
             self.park_times.pop_front();
@@ -304,17 +307,24 @@ impl MeshQueue {
         self.workers = workers;
     }
 
-    fn collect(&mut self) {
+    fn collect(&mut self, deadline: Instant) {
         let Some(done) = &self.done else {
             return;
         };
-        std::mem::swap(
-            &mut *done.lock().unwrap_or_else(PoisonError::into_inner),
-            &mut self.arrived,
-        );
+        // Leave partially collected outcomes in arrived; do not swap them
+        // back into the worker mailbox or lose their in-flight bookkeeping.
+        if self.arrived.is_empty() {
+            std::mem::swap(
+                &mut *done.lock().unwrap_or_else(PoisonError::into_inner),
+                &mut self.arrived,
+            );
+        }
         let center = self.center.unwrap_or_default();
-        while let Some(outcome) = self.arrived.pop_front() {
-            self.in_flight.remove(&outcome.pos);
+        while Instant::now() < deadline {
+            let Some(outcome) = self.arrived.pop_front() else { break };
+            if self.in_flight.get(&outcome.pos) == Some(&outcome.epoch) {
+                self.in_flight.remove(&outcome.pos);
+            }
             if outcome.epoch != self.epoch || self.pending.contains_key(&outcome.pos) {
                 self.discard(outcome.mesh);
                 continue;
@@ -357,13 +367,14 @@ impl MeshQueue {
         max_bytes: usize,
         mut apply: impl FnMut(SectionPos, &SectionMesh),
     ) -> usize {
-        if self.ready.is_empty() {
+        if self.ready.is_empty() || start.elapsed() >= budget {
             return 0;
         }
         self.ready.sort_unstable_by_key(|entry| Reverse(entry.0));
         let mut applied = 0;
         let mut bytes = 0;
-        while let Some((_, pos, mesh)) = self.ready.pop() {
+        while start.elapsed() < budget {
+            let Some((_, pos, mesh)) = self.ready.pop() else { break };
             bytes += mesh.vertices.len() * std::mem::size_of::<PackedVertex>();
             apply(pos, &mesh);
             self.discard(mesh);
@@ -375,7 +386,7 @@ impl MeshQueue {
         applied
     }
 
-    fn submit(&mut self, world: &World, renderer: &mut WorldRenderer, now: Instant) {
+    fn submit(&mut self, world: &World, renderer: &mut WorldRenderer, now: Instant, deadline: Instant) {
         let Some(jobs) = self.jobs.clone() else {
             return;
         };
@@ -385,12 +396,11 @@ impl MeshQueue {
         let mut taken = std::mem::take(&mut self.taken);
         let epoch = self.epoch;
         let mut sent = 0;
-        let started = Instant::now();
-        while sent < want && started.elapsed() < SUBMIT_BUDGET {
+        while sent < want && Instant::now() < deadline {
             let Some((pos, forced)) = self.pop(Some(renderer)) else {
                 break;
             };
-            if self.in_flight.contains(&pos) {
+            if self.in_flight.contains_key(&pos) {
                 taken.push((pos, forced));
                 continue;
             }
@@ -413,7 +423,7 @@ impl MeshQueue {
                 taken.push((pos, forced));
                 break;
             }
-            self.in_flight.insert(pos);
+            self.in_flight.insert(pos, self.epoch);
             sent += 1;
         }
         for (pos, forced) in taken.drain(..) {
@@ -429,11 +439,13 @@ impl MeshQueue {
         eye: Vec3,
         budget: Duration,
     ) -> usize {
+        let start = Instant::now();
+        let deadline = start + budget;
         let current = renderer.terrain_settings();
         if meshing_part(current) != meshing_part(self.settings) {
             self.epoch = self.epoch.wrapping_add(1);
             let mut stale: Vec<SectionPos> = renderer.resident_positions().collect();
-            stale.extend(self.in_flight.iter().copied());
+            stale.extend(self.in_flight.keys().copied());
             for (_, pos, mesh) in std::mem::take(&mut self.ready) {
                 stale.push(pos);
                 self.discard(mesh);
@@ -446,12 +458,13 @@ impl MeshQueue {
         }
         profiling::scope!("mesh queue");
         self.ensure_workers();
-        let start = Instant::now();
         self.follow(eye, renderer.view_turns());
-        self.unpark_expired(start);
-        self.collect();
+        // The deadline is shared across all phases. A single mesh upload,
+        // snapshot, heap rebuild or settings invalidation remains atomic.
+        self.unpark_expired(start, deadline);
+        self.collect(deadline);
         let applied = self.upload(renderer, budget, start);
-        self.submit(world, renderer, start);
+        self.submit(world, renderer, start, deadline);
         applied
     }
 }
@@ -571,6 +584,16 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_deadline_does_not_consume_ready_meshes() {
+        let mut queue = MeshQueue::default();
+        queue.ready.push((0, pos(0), heavy_mesh(16)));
+        assert_eq!(queue.drain_ready(Duration::ZERO, Instant::now(), 1024, |_, _| {
+            panic!("budget exhausted")
+        }), 0);
+        assert_eq!(queue.ready.len(), 1);
+    }
+
+    #[test]
     fn one_oversized_mesh_still_uploads() {
         let mut queue = MeshQueue::default();
         queue
@@ -587,14 +610,14 @@ mod tests {
         queue.done = Some(Arc::clone(&done));
         queue.ready.push((0, pos(1), heavy_mesh(4)));
         queue.ready.push((1, pos(2), heavy_mesh(4)));
-        queue.in_flight.extend([pos(3), pos(4)]);
+        queue.in_flight.extend([(pos(3), 0), (pos(4), 0)]);
         queue.supersede(&[pos(1), pos(3), pos(9)]);
         done.lock().unwrap().extend([3, 4].map(|x| Outcome {
             epoch: 0,
             pos: pos(x),
             mesh: heavy_mesh(4),
         }));
-        queue.collect();
+        queue.collect(Instant::now() + Duration::from_secs(1));
         let mut ready: Vec<i32> = queue.ready.iter().map(|(_, pos, _)| pos.x).collect();
         ready.sort_unstable();
         assert_eq!(ready, [2, 4]);
@@ -696,8 +719,8 @@ mod tests {
         let eye = Vec3::new(8.0, 8.0, 8.0);
         let mut queue = MeshQueue::default();
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, eye, Duration::ZERO);
-        assert!(queue.in_flight.contains(&pos));
+        queue.pump(&world, &mut renderer, eye, Duration::from_secs(1));
+        assert!(queue.in_flight.contains_key(&pos));
         assert!(!renderer.contains_section(pos));
 
         renderer.set_terrain_settings(TerrainSettings {
@@ -723,13 +746,27 @@ mod tests {
     }
 
     #[test]
+    fn zero_budget_leaves_a_loaded_section_pending() {
+        let world = stone_square(1);
+        let mut renderer = noop_renderer();
+        let pos = SectionPos { x: 0, y: 0, z: 0 };
+        let mut queue = MeshQueue::default();
+        queue.push(&[pos]);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        assert!(queue.pending.contains_key(&pos));
+        assert!(queue.in_flight.is_empty());
+        drain(&mut queue, &world, &mut renderer);
+        assert!(renderer.contains_section(pos));
+    }
+
+    #[test]
     fn a_section_waits_for_its_neighbours_then_meshes_anyway() {
         let world = stone_world();
         let mut renderer = noop_renderer();
         let pos = SectionPos { x: 0, y: 0, z: 0 };
         let mut queue = MeshQueue::default();
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::from_secs(1));
         assert!(queue.parked.contains(&pos));
         assert!(queue.in_flight.is_empty());
         drain(&mut queue, &world, &mut renderer);
@@ -743,9 +780,9 @@ mod tests {
         let pos = SectionPos { x: 0, y: 0, z: 0 };
         let mut queue = MeshQueue::default();
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::from_secs(1));
         assert!(queue.parked.is_empty());
-        assert!(queue.in_flight.contains(&pos));
+        assert!(queue.in_flight.contains_key(&pos));
     }
 
     #[test]
@@ -755,13 +792,13 @@ mod tests {
         let pos = SectionPos { x: 0, y: 0, z: 0 };
         let mut queue = MeshQueue::default();
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::from_secs(1));
         assert!(queue.parked.contains(&pos));
         let world = stone_square(1);
         queue.push(&[pos]);
-        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::from_secs(1));
         assert!(!queue.parked.contains(&pos));
-        assert!(queue.in_flight.contains(&pos));
+        assert!(queue.in_flight.contains_key(&pos));
     }
 
     #[test]

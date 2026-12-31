@@ -56,6 +56,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new RawInputModule());
 
         // Register performance modules (enable safe zero-visual-regression defaults before config load)
+        AbstractModule.registerModule(new dev.aether.module.impl.performance.AdaptiveModule());
         enableDefault(new FpsOptimizerModule());
         enableDefault(new EntityCullingModule());
         enableDefault(new ItemModelCacheModule());
@@ -66,12 +67,13 @@ public final class AetherFabricClient implements ClientModInitializer {
         enableDefault(new FastWeatherModule());
         AbstractModule.registerModule(new LeafCullingModule());
         enableDefault(new ChunkBudgetModule());
+        AbstractModule.registerModule(new TerrainMesherModule());
         enableDefault(new dev.aether.module.impl.performance.FastMathModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.FastRenderModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.SmoothFpsModule());
-        AbstractModule.registerModule(new dev.aether.module.impl.performance.RenderRegionsModule());
+        enableDefault(new dev.aether.module.impl.performance.RenderRegionsModule());
         AbstractModule.registerModule(new dev.aether.module.impl.performance.LazyChunkLoadingModule());
-        AbstractModule.registerModule(new dev.aether.module.impl.performance.SmartAnimationsModule());
+        enableDefault(new dev.aether.module.impl.performance.SmartAnimationsModule());
         dev.aether.module.impl.performance.PriorityBoostModule priorityBoost =
             new dev.aether.module.impl.performance.PriorityBoostModule();
         if (dev.aether.fabric.performance.WindowsPriorityBoost.isSupported()) {
@@ -84,6 +86,7 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new dev.aether.module.impl.graphics.BetterGrassModule());
         if (!glRendering) dev.aether.fabric.effect.LeafCulling.registerTerrainHook();
 
+        AbstractModule.registerModule(new dev.aether.module.impl.interface_.ServerProfilesModule());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.HudGlobalStyle());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.MouseMovementModule());
         AbstractModule.registerModule(new dev.aether.module.impl.hud.PvpAlertsModule());
@@ -162,23 +165,31 @@ public final class AetherFabricClient implements ClientModInitializer {
         AbstractModule.registerModule(new FullbrightModule());
         AbstractModule.registerModule(new CustomCrosshairModule());
         AbstractModule.registerModule(new NoHurtCamModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.AnimationModule());
         AbstractModule.registerModule(new OldAnimationsModule());
         AbstractModule.registerModule(new GlintColorModule());
         AbstractModule.registerModule(new HitEffectsModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.ProjectileTrailModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.SlotHighlightModule());
         AbstractModule.registerModule(new LowFireModule());
         AbstractModule.registerModule(new HitboxModule());
         AbstractModule.registerModule(new ViewModelModule());
         AbstractModule.registerModule(new HitColorModule());
         AbstractModule.registerModule(new ClearWaterModule());
         AbstractModule.registerModule(new ClearGlassModule());
+        AbstractModule.registerModule(new ConnectedGlassModule());
+        AbstractModule.registerModule(new PackCtmModule());
+        AbstractModule.registerModule(new WorldShaderModule());
         AbstractModule.registerModule(new ItemPhysicsModule());
         AbstractModule.registerModule(new SoundTweaksModule());
         AbstractModule.registerModule(new ChunkBordersModule());
         AbstractModule.registerModule(new ItemTweaksModule());
         AbstractModule.registerModule(new NameTagModule());
         AbstractModule.registerModule(new TimeChangerModule());
-        AbstractModule.registerModule(new SkyCustomizationModule());
+        enableDefault(new SkyCustomizationModule());
+        AbstractModule.registerModule(new dev.aether.module.impl.graphics.PackTextModule());
         AbstractModule.registerModule(new ParticleDetailsModule());
+        AbstractModule.registerModule(new ParticleModifierModule());
         AbstractModule.registerModule(new TextureAnimationsModule());
         AbstractModule.registerModule(new TextureQualityModule());
         AbstractModule.registerModule(new EdgeSmoothingModule());
@@ -189,7 +200,11 @@ public final class AetherFabricClient implements ClientModInitializer {
 
         // Motion blur is off on a fresh install; a saved preference still overrides this.
         dev.aether.fabric.font.AetherFontManager.discover(Minecraft.getMinecraft().mcDataDir);
+        dev.aether.fabric.studio.autoclip.AutoClipService.instance().init(Minecraft.getMinecraft().mcDataDir);
+        dev.aether.fabric.studio.blur.BlurRuntimeManager.instance().probeAsync(Minecraft.getMinecraft().mcDataDir);
         dev.aether.fabric.config.FabricModuleConfig.load(Minecraft.getMinecraft().mcDataDir);
+        dev.aether.fabric.graphics.VideoProfile.load(Minecraft.getMinecraft().mcDataDir);
+        dev.aether.fabric.graphics.TerrainDetails.register();
         syncSettings();
         System.out.println("[Aether] client initialised: renderer="
             + (glRendering ? "OpenGL" : "Vulkan (Astatine)")
@@ -214,8 +229,17 @@ public final class AetherFabricClient implements ClientModInitializer {
     public static void onClientTick(Minecraft mc) {
         dev.aether.fabric.cosmetic.SharedCapes.tick(mc);
         dev.aether.fabric.cosmetic.AetherPresence.tick(mc);
+        dev.aether.fabric.config.FabricModuleConfig.switchServer(mc != null && mc.theWorld != null
+                && mc.getCurrentServerData() != null ? mc.getCurrentServerData().serverIP : null);
         dev.aether.fabric.config.FabricModuleConfig.tick();
+        dev.aether.fabric.graphics.TerrainDetails.tick(mc);
         syncSettings();
+        if (Boolean.getBoolean("aether.verifySetup")) dev.aether.fabric.ui.VideoProbe.tick(mc);
+        if (!Boolean.getBoolean("aether.safeMode") && mc.currentScreen instanceof AetherMainMenuScreen && !dev.aether.fabric.graphics.VideoProfile.configured
+                && System.getenv("AETHER_BENCH")==null && System.getenv("AETHER_PROBE")==null) {
+            mc.displayGuiScreen(new dev.aether.fabric.ui.VideoSetup(mc.currentScreen,true));
+            return;
+        }
         // Recover Aether's title screen after a vanilla screen transition.
         if (mc.currentScreen instanceof GuiMainMenu) {
             mc.displayGuiScreen(new AetherMainMenuScreen());
@@ -227,6 +251,7 @@ public final class AetherFabricClient implements ClientModInitializer {
             AetherModuleEffects.tick(mc, false);
             return;
         }
+        KeyState.beginTick();
         if (KeyState.pressed(Keyboard.KEY_RSHIFT) && mc.thePlayer != null) {
             mc.displayGuiScreen(new QuickMenu());
             AetherModuleEffects.tick(mc, false);

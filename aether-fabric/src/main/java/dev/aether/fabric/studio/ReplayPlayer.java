@@ -73,11 +73,16 @@ public final class ReplayPlayer {
     private List<Frame> frames = Collections.emptyList();
     private List<VideoFrame> videoFrames = Collections.emptyList();
     private final BoundedPreviewCache previewCache = new BoundedPreviewCache();
+    private final dev.aether.fabric.studio.audio.AudioPreviewPlayer audioPreview = new dev.aether.fabric.studio.audio.AudioPreviewPlayer();
     private volatile Process previewProc;
     private final List<CameraPathMath.Keyframe> keyframes = new ArrayList<CameraPathMath.Keyframe>();
     private CameraPathMath.Curve curve = CameraPathMath.Curve.SMOOTHSTEP;
     private boolean playing;
     private float speed = 1.0F;
+    private dev.aether.fabric.studio.timeline.TimelineProject preview;
+    public synchronized void previewTimeline(dev.aether.fabric.studio.timeline.TimelineProject project) {
+        preview = project;
+    }
     private long playheadMs;
     private long lastTickMs;
     private String lastError;
@@ -90,10 +95,14 @@ public final class ReplayPlayer {
 
     public synchronized boolean load(File file) {
         lastError = null;
+        preview = null;
         playing = false;
         playheadMs = 0L;
         keyframes.clear();
         if (file == null || !file.isFile()) {
+            stopPreviewDecoder();
+            videoFrames=Collections.emptyList();
+            previewCache.resetForNewRecording();
             frames = Collections.emptyList();
             loadedFile = null;
             lastError = "File not found";
@@ -142,25 +151,34 @@ public final class ReplayPlayer {
         File vid = ReplaySession.videoFileFor(file);
         if (vid != null && vid.isFile()) {
             this.videoFrames = loadVideoFrames(vid);
+            audioPreview.load(file.getParentFile() != null ? file.getParentFile().getParentFile() : null, null);
         } else {
             File mp4 = ReplaySession.mp4FileFor(file);
             if (mp4 != null && mp4.isFile()) {
                 List<VideoFrame> liveList = new CopyOnWriteArrayList<VideoFrame>();
                 this.videoFrames = liveList;
                 startMp4PreviewDecoder(mp4, liveList);
+                audioPreview.load(file.getParentFile() != null ? file.getParentFile().getParentFile() : null, mp4);
             } else {
                 this.videoFrames = Collections.emptyList();
+                audioPreview.load(null, null);
             }
         }
         return !parsed.isEmpty();
     }
 
     private void stopPreviewDecoder() {
+        audioPreview.stop();
         Process p = previewProc;
         previewProc = null;
         if (p != null) {
             p.destroyForcibly();
         }
+    }
+
+    public synchronized void stopAudioPreview() {
+        playing = false;
+        audioPreview.stop();
     }
 
     private void startMp4PreviewDecoder(File mp4File, List<VideoFrame> target) {
@@ -318,11 +336,30 @@ public final class ReplayPlayer {
         if (lastTickMs == 0L) lastTickMs = now;
         long dt = Math.max(0L, Math.min(100L, now - lastTickMs));
         lastTickMs = now;
-        playheadMs += Math.round(dt * speed);
+        if (preview == null || preview.clips().isEmpty()) {
+            playheadMs += Math.round(dt * speed);
+        } else {
+            double remaining = dt * speed;
+            boolean found = false;
+            for (dev.aether.fabric.studio.timeline.TimelineProject.Clip clip : preview.clips()) {
+                if (playheadMs >= clip.outMs) continue;
+                playheadMs = Math.max(playheadMs, clip.inMs);
+                double window = (clip.outMs - playheadMs) / (double) clip.speed;
+                if (remaining < window) {
+                    playheadMs += Math.round(remaining * clip.speed);
+                    found = true;
+                    break;
+                }
+                remaining -= window;
+                playheadMs = clip.outMs;
+            }
+            if (!found) { playing = false; playheadMs = durationMs(); }
+        }
         long dur = durationMs();
         if (playheadMs >= dur) {
             playheadMs = dur;
             playing = false;
+            audioPreview.stop();
         }
     }
 
@@ -364,6 +401,8 @@ public final class ReplayPlayer {
         keyframes.clear();
     }
 
+    public synchronized int keyframeCount() { return keyframes.size(); }
+
     public synchronized List<CameraPathMath.Keyframe> keyframes() {
         return new ArrayList<CameraPathMath.Keyframe>(keyframes);
     }
@@ -372,6 +411,11 @@ public final class ReplayPlayer {
         if (play && playheadMs >= durationMs()) playheadMs = 0L;
         this.playing = play;
         this.lastTickMs = System.currentTimeMillis();
+        if (play) {
+            audioPreview.start(playheadMs, speed);
+        } else {
+            audioPreview.stop();
+        }
     }
 
     public synchronized boolean isPlaying() { return playing; }
@@ -382,6 +426,9 @@ public final class ReplayPlayer {
         else if (speed < 2.0F) speed = 2.0F;
         else if (speed < 4.0F) speed = 4.0F;
         else speed = 0.25F;
+        if (playing) {
+            audioPreview.start(playheadMs, speed);
+        }
     }
 
     public synchronized CameraPathMath.Curve curve() { return curve; }
@@ -391,8 +438,19 @@ public final class ReplayPlayer {
     }
 
     public synchronized long playheadMs() { return playheadMs; }
+    public synchronized void stepFrame(int direction) {
+        setPlaying(false);
+        int index=currentVideoFrameIndex();
+        if(index<0) return;
+        VideoFrame frame=videoFrame(Math.max(0,Math.min(videoFrames.size()-1,index+direction)));
+        if(frame!=null) seekMs(frame.timeMs);
+    }
+
     public synchronized void seekMs(long ms) {
         playheadMs = Math.max(0L, Math.min(durationMs(), ms));
+        if (playing) {
+            audioPreview.start(playheadMs, speed);
+        }
     }
 
     public synchronized long durationMs() {

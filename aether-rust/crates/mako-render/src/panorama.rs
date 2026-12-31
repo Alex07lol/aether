@@ -378,6 +378,7 @@ impl PanoramaRenderer {
                 &self.device,
                 self.format,
                 size,
+                2,
                 self.blur_pipelines.clone(),
             ));
         }
@@ -424,7 +425,7 @@ impl PanoramaRenderer {
                 pass.draw(start..start + VERTICES_PER_FACE, 0..1);
             }
         }
-        blur.draw(encoder, output, true, false);
+        blur.draw(encoder, output, true, false, None);
         // The 1.21.11 screen darkens the panorama itself, with its menu background texture.
         if plain {
             return;

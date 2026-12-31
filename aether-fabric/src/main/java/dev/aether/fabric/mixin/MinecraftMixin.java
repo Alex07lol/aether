@@ -63,11 +63,27 @@ public abstract class MinecraftMixin {
         }
         CpsCounter.pollButtons();
         AetherFabricClient.onClientTick(Minecraft.getMinecraft());
+        dev.aether.fabric.graphics.VulkanControls.tick();
         Bench.tick();
+    }
+
+    @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"), require = 0)
+    private void aether$releaseScaledWorld(CallbackInfo ci) {
+        dev.aether.fabric.graphics.VulkanControls.shutdown();
+        dev.aether.fabric.performance.ItemOcclusion.release();
+        dev.aether.fabric.graphics.WorldScaleRenderer.shutdown();
+    }
+
+    @Inject(method = "runGameLoop", at = @At("HEAD"), require = 0)
+    private void aether$beginChunkFrame(CallbackInfo ci) {
+        dev.aether.module.impl.performance.ChunkBudgetModule.beginFrame();
     }
 
     @Inject(method = "runGameLoop", at = @At("RETURN"), require = 0)
     private void aether$recordFrameDiagnostics(CallbackInfo ci) {
+        dev.aether.module.impl.performance.AdaptiveModule.frame(Minecraft.getMinecraft());
+        dev.aether.fabric.graphics.VulkanControls.frame(Minecraft.getMinecraft());
+        Bench.frame();
         PerfDiagnostics.recordFrame();
         dev.aether.module.impl.hud.TelemetryHudModule.recordFrameSample();
         AbstractModule fastRender = cachedFastRender;
@@ -143,5 +159,13 @@ public abstract class MinecraftMixin {
             target = "Lnet/minecraft/client/multiplayer/PlayerControllerMP;getIsHittingBlock()Z"))
     private boolean aether$oldAnimationsUseWhileMining(PlayerControllerMP controller) {
         return OldAnimations.allowUseWhileMining(controller.getIsHittingBlock());
+    }
+
+    @org.spongepowered.asm.mixin.injection.Redirect(method="updateDisplayMode",at=@At(value="INVOKE",
+        target="Lorg/lwjgl/opengl/Display;setDisplayMode(Lorg/lwjgl/opengl/DisplayMode;)V",remap=false),require=1)
+    private void aether$fullscreen(org.lwjgl.opengl.DisplayMode desktop) throws org.lwjgl.LWJGLException {
+        net.minecraft.client.settings.GameSettings g=((Minecraft)(Object)this).gameSettings;
+        org.lwjgl.opengl.Display.setDisplayMode(g==null || g.overrideWidth<=0 ? desktop :
+            dev.aether.fabric.ui.VideoModes.match(g.overrideWidth,g.overrideHeight,desktop));
     }
 }

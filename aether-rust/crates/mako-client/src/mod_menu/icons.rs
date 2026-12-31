@@ -6,7 +6,21 @@ pub(super) fn of(id: &str) -> Option<&'static [u8]> {
             include_bytes!(concat!("../../assets/aether/mod-", $file, ".png"))
         };
     }
-    Some(if name.contains("fps") || name.contains("speed") {
+    Some(if name.contains("keystrokes") {
+        pick!("keystrokes")
+    } else if name.contains("cps") {
+        pick!("cps")
+    } else if name.contains("armor") {
+        pick!("armor")
+    } else if name.contains("potion") {
+        pick!("potion")
+    } else if name.contains("coordinates") {
+        pick!("coordinates")
+    } else if name.contains("sprint") {
+        pick!("sprint")
+    } else if name.contains("freelook") {
+        pick!("freelook")
+    } else if name.contains("fps") || name.contains("speed") {
         pick!("fps")
     } else if name.contains("crosshair") || name.contains("hit") {
         pick!("hit")

@@ -1,0 +1,35 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define VISIBILITY
+#include "blocks.glsl"
+
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 2, std430) buffer Commands { uint words[]; };
+layout(push_constant) uniform Batch { uint start; uint count; } batch;
+
+// Work in object space so nonuniform scaling and mirrored poses remain conservative.
+bool visible(Draw d, float radius) {
+    mat4 clip = environments[d.textures.w].projection * d.modelView;
+    vec3 pivot = (d.textures.z & (1 << 12)) != 0 ? intBitsToFloat(d.pbr.xyz) : vec3(0);
+    vec4 center = clip * vec4(pivot, 1);
+    mat4 rows = transpose(clip);
+    for (int axis = 0; axis < 3; ++axis) {
+        if (center.w + center[axis] < -radius * length((rows[3] + rows[axis]).xyz) - 0.0001 ||
+            center.w - center[axis] < -radius * length((rows[3] - rows[axis]).xyz) - 0.0001) return false;
+    }
+    return true;
+}
+
+void main() {
+    if (gl_GlobalInvocationID.x >= batch.count) return;
+    uint i = batch.start + gl_GlobalInvocationID.x * 6;
+    float radius = uintBitsToFloat(words[i + 5]);
+    if (radius <= 0.0) return;
+    uint first = words[i + 4];
+    uint end = first + words[i + 1];
+    // Trim invisible runs without disturbing record indices or draw order.
+    while (first < end && !visible(draws[first], radius)) ++first;
+    while (end > first && !visible(draws[end - 1], radius)) --end;
+    words[i + 4] = first;
+    words[i + 1] = end - first;
+}

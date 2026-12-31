@@ -18,13 +18,16 @@ public final class HudGlobalStyle extends AbstractModule {
             .category(ModuleCategory.HUD)
             .description("Shared color, shadow, and background defaults for HUD elements")
             .build());
+        addChoice("clientTheme", "Client Theme", "Graphite",
+            "Graphite", "Monochrome", "Midnight", "Crimson", "Emerald", "Amethyst", "Nordic");
         addColor("textColor", "Global Text Color", 0xFFF0F2F5);
         addBool("textShadow", "Text Shadow", true);
         addBool("background", "Global Background", true);
         addColor("backgroundColor", "Background Color", 0xAA101216);
         addBool("border", "Global Border", false);
         addColor("borderColor", "Border Color", 0xFF6495ED);
-        addChoice("fontFamily", "Global Font", "Minecraft", "Minecraft", "SansSerif", "Monospaced");
+        addChoice("fontFamily", "Global Font", "Minecraft",
+            "Minecraft", "Plus Jakarta Sans", "Poppins", "Tektur", "JetBrains Mono", "Inter", "SansSerif", "Monospaced");
         addNumber("fontSize", "Font Size", 18, 12, 28, 1);
     }
 

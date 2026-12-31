@@ -1,0 +1,127 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "terrain_worker.glsl"
+
+// Each frontier is consumed in queue order. Link tests run in parallel;
+// the ordered append preserves the nearest-first scheduling of equal depths.
+shared uint head, tail, stopAt;
+shared uint winners[12]; // One bit per possible edge in this batch.
+const ivec3 delta[6] = ivec3[](ivec3(0,-1,0),ivec3(0,1,0),ivec3(0,0,-1),
+    ivec3(0,0,1),ivec3(-1,0,0),ivec3(1,0,0));
+uint node(uint slot) { return 6+slot*5; }
+uint queueAt(uint i) { return pc.dst+1+i; }
+uint incoming(uint slot) { return queueAt(pc.count+slot); }
+uint owner(uint slot) { return incoming(pc.count+slot); }
+int wrap(int x, int size) { return (x%size+size)%size; }
+int findNode(ivec3 p) {
+    if (p.y<0 || p.y>=16) return -1;
+    int size = int(w[0]);
+    int slot = (wrap(p.z,size)*size + wrap(p.x,size))*16+p.y;
+    uint a = node(uint(slot));
+    if ((w[a+4]&1)==0 || int(w[a+2])!=p.x || int(w[a+3])!=p.z) return -1;
+    return slot;
+}
+uint outgoing(uint a, ivec3 d, uint mask, int pad, bool origin) {
+    if (mask == 0 || (w[5]!=0 && (w[a+4]&2)==0)) return 0;
+    uint result = 0;
+    for (int to=0;to<6;++to) {
+        int axis = (to/2+1)%3;
+        if (d[axis]*delta[to][axis] < -pad) continue;
+        if (!origin && w[5]!=0) {
+            uint shift=uint(to*6);
+            uint links = (w[a]>>shift) & 63u;
+            if (to==5) links |= (w[a+1]&15u)<<2;
+            if (max(abs(d[(axis+1)%3]),abs(d[(axis+2)%3])) > abs(d[axis])+1+pad*2)
+                links &= ~(1u<<(to^1));
+            if ((links&mask)==0) continue;
+        }
+        result |= 1u<<to;
+    }
+    return result;
+}
+void main() {
+    uint lane=gl_LocalInvocationID.x;
+    ivec3 origin=ivec3(w[2],w[3],w[4]);
+    int root=findNode(origin);
+    for (uint i=lane;i<pc.count;i+=64) {
+        w[incoming(i)]=0;
+        w[owner(i)]=0xffffffffu;
+    }
+    memoryBarrierBuffer(); barrier();
+    if (lane==0) {
+        head=0; tail=0;
+        if (root>=0) {
+            w[queueAt(0)]=uint(root);
+            w[incoming(uint(root))]=4095;
+            w[owner(uint(root))]=0;
+            tail=1;
+        }
+        stopAt=tail;
+    }
+    memoryBarrierBuffer(); barrier();
+    while (head < tail) {
+        uint i=head+lane;
+        uint batch=min(stopAt-head,64u);
+        if (lane<12) winners[lane]=0;
+        uint edges[6];
+        if (lane<batch) {
+            uint slot=w[queueAt(i)];
+            uint a=node(slot);
+            ivec3 p=ivec3(w[a+2],slot%16,w[a+3]);
+            uint masks=w[incoming(slot)];
+            uint wide=outgoing(a,p-origin,masks&63u,1,int(slot)==root);
+            uint regular=outgoing(a,p-origin,masks>>6,0,int(slot)==root);
+            w[queueAt(i)]=slot | ((masks>>6)!=0 ? 0x80000000u : 0u);
+            for (int dir=0;dir<6;++dir) {
+                uint edge=0;
+                ivec3 q=p+delta[dir];
+                if ((((wide|regular)>>dir)&1)!=0 && abs(q.x-origin.x)<=int(w[1]) && abs(q.z-origin.z)<=int(w[1])) {
+                    int next=findNode(q);
+                    if (next>=0) edge=(uint(next)<<12) | ((((wide>>dir)&1) | (((regular>>dir)&1)<<6))<<(dir^1));
+                }
+                edges[dir]=edge;
+            }
+        }
+        memoryBarrierBuffer(); barrier();
+        // All reads of this frontier must finish before back edges update it.
+        // Elect the earliest parent in queue order, even across batches.
+        if (lane<batch) {
+            for (uint d=0;d<6;d++) {
+                uint e=edges[d];
+                if (e==0) continue;
+                atomicOr(w[incoming(e>>12)],e&4095u);
+                atomicMin(w[owner(e>>12)],i*6+d+1);
+            }
+        }
+        memoryBarrierBuffer(); barrier();
+        uint selected=0;
+        if (lane<batch) {
+            for (uint d=0;d<6;d++) {
+                if (edges[d]==0 || w[owner(edges[d]>>12)]!=i*6+d+1) continue;
+                uint bit=lane*6+d;
+                atomicOr(winners[bit/32],1u<<(bit%32));
+                selected|=1u<<d;
+            }
+        }
+        barrier();
+        uint end=tail;
+        if (selected!=0 || lane==0) {
+            uint limit=lane==0 ? 384u : lane*6;
+            for (uint j=0;j<limit/32;j++) end+=bitCount(winners[j]);
+            if (lane!=0) end+=bitCount(winners[limit/32]&((1u<<(limit%32))-1u));
+        }
+        uint pos=lane==0 ? tail : end;
+        while (selected!=0) {
+            w[queueAt(pos++)]=edges[findLSB(selected)]>>12;
+            selected&=selected-1;
+        }
+        barrier();
+        if (lane==0) {
+            tail=end;
+            head+=batch;
+            if (head==stopAt) stopAt=tail;
+        }
+        memoryBarrierBuffer(); barrier();
+    }
+    if (lane==0) w[pc.dst]=tail;
+}

@@ -667,24 +667,143 @@ impl ModConfig {
         serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default()
     }
 
+const SHARED_MODULE_MAP: &[(&str, &str)] = &[
+    (crate::FPS, "hud_fps"),
+    (crate::CPS, "hud_cps"),
+    (crate::KEYSTROKES, "hud_keystrokes"),
+    (crate::COORDINATES, "hud_coordinates"),
+    (crate::SPEEDOMETER, "hud_speed"),
+    (crate::MEMORY, "hud_memory"),
+    (crate::CLOCK, "hud_clock"),
+    (crate::DIRECTION, "hud_direction"),
+    (crate::PING, "hud_ping"),
+    (crate::SERVER_ADDRESS, "hud_server"),
+    (crate::POTION_STATUS, "hud_potions"),
+    (crate::ARMOR_STATUS, "hud_armor"),
+    (crate::DAY_COUNTER, "hud_day"),
+    (crate::TOGGLE_SPRINT, "toggle_sprint"),
+    (crate::TOGGLE_SNEAK, "toggle_sneak"),
+    (crate::FREELOOK, "freelook"),
+    (crate::SNAPLOOK, "snaplook"),
+    (crate::ZOOM, "zoom"),
+    (crate::BLOCK_OUTLINE, "block_overlay"),
+    (crate::CUSTOM_CROSSHAIR, "custom_crosshair"),
+    (crate::FULLBRIGHT, "fullbright"),
+    (crate::HURT_CAM, "no_hurt_cam"),
+    (crate::MOTION_BLUR, "motion_blur"),
+    (crate::MENU_BLUR, "ui_blur"),
+    (crate::OLD_ANIMATIONS, "old_animations"),
+    (crate::LOW_FIRE, "low_fire"),
+    (crate::VIEW_MODEL, "view_model"),
+    (crate::ITEM_PHYSICS, "item_physics"),
+    (crate::HITBOX, "hitbox"),
+    (crate::CHUNK_BORDERS, "chunk_borders"),
+    (crate::HIT_COLOUR, "hit_color"),
+    (crate::GLINT_COLOR, "glint_color"),
+    (crate::NAMETAG, "nametag"),
+    (crate::CUSTOM_SKY, "sky_customization"),
+    (crate::CLEAR_WATER, "clear_water"),
+    (crate::CLEAR_GLASS, "clear_glass"),
+    (crate::DYNAMIC_LIGHTS, "dynamic_lights"),
+    (crate::BETTER_GRASS, "better_grass"),
+    (crate::EDGE_SMOOTHING, "edge_smoothing"),
+    (crate::SOUND_TWEAKS, "sound_tweaks"),
+    (crate::NICK_HIDER, "nick_hider"),
+    (crate::SCOREBOARD, "scoreboard_customizer"),
+    (crate::BOSS_BAR, "boss_bar_customizer"),
+    (crate::TAB_LIST, "tab_list_customizer"),
+    (crate::CHAT, "chat_customizer"),
+    (crate::INVENTORY_HUD, "inventory_hud"),
+    (crate::PAPER_DOLL, "paper_doll"),
+    (crate::CONFIRM_DISCONNECT, "confirm_disconnect"),
+    (crate::RECONNECT, "auto_reconnect"),
+    (crate::COSMETICS, "cape"),
+];
+
+fn shared_fabric_modules_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("AETHER_GAME_DIR")
+        .filter(|d| !d.is_empty())
+        .map(|d| std::path::PathBuf::from(d).join("config").join("aether-modules.properties"))
+}
+
+fn parse_properties(text: &str) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('!') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            map.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    map
+}
+
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let file = match std::fs::File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
+        let mut config = match std::fs::File::open(path) {
+            Ok(file) => {
+                let mut text = String::new();
+                file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text)?;
+                if text.len() as u64 > MAX_CONFIG_BYTES {
+                    return Err(ConfigError::TooLarge);
+                }
+                Self::from_json(&text)?
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(error) => return Err(error.into()),
         };
-        let mut text = String::new();
-        file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text)?;
-        if text.len() as u64 > MAX_CONFIG_BYTES {
-            return Err(ConfigError::TooLarge);
+        if let Some(shared) = Self::shared_fabric_modules_path().filter(|p| p.is_file()) {
+            let shared_newer = match (
+                std::fs::metadata(&shared).and_then(|m| m.modified()),
+                std::fs::metadata(path).and_then(|m| m.modified()),
+            ) {
+                (Ok(s), Ok(m)) => s >= m,
+                (Ok(_), Err(_)) => true,
+                _ => false,
+            };
+            if shared_newer && let Ok(text) = std::fs::read_to_string(&shared) {
+                let props = Self::parse_properties(&text);
+                for &(rust_id, fabric_id) in Self::SHARED_MODULE_MAP {
+                    let key = format!("{fabric_id}.enabled");
+                    if let Some(val) = props.get(&key) {
+                        if val == "true" {
+                            config.set_enabled(rust_id, true);
+                        } else if val == "false" {
+                            config.set_enabled(rust_id, false);
+                        }
+                    }
+                }
+            }
         }
-        Self::from_json(&text)
+        Ok(config)
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        write_atomically(path, self.to_json().as_bytes())
+        write_atomically(path, self.to_json().as_bytes())?;
+        if let Some(shared) = Self::shared_fabric_modules_path() {
+            let mut props = std::fs::read_to_string(&shared)
+                .map(|t| Self::parse_properties(&t))
+                .unwrap_or_default();
+            for &(rust_id, fabric_id) in Self::SHARED_MODULE_MAP {
+                props.insert(
+                    format!("{fabric_id}.enabled"),
+                    self.enabled(rust_id).to_string(),
+                );
+            }
+            if let Some(parent) = shared.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let mut out = String::from("# Shared Aether module configuration\n");
+            for (k, v) in &props {
+                out.push_str(k);
+                out.push('=');
+                out.push_str(v);
+                out.push('\n');
+            }
+            let _ = write_atomically(&shared, out.as_bytes());
+        }
+        Ok(())
     }
 
     pub fn enabled(&self, id: &str) -> bool {

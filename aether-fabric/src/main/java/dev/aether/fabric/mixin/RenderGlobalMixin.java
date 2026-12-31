@@ -1,5 +1,7 @@
 package dev.aether.fabric.mixin;
 
+import static dev.aether.fabric.graphics.VideoProfile.Option.*;
+
 import dev.aether.fabric.debug.UiProbe;
 import dev.aether.fabric.effect.CloudRenderer;
 import dev.aether.fabric.performance.EntityTickCull;
@@ -26,6 +28,7 @@ import net.minecraft.util.BlockPos;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.ResourceLocation;
 import org.lwjgl.opengl.GL11;
+import net.minecraft.client.renderer.GlStateManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -62,15 +65,17 @@ public abstract class RenderGlobalMixin {
         if (lazy == null) lazy = aether$cachedLazy = AbstractModule.getModule(dev.aether.module.impl.performance.LazyChunkLoadingModule.ID);
         boolean budgetOn = budget != null && budget.isEnabled();
         boolean lazyOn = lazy != null && lazy.isEnabled();
-        if (!diagOn && !budgetOn && !lazyOn) {
+        int adaptive = dev.aether.module.impl.performance.AdaptiveModule.chunkMs();
+        if (!diagOn && !budgetOn && !lazyOn && adaptive == 0) {
             aether$chunkStartNs = 0L;
             aether$chunkCapped = false;
             return finishTimeNano;
         }
         aether$chunkStartNs = System.nanoTime();
         aether$chunkCapped = false;
-        if (budgetOn || lazyOn) {
-            int ms = budgetOn ? Math.max(1, budget.intValue("budgetMs", 4)) : 2;
+        if (budgetOn || lazyOn || adaptive > 0) {
+            int ms = budgetOn ? Math.max(1, budget.intValue("budgetMs", 4)) : (lazyOn ? 2 : adaptive);
+            if (adaptive > 0) ms = Math.min(ms, adaptive);
             if (lazyOn && ms > 2) ms = 2;
             long capDeadline = aether$chunkStartNs + ms * 1_000_000L;
             if (finishTimeNano > capDeadline) {
@@ -94,6 +99,12 @@ public abstract class RenderGlobalMixin {
     private void aether$beginEntityPass(Entity renderViewEntity, ICamera camera, float partialTicks,
                                         CallbackInfo ci) {
         EntityTickCull.beginPass();
+        dev.aether.fabric.performance.ItemOcclusion.begin(renderViewEntity);
+    }
+
+    @Inject(method = "renderEntities", at = @At("RETURN"), require = 1)
+    private void aether$finishEntityPass(CallbackInfo ci) {
+        dev.aether.fabric.performance.ItemOcclusion.end();
     }
 
     /**
@@ -112,7 +123,7 @@ public abstract class RenderGlobalMixin {
         }
         if (UiProbe.HOOKS) UiProbe.hit("fancy cloud pass");
         CloudRenderer.renderFancy(mc, mc.theWorld, mc.getTextureManager(), cloudTickCounter,
-            partialTicks, pass, module.boolValue("simple", true));
+            partialTicks, pass, module.boolValue("simple", false));
         ci.cancel();
     }
 
@@ -139,23 +150,34 @@ public abstract class RenderGlobalMixin {
         IBlockState state = mc.theWorld.getBlockState(pos);
         Block block = state.getBlock();
         block.setBlockBoundsBasedOnState(mc.theWorld, pos);
-        AxisAlignedBB box = block.getSelectedBoundingBox(mc.theWorld, pos).expand(0.002D, 0.002D, 0.002D);
+        AxisAlignedBB bounds = block.getSelectedBoundingBox(mc.theWorld, pos);
+        if (bounds == null) return;
+        // Selection geometry is submitted relative to the interpolated camera.
+        AxisAlignedBB box = bounds.expand(0.002D, 0.002D, 0.002D).offset(
+            -player.lastTickPosX - (player.posX - player.lastTickPosX) * partialTicks,
+            -player.lastTickPosY - (player.posY - player.lastTickPosY) * partialTicks,
+            -player.lastTickPosZ - (player.posZ - player.lastTickPosZ) * partialTicks);
         boolean throughWalls = module.boolValue("throughWalls", false);
-        if (throughWalls) {
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-        }
-        if (fill) {
-            drawFill(box, module.intValue("fillColor", 0x4452BEEB));
-        }
-        if (outline) {
-            int color = module.intValue("color", 0x8852BEEB);
-            GL11.glLineWidth(module.intValue("thickness", 2));
-            RenderGlobal.drawOutlinedBoundingBox(box,
-                color >> 16 & 255, color >> 8 & 255, color & 255, color >>> 24 & 255);
-            GL11.glLineWidth(1.0F);
-        }
-        if (throughWalls) {
-            GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GlStateManager.enableBlend();
+        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.disableTexture2D();
+        GlStateManager.depthMask(false);
+        if (throughWalls) GlStateManager.disableDepth();
+        try {
+            if (fill) drawFill(box, module.intValue("fillColor", 0x4452BEEB));
+            if (outline) {
+                int color = module.intValue("color", 0x8852BEEB);
+                GL11.glLineWidth(module.intValue("thickness", 2));
+                RenderGlobal.drawOutlinedBoundingBox(box,
+                    color >> 16 & 255, color >> 8 & 255, color & 255, color >>> 24);
+            }
+        } finally {
+            if (outline) GL11.glLineWidth(1.0F);
+            if (throughWalls) GlStateManager.enableDepth();
+            GlStateManager.depthMask(true);
+            GlStateManager.enableTexture2D();
+            GlStateManager.disableBlend();
+            GlStateManager.color(1, 1, 1, 1);
         }
         ci.cancel();
     }
@@ -165,11 +187,6 @@ public abstract class RenderGlobalMixin {
         int g = color >> 8 & 255;
         int b = color & 255;
         int a = color >>> 24 & 255;
-        GL11.glDisable(GL11.GL_TEXTURE_2D);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GL11.glDisable(GL11.GL_LIGHTING);
-        GL11.glDepthMask(false);
         Tessellator tessellator = Tessellator.getInstance();
         WorldRenderer renderer = tessellator.getWorldRenderer();
         renderer.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION_COLOR);
@@ -189,10 +206,6 @@ public abstract class RenderGlobalMixin {
         quad(renderer, box.maxX, box.minY, box.minZ, box.maxX, box.maxY, box.minZ,
             box.maxX, box.maxY, box.maxZ, box.maxX, box.minY, box.maxZ, r, g, b, a);
         tessellator.draw();
-        GL11.glDepthMask(true);
-        GL11.glEnable(GL11.GL_LIGHTING);
-        GL11.glDisable(GL11.GL_BLEND);
-        GL11.glEnable(GL11.GL_TEXTURE_2D);
     }
 
     private static void quad(WorldRenderer renderer, double x1, double y1, double z1,
@@ -222,8 +235,11 @@ public abstract class RenderGlobalMixin {
             ordinal = 0),
         require = 0
     )
-    private void aether$sun(TextureManager manager, ResourceLocation location) {
+    private void aether$sun(TextureManager manager, ResourceLocation location, float partial, int pass) {
         AbstractModule module = AbstractModule.getModule(SkyCustomizationModule.ID);
+        if (module != null && module.isEnabled() && module.boolValue("packSky", true)) {
+            dev.aether.fabric.graphics.PackSky.draw(manager, partial);
+        }
         if (module != null && module.isEnabled() && !module.boolValue("sun", true)) {
             manager.bindTexture(aether$transparent());
         } else {
@@ -255,5 +271,18 @@ public abstract class RenderGlobalMixin {
                 .getDynamicTextureLocation("aether_transparent", new DynamicTexture(image));
         }
         return aether$transparent;
+    }
+
+    @Redirect(method={"renderClouds","renderCloudsFancy"},at=@At(value="INVOKE",
+        target="Lnet/minecraft/world/WorldProvider;getCloudHeight()F"),require=2)
+    private float aether$cloudHeight(net.minecraft.world.WorldProvider provider) {
+        return provider.getCloudHeight()+HEIGHT.get();
+    }
+
+    @Redirect(method="renderBlockLayer",at=@At(value="INVOKE",
+        target="Lnet/minecraft/client/renderer/chunk/ChunkRenderDispatcher;updateTransparencyLater(Lnet/minecraft/client/renderer/chunk/RenderChunk;)Z"))
+    private boolean aether$sort(net.minecraft.client.renderer.chunk.ChunkRenderDispatcher dispatcher,
+                               net.minecraft.client.renderer.chunk.RenderChunk chunk) {
+        return TRANSLUCENT.get()==1 || dispatcher.updateTransparencyLater(chunk);
     }
 }

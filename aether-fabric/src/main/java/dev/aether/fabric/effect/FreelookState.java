@@ -77,7 +77,7 @@ public final class FreelookState {
             && allowMovement && mc.currentScreen == null;
         if (on) {
             int key = module.keybind();
-            on = key == Keyboard.KEY_NONE || Keyboard.isKeyDown(key);
+            on = key > Keyboard.KEY_NONE && Keyboard.isKeyDown(key);
         }
         if (on) {
             if (!active) {

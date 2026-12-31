@@ -10,6 +10,7 @@ public final class FrametimeRingBuffer {
 
     private final double[] samples;
     private final double[] scratch;
+    private boolean dirty;
     private int head;
     private int count;
     private double sum;
@@ -25,10 +26,13 @@ public final class FrametimeRingBuffer {
     public synchronized void record(double valueMs) {
         if (!Double.isFinite(valueMs) || valueMs < 0.0D) return;
         if (count == samples.length) {
+            // Evict the delta between the two oldest samples along with the oldest sample.
+            jitterSum = Math.max(0.0D, jitterSum - Math.abs(samples[head] - samples[(head + 1) % samples.length]));
             sum -= samples[head];
         } else {
             count++;
         }
+        dirty = true;
         samples[head] = valueMs;
         sum += valueMs;
         if (!Double.isNaN(lastSample)) {
@@ -68,8 +72,7 @@ public final class FrametimeRingBuffer {
      */
     public synchronized double percentile(double p) {
         if (count == 0) return 0.0D;
-        System.arraycopy(samples, 0, scratch, 0, count);
-        Arrays.sort(scratch, 0, count);
+        sortIfNeeded();
         int idx = (int) Math.ceil(Math.max(0.0D, Math.min(1.0D, p)) * count) - 1;
         idx = Math.max(0, Math.min(count - 1, idx));
         return scratch[idx];
@@ -81,8 +84,7 @@ public final class FrametimeRingBuffer {
      */
     public synchronized double lowFps(double fraction) {
         if (count == 0) return 0.0D;
-        System.arraycopy(samples, 0, scratch, 0, count);
-        Arrays.sort(scratch, 0, count);
+        sortIfNeeded();
         int tailCount = Math.max(1, (int) Math.ceil(count * fraction));
         double tailSum = 0.0D;
         for (int i = count - tailCount; i < count; i++) {
@@ -92,7 +94,15 @@ public final class FrametimeRingBuffer {
         return avgSlowMs > 0.0001D ? 1000.0D / avgSlowMs : 0.0D;
     }
 
+    private void sortIfNeeded() {
+        if (!dirty) return;
+        System.arraycopy(samples, 0, scratch, 0, count);
+        Arrays.sort(scratch, 0, count);
+        dirty = false;
+    }
+
     public synchronized void clear() {
+        dirty = false;
         head = 0;
         count = 0;
         sum = 0.0D;

@@ -25,6 +25,10 @@ import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.gui.inventory.GuiInventory;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.client.renderer.Tessellator;
+import net.minecraft.client.renderer.WorldRenderer;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import org.lwjgl.opengl.GL11;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.ItemStack;
 import org.lwjgl.input.Mouse;
@@ -44,9 +48,9 @@ public final class AetherHud {
     /** Enabled HUD readouts, rebuilt only when a module is enabled or disabled. */
     private static int hudListVersion = -1;
     private static List<HudTextModule> enabledHudModules = Collections.emptyList();
-    private static AbstractModule cachedCrosshair, cachedDamageOverlay, cachedMouseMove, cachedPvpAlerts;
+    private static AbstractModule cachedCrosshair, cachedDamageOverlay, cachedPvpAlerts;
     private static AbstractModule cachedTeamHud, cachedInventoryHud, cachedPaperDoll;
-    private static boolean anyTelemetryEnabled;
+    private static final List<TelemetryHudModule> telemetry = new ArrayList<TelemetryHudModule>();
     private static boolean drawingPaperDoll;
 
     private static ScaledResolution cachedRes;
@@ -71,7 +75,7 @@ public final class AetherHud {
         if (mc.thePlayer == null || mc.fontRendererObj == null || mc.currentScreen != null) {
             return;
         }
-        enabledHudModules(); // refreshes cached module refs when stateVersion changes
+        List<HudTextModule> enabled = enabledHudModules();
         ScaledResolution resolution = resolution(mc);
         FontRenderer font = mc.fontRendererObj;
 
@@ -79,7 +83,9 @@ public final class AetherHud {
         drawDamageOverlay(resolution);
 
         drawToggleStatus(mc, resolution, font);
-        drawInfo(mc, resolution, font);
+        for (HudTextModule hud : enabled) {
+            measureAndDraw(mc, hud, resolution, font, false, true);
+        }
         drawMouseMovement(mc, resolution, font);
         drawPvpAlerts(mc, resolution, font);
         drawTeamHud(mc, resolution, font);
@@ -87,6 +93,18 @@ public final class AetherHud {
         drawInventoryHud(mc, resolution, font);
         drawPaperDoll(mc, resolution);
         drawNotifications(resolution, font);
+        dev.aether.fabric.studio.ReplaySession recording=dev.aether.fabric.studio.ReplaySession.instance();
+        if(recording.isRecording()) {
+            AbstractModule controls=AbstractModule.getModule(dev.aether.module.impl.interface_.AetherStudioModule.ID);
+            String status="REC  "+recording.elapsedSeconds()+"s"+recording.audioStatus();
+            if(controls!=null && controls.isEnabled()){
+                status+="   "+KeyState.name(controls.intValue("recordKey",68))+" Stop";
+                if(recording.bufferDirectory()!=null) status+="   "+KeyState.name(controls.intValue("saveClipKey",67))+" Clip";
+            }
+            font.drawStringWithShadow(status,resolution.getScaledWidth()-font.getStringWidth(status)-6,5,0xFFFF7777);
+        }
+        String budget = dev.aether.module.impl.performance.AdaptiveModule.status();
+        if (!budget.isEmpty()) font.drawStringWithShadow(budget, 4, resolution.getScaledHeight() - 34, 0xFFFFFFFF);
     }
 
     private static List<HudTextModule> enabledHudModules() {
@@ -101,17 +119,15 @@ public final class AetherHud {
             enabledHudModules = found;
             cachedCrosshair = AbstractModule.getModule(CustomCrosshairModule.ID);
             cachedDamageOverlay = AbstractModule.getModule(DamageOverlayModule.ID);
-            cachedMouseMove = AbstractModule.getModule(MouseMovementModule.ID);
             cachedPvpAlerts = AbstractModule.getModule(PvpAlertsModule.ID);
             cachedTeamHud = AbstractModule.getModule(TeamHudModule.ID);
             cachedInventoryHud = AbstractModule.getModule(InventoryHudModule.ID);
             cachedPaperDoll = AbstractModule.getModule(PaperDollModule.ID);
-            boolean tel = false;
+            telemetry.clear();
             for (TelemetryHudModule.Mode m : TelemetryHudModule.Mode.values()) {
                 AbstractModule raw = AbstractModule.getModule(m.id);
-                if (raw instanceof TelemetryHudModule && raw.isEnabled()) { tel = true; break; }
+                if (raw instanceof TelemetryHudModule && raw.isEnabled()) telemetry.add((TelemetryHudModule) raw);
             }
-            anyTelemetryEnabled = tel;
             hudListVersion = version;
         }
         return enabledHudModules;
@@ -133,12 +149,6 @@ public final class AetherHud {
 
         public boolean contains(int px, int py) {
             return px >= x && px <= x + width && py >= y && py <= y + height;
-        }
-    }
-
-    private static void drawInfo(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
-        for (HudTextModule hud : enabledHudModules()) {
-            measureAndDraw(mc, hud, resolution, font, false, true);
         }
     }
 
@@ -196,6 +206,7 @@ public final class AetherHud {
             if (!editorPreview) return null;
             value = "[" + hud.metadata().name() + "]";
         }
+        value = dev.aether.fabric.studio.CapturePrivacy.mask(value);
         int tw = AetherFontManager.stringWidth(mc, fontFamily, fontSize, value);
         int baseW = tw + 5;
         int baseH = 12;
@@ -261,23 +272,27 @@ public final class AetherHud {
             if (count == 0) {
                 font.drawStringWithShadow("Armor", 4, 5, textColor);
             } else {
-                RenderHelper.enableGUIStandardItemLighting();
-                for (int i = 0; i < count; i++) {
-                    ItemStack s = slots[i];
-                    int ry = i * 18 + 1;
-                    mc.getRenderItem().renderItemAndEffectIntoGUI(s, 2, ry);
-                    if (s.isItemStackDamageable() && s.getMaxDamage() > 0) {
-                        int rem = Math.max(0, s.getMaxDamage() - s.getItemDamage());
-                        int pct = rem * 100 / s.getMaxDamage();
-                        int col = pct <= 15 ? 0xFFEF6464 : pct <= 40 ? 0xFFE5C07B : textColor;
-                        font.drawStringWithShadow(rem + " (" + pct + "%)", 20, ry + 4, col);
-                    }
-                }
-                RenderHelper.disableStandardItemLighting();
+                drawArmorRows(mc, font, slots, count, textColor);
             }
             GlStateManager.popMatrix();
         }
         return new HudBounds(x, y, scaledW, scaledH);
+    }
+
+    static void drawArmorRows(Minecraft mc, FontRenderer font, ItemStack[] slots, int count, int textColor) {
+        RenderHelper.enableGUIStandardItemLighting();
+        for (int i = 0; i < count; i++) {
+            ItemStack s = slots[i];
+            int ry = i * 18 + 1;
+            mc.getRenderItem().renderItemAndEffectIntoGUI(s, 2, ry);
+            if (s.isItemStackDamageable() && s.getMaxDamage() > 0) {
+                int rem = Math.max(0, s.getMaxDamage() - s.getItemDamage());
+                int pct = rem * 100 / s.getMaxDamage();
+                int col = pct <= 15 ? 0xFFEF6464 : pct <= 40 ? 0xFFE5C07B : textColor;
+                font.drawStringWithShadow(rem + " (" + pct + "%)", 20, ry + 4, col);
+            }
+        }
+        RenderHelper.disableStandardItemLighting();
     }
 
     private static HudBounds drawTargetHud(Minecraft mc, HudTextModule hud, ScaledResolution resolution,
@@ -359,7 +374,6 @@ public final class AetherHud {
         AbstractModule raw = AbstractModule.getModule(MouseMovementModule.ID);
         if (!(raw instanceof MouseMovementModule) || !raw.isEnabled()) return;
         MouseMovementModule mod = (MouseMovementModule) raw;
-        mod.recordDelta(Mouse.getDX(), Mouse.getDY());
         int size = 44;
         int x = Math.max(2, Math.min(resolution.getScaledWidth() - size - 2,
             resolution.getScaledWidth() * mod.intValue("xPercent", 82) / 100));
@@ -426,11 +440,9 @@ public final class AetherHud {
     }
 
     private static void drawTelemetryHuds(Minecraft mc, ScaledResolution resolution, FontRenderer font) {
-        if (!anyTelemetryEnabled) return;
-        for (TelemetryHudModule.Mode mode : TelemetryHudModule.Mode.values()) {
-            AbstractModule raw = AbstractModule.getModule(mode.id);
-            if (!(raw instanceof TelemetryHudModule) || !raw.isEnabled()) continue;
-            TelemetryHudModule mod = (TelemetryHudModule) raw;
+        for (int i = 0; i < telemetry.size(); i++) {
+            TelemetryHudModule mod = telemetry.get(i);
+            TelemetryHudModule.Mode mode = mod.mode();
             String text = mod.summaryLine();
             int tw = font.getStringWidth(text);
             boolean hasGraph = mode == TelemetryHudModule.Mode.FPS_GRAPH
@@ -452,12 +464,28 @@ public final class AetherHud {
                 int bars = Math.min(w - 8, ring.count());
                 int accent = mod.intValue("color", 0xFF6495ED);
                 double maxVal = mode == TelemetryHudModule.Mode.PING_GRAPH ? 150.0D : 33.3D;
+                if (bars == 0) continue;
+                Tessellator tess = Tessellator.getInstance();
+                WorldRenderer vertices = tess.getWorldRenderer();
+                GlStateManager.enableBlend();
+                GlStateManager.disableTexture2D();
+                GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+                GlStateManager.color(((accent >> 16) & 255) / 255F, ((accent >> 8) & 255) / 255F,
+                        (accent & 255) / 255F, (accent >>> 24) / 255F);
+                vertices.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION);
                 for (int b = 0; b < bars; b++) {
                     double v = ring.sampleAtAge(bars - 1 - b);
                     int bh = Math.max(1, Math.min(16, (int) Math.round((v / maxVal) * 16.0D)));
                     int bx = x + 4 + b;
-                    Gui.drawRect(bx, y + h - 3 - bh, bx + 1, y + h - 3, accent);
+                    int bottom = y + h - 3;
+                    vertices.pos(bx + 1, bottom - bh, 0).endVertex();
+                    vertices.pos(bx, bottom - bh, 0).endVertex();
+                    vertices.pos(bx, bottom, 0).endVertex();
+                    vertices.pos(bx + 1, bottom, 0).endVertex();
                 }
+                tess.draw();
+                GlStateManager.enableTexture2D();
+                GlStateManager.disableBlend();
             }
         }
     }
@@ -547,22 +575,7 @@ public final class AetherHud {
     }
 
     private static void drawNotifications(ScaledResolution resolution, FontRenderer font) {
-        List<NotificationService.Entry> list = NotificationService.active();
-        if (list.isEmpty()) return;
-        int y = resolution.getScaledHeight() - 32;
-        for (int i = list.size() - 1; i >= 0; i--) {
-            NotificationService.Entry e = list.get(i);
-            String text = e.title + ": " + e.message;
-            int w = font.getStringWidth(text) + 12;
-            int x = resolution.getScaledWidth() - w - 8;
-            int accent = e.level == NotificationService.Level.ERROR ? 0xFFEF6464
-                : e.level == NotificationService.Level.WARNING ? 0xFFE5C07B
-                : e.level == NotificationService.Level.SUCCESS ? 0xFF76DC91 : 0xFF6495ED;
-            Gui.drawRect(x, y, x + w, y + 16, 0xCC15171C);
-            Gui.drawRect(x, y, x + 2, y + 16, accent);
-            font.drawStringWithShadow(text, x + 6, y + 4, 0xFFF0F2F5);
-            y -= 20;
-        }
+        AetherToastRenderer.render(resolution);
     }
 
     private static int drawToggleLine(Minecraft mc, FontRenderer font, String moduleId,
@@ -586,20 +599,27 @@ public final class AetherHud {
         if (crosshair.boolValue("hideThirdPerson", true) && mc.gameSettings.thirdPersonView != 0) return;
         int cx = resolution.getScaledWidth() / 2;
         int cy = resolution.getScaledHeight() / 2;
-        int size = crosshair.intValue("size", 8);
-        int gap = crosshair.intValue("gap", 4);
-        int thickness = crosshair.intValue("thickness", 1);
-        int color = crosshair.intValue("color", 0xFFFFFFFF);
-        boolean outline = crosshair.boolValue("outline", false);
-        int outlineColor = crosshair.intValue("outlineColor", 0xFF000000);
-        String shape = crosshair.stringValue("shape", "Cross");
+        drawCrosshairAt(cx + crosshair.intValue("offsetX", 0), cy + crosshair.intValue("offsetY", 0),
+            crosshair.intValue("size", 8), crosshair.intValue("gap", 4), crosshair.intValue("thickness", 1),
+            crosshair.intValue("color", 0xFFFFFFFF), crosshair.boolValue("outline", false),
+            crosshair.intValue("outlineColor", 0xFF000000), crosshair.intValue("dotSize", 0),
+            crosshair.stringValue("shape", "Cross"), crosshair.boolValue("showDot", false));
+    }
+
+    static void drawCrosshairAt(int cx, int cy, int size, int gap, int thickness, int color,
+                                boolean outline, int outlineColor, int dot, String shape, boolean showDot) {
+        if (dot <= 0) dot = thickness;
         int half = thickness / 2;
         int remainder = thickness % 2;
         if ("Dot".equalsIgnoreCase(shape)) {
-            drawCrosshairDot(cx, cy, thickness, color, outline, outlineColor);
+            drawCrosshairDot(cx, cy, dot, color, outline, outlineColor);
             return;
         }
         if ("Circle".equalsIgnoreCase(shape)) {
+            int radius = Math.max(1, Math.min(24, size));
+            if (outline) drawRing(cx, cy, radius + 1, thickness + 2, outlineColor);
+            drawRing(cx, cy, radius, thickness, color);
+        } else if ("Square".equalsIgnoreCase(shape)) {
             drawCrosshairRect(cx - size, cy - size, cx + size + 1, cy - size + thickness, color, outline, outlineColor);
             drawCrosshairRect(cx - size, cy + size - thickness + 1, cx + size + 1, cy + size + 1, color, outline, outlineColor);
             drawCrosshairRect(cx - size, cy - size, cx - size + thickness, cy + size + 1, color, outline, outlineColor);
@@ -607,12 +627,44 @@ public final class AetherHud {
         } else {
             drawCrosshairRect(cx - size - gap, cy - half, cx - gap, cy + half + remainder, color, outline, outlineColor);
             drawCrosshairRect(cx + gap, cy - half, cx + size + gap, cy + half + remainder, color, outline, outlineColor);
-            drawCrosshairRect(cx - half, cy - size - gap, cx + half + remainder, cy - gap, color, outline, outlineColor);
+            if (!"T".equalsIgnoreCase(shape)) drawCrosshairRect(cx - half, cy - size - gap, cx + half + remainder, cy - gap, color, outline, outlineColor);
             drawCrosshairRect(cx - half, cy + gap, cx + half + remainder, cy + size + gap, color, outline, outlineColor);
         }
-        if (crosshair.boolValue("showDot", false)) {
-            drawCrosshairDot(cx, cy, thickness, color, outline, outlineColor);
+        if (showDot) {
+            drawCrosshairDot(cx, cy, dot, color, outline, outlineColor);
         }
+    }
+
+    private static void drawRing(int cx, int cy, int radius, int thickness, int color) {
+        int inner = Math.max(0, radius - thickness + 1);
+        Tessellator tess = Tessellator.getInstance();
+        WorldRenderer v = tess.getWorldRenderer();
+        GlStateManager.enableBlend();
+        GlStateManager.disableTexture2D();
+        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.color(((color >>> 16) & 255) / 255F, ((color >>> 8) & 255) / 255F,
+                (color & 255) / 255F, (color >>> 24) / 255F);
+        v.begin(GL11.GL_QUADS, DefaultVertexFormats.POSITION);
+        for (int y = -radius; y <= radius; y++) {
+            int x = (int) Math.sqrt(radius * radius - y * y);
+            int hole = Math.abs(y) < inner ? (int) Math.sqrt(inner * inner - y * y) : 0;
+            if (hole == 0) span(v, cx - x, cx + x + 1, cy + y);
+            else {
+                span(v, cx - x, cx - hole + 1, cy + y);
+                span(v, cx + hole, cx + x + 1, cy + y);
+            }
+        }
+        tess.draw();
+        GlStateManager.enableTexture2D();
+        GlStateManager.disableBlend();
+        GlStateManager.color(1, 1, 1, 1);
+    }
+
+    private static void span(WorldRenderer v, int left, int right, int y) {
+        v.pos(right, y, 0).endVertex();
+        v.pos(left, y, 0).endVertex();
+        v.pos(left, y + 1, 0).endVertex();
+        v.pos(right, y + 1, 0).endVertex();
     }
 
     private static void drawCrosshairDot(int cx, int cy, int thickness, int color,

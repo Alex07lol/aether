@@ -97,6 +97,7 @@ pub fn shaken_pitch(sample: &ProjectileSample) -> f32 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Seen {
+    spawn: u32,
     velocity: u8,
     moves: u8,
     looks: u8,
@@ -106,6 +107,7 @@ struct Seen {
 impl Seen {
     fn of(entity: &Entity) -> Self {
         Self {
+            spawn: entity.spawn,
             velocity: entity.velocity_updates,
             moves: entity.moves,
             looks: entity.looks,
@@ -218,6 +220,7 @@ impl TrackedDrop {
 #[derive(Debug, Default)]
 pub struct Projectiles {
     accumulator: f64,
+    revision: Option<(u64, u64)>,
     by_id: HashMap<i32, Tracked>,
     drops: HashMap<i32, TrackedDrop>,
     scratch: Vec<Aabb>,
@@ -233,6 +236,7 @@ impl Projectiles {
         self.impacts.clear();
         self.trails.clear();
         self.accumulator = 0.0;
+        self.revision = None;
     }
 
     pub fn drain_impacts(&mut self) -> std::vec::Drain<'_, (u8, [f64; 3])> {
@@ -244,34 +248,51 @@ impl Projectiles {
     }
 
     pub fn sync(&mut self, entities: &Entities) {
-        self.by_id.retain(|id, t| {
-            entities
-                .get(*id)
-                .and_then(simulated_kind)
-                .is_some_and(|kind| kind == t.object)
-        });
-        for (id, entity) in entities.iter() {
-            if simulated_kind(entity).is_none() {
-                continue;
-            }
-            if let Some(tracked) = self.by_id.get_mut(id) {
-                tracked.sync(entity);
-            } else if let Some(tracked) = Tracked::new(*id, entity) {
-                self.by_id.insert(*id, tracked);
+        let revision = (entities.topology_revision(), entities.motion_revision());
+        if self.revision == Some(revision) {
+            return;
+        }
+        let topology_changed = self.revision.is_none_or(|old| old.0 != revision.0);
+        if topology_changed {
+            // Reused entity IDs must start fresh, even if the type is unchanged.
+            self.by_id.retain(|id, tracked| {
+                entities.get(*id).is_some_and(|entity| {
+                    entity.spawn == tracked.seen.spawn
+                        && simulated_kind(entity) == Some(tracked.object)
+                })
+            });
+            self.drops.retain(|id, tracked| {
+                entities.get(*id).is_some_and(|entity| {
+                    entity.spawn == tracked.seen.spawn && is_dropped_item(entity)
+                })
+            });
+            // Membership only changes on spawn/despawn. One scan discovers
+            // new projectiles and drops; do not scan all mobs/players twice.
+            for (id, entity) in entities.iter() {
+                if simulated_kind(entity).is_some()
+                    && !self.by_id.contains_key(id)
+                    && let Some(tracked) = Tracked::new(*id, entity)
+                {
+                    self.by_id.insert(*id, tracked);
+                }
+                if is_dropped_item(entity) && !self.drops.contains_key(id) {
+                    self.drops.insert(*id, TrackedDrop::new(entity));
+                }
             }
         }
-        self.drops
-            .retain(|id, _| entities.get(*id).is_some_and(is_dropped_item));
-        for (id, entity) in entities.iter() {
-            if !is_dropped_item(entity) {
-                continue;
-            }
-            if let Some(tracked) = self.drops.get_mut(id) {
+        // Movement does not change membership. Only tracked objects need
+        // their authoritative positions checked; simulation still ticks normally.
+        for (id, tracked) in &mut self.by_id {
+            if let Some(entity) = entities.get(*id) {
                 tracked.sync(entity);
-            } else {
-                self.drops.insert(*id, TrackedDrop::new(entity));
             }
         }
+        for (id, tracked) in &mut self.drops {
+            if let Some(entity) = entities.get(*id) {
+                tracked.sync(entity);
+            }
+        }
+        self.revision = Some(revision);
     }
 
     pub fn position(&self, id: i32) -> Option<[f64; 3]> {
@@ -305,7 +326,9 @@ impl Projectiles {
                 self.accumulator = 0.0;
                 break;
             }
-            hit_boxes(&world.entities, own_box, &mut self.boxes);
+            if !self.by_id.is_empty() {
+                hit_boxes(&world.entities, own_box, &mut self.boxes);
+            }
             for tracked in self.by_id.values_mut() {
                 tracked
                     .projectile
@@ -425,6 +448,22 @@ mod tests {
         );
         projectiles.sync(&entities);
         assert_eq!(projectiles.get(1).unwrap().position()[0], 3.0);
+    }
+
+    #[test]
+    fn sync_handles_reused_ids_and_unchanged_membership() {
+        let mut entities = Entities::default();
+        let mut projectiles = Projectiles::default();
+        entities.spawn(1, object(OBJECT_ARROW, 0, [1.0, 80.0, 0.5], [0; 3]));
+        projectiles.sync(&entities);
+        assert_eq!(projectiles.position(1).unwrap()[0], 1.0);
+        projectiles.sync(&entities);
+        entities.spawn(1, object(OBJECT_ARROW, 0, [9.0, 80.0, 0.5], [0; 3]));
+        projectiles.sync(&entities);
+        assert_eq!(projectiles.position(1).unwrap()[0], 9.0);
+        entities.remove(1);
+        projectiles.sync(&entities);
+        assert!(projectiles.position(1).is_none());
     }
 
     #[test]

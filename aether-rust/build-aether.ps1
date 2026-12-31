@@ -1,10 +1,10 @@
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    cargo build --locked --profile release-fast -p mako-client --features dev
+    cargo build --locked --release -p mako-client --features dev
     if ($LASTEXITCODE -ne 0) { throw 'Aether Rust compilation failed' }
     $out = New-Item -ItemType Directory -Force -Path 'target/AetherRust'
-    $source = 'target/release-fast/mako-client.exe'
+    $source = 'target/release/mako-client.exe'
     $dest = Join-Path $out.FullName 'aether-client.exe'
     Copy-Item -LiteralPath $source -Destination $dest -Force
     if ((Get-FileHash $source).Hash -ne (Get-FileHash $dest).Hash) {

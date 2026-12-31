@@ -30,13 +30,15 @@ import java.util.Set;
  */
 public final class GuiAetherHudEditor extends GuiScreen {
 
-    private static final int C_BG_BAR = 0xEB15171C;
-    private static final int C_CARD = 0xFF1C1F26;
-    private static final int C_CARD_HOVER = 0xFF252932;
-    private static final int C_BORDER = 0xFF2C3039;
     private static final int C_ACCENT = 0xFF6495ED;
-    private static final int C_TEXT = 0xFFF0F2F5;
+    private static final int C_WHITE = 0xFFFFFFFF;
+    private static final int C_WHITE_IDLE = 0xAAFFFFFF;
     private static final int C_TEXT_SEC = 0xFF9298A5;
+    private static final int HANDLE_HALF = 2;
+
+    private enum ResizeCorner {
+        NONE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT
+    }
 
     private final GuiScreen parent;
     private final List<HudTextModule> hudModules = new ArrayList<HudTextModule>();
@@ -46,8 +48,14 @@ public final class GuiAetherHudEditor extends GuiScreen {
 
     private HudTextModule primarySelected;
     private HudTextModule dragging;
+    private HudTextModule resizing;
+    private ResizeCorner resizeCorner = ResizeCorner.NONE;
+    private int resizeStartScale = 100;
+    private int[] resizeStartBox;
     private int dragMouseStartX;
     private int dragMouseStartY;
+    private long lastClickTimeMs;
+    private HudTextModule lastClickedHud;
     private Map<String, ElementSnapshot> dragBefore;
 
     private boolean showDisabled;
@@ -91,88 +99,57 @@ public final class GuiAetherHudEditor extends GuiScreen {
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         Gui.drawRect(0, 0, width, height, mc.theWorld != null ? 0x55000000 : 0xFF0A0C10);
 
-        // Alignment guide lines (drawn only while actively snapped)
-        if (guideXActive) {
-            int gx = Math.round(guideXPos);
-            Gui.drawRect(gx, 0, gx + 1, height, 0xCC6495ED);
-        }
-        if (guideYActive) {
-            int gy = Math.round(guideYPos);
-            Gui.drawRect(0, gy, width, gy + 1, 0xCC6495ED);
-        }
-
         ScaledResolution res = new ScaledResolution(mc);
         for (HudTextModule hud : hudModules) {
             if (!hud.isEnabled() && !showDisabled) continue;
             HudBounds b = AetherHud.measureAndDraw(mc, hud, res, fontRendererObj, true, true);
             if (b == null) continue;
+            int bx = b.x - 1;
+            int by = b.y - 1;
+            int bw = b.width + 2;
+            int bh = b.height + 2;
             boolean isSel = selected.contains(hud);
-            boolean isHov = b.contains(mouseX, mouseY);
-            int border = isSel ? C_ACCENT
-                : isHov ? 0xAA6495ED
-                : hud.isEnabled() ? 0x66383D46
-                : 0x66EF6464;
-            drawBoxOutline(b.x - 1, b.y - 1, b.width + 2, b.height + 2, border);
+            boolean isHov = containsBox(bx, by, bw, bh, mouseX, mouseY)
+                || hitTestCorner(bx, by, bw, bh, mouseX, mouseY) != ResizeCorner.NONE;
+            int border = (isSel || isHov) ? C_WHITE : C_WHITE_IDLE;
+            drawBoxOutline(bx, by, bw, bh, border);
+            drawCornerHandles(bx, by, bw, bh, hud, isSel || isHov, mouseX, mouseY);
             if (!hud.isEnabled()) {
-                Gui.drawRect(b.x - 1, b.y - 1, b.x + b.width + 1, b.y + b.height + 1, 0x44101216);
-            }
-            if (isSel || isHov) {
-                int scalePct = HudLayoutEngine.clampScalePercent(hud.intValue("scalePercent", 100));
-                String tag = hud.metadata().name() + " (" + scalePct + "%)";
-                int tagY = b.y >= 14 ? b.y - 11 : b.y + b.height + 3;
-                fontRendererObj.drawStringWithShadow(tag, b.x, tagY, isSel ? C_ACCENT : C_TEXT_SEC);
+                Gui.drawRect(bx, by, bx + bw, by + bh, 0x44101216);
             }
         }
-
-        if (primarySelected != null) {
-            drawSelectionBar(mouseX, mouseY);
-        }
     }
 
-    private void drawSelectionBar(int mouseX, int mouseY) {
-        int barW = 392;
-        int barH = 34;
-        int bx = (width - barW) / 2;
-        int by = height - 42;
-        drawBeveledBox(bx, by, barW, barH, 0xF215171C, C_BORDER);
-
-        boolean enabled = primarySelected.isEnabled();
-        String title = selected.size() > 1
-            ? selected.size() + " elements selected"
-            : fontRendererObj.trimStringToWidth(primarySelected.metadata().name(), 132);
-        fontRendererObj.drawStringWithShadow(title, bx + 12, by + 13, C_TEXT);
-
-        // Toggle pill matching AetherModsScreen ON/OFF style
-        int togX = bx + 154;
-        int togY = by + 7;
-        drawTogglePill(togX, togY, 74, 20, enabled, mouseX, mouseY);
-        drawPill(bx + 234, by + 7, 72, 20, "Settings", false, mouseX, mouseY);
-        drawPill(bx + 312, by + 7, 68, 20, "Reset", false, mouseX, mouseY);
+    private void drawCornerHandles(int bx, int by, int bw, int bh, HudTextModule hud,
+                                   boolean emphasized, int mouseX, int mouseY) {
+        ResizeCorner hovCorner = hitTestCorner(bx, by, bw, bh, mouseX, mouseY);
+        ResizeCorner activeCorner = (resizing == hud) ? resizeCorner : ResizeCorner.NONE;
+        drawHandleSquare(bx, by, emphasized, activeCorner == ResizeCorner.TOP_LEFT || hovCorner == ResizeCorner.TOP_LEFT);
+        drawHandleSquare(bx + bw, by, emphasized, activeCorner == ResizeCorner.TOP_RIGHT || hovCorner == ResizeCorner.TOP_RIGHT);
+        drawHandleSquare(bx, by + bh, emphasized, activeCorner == ResizeCorner.BOTTOM_LEFT || hovCorner == ResizeCorner.BOTTOM_LEFT);
+        drawHandleSquare(bx + bw, by + bh, emphasized, activeCorner == ResizeCorner.BOTTOM_RIGHT || hovCorner == ResizeCorner.BOTTOM_RIGHT);
     }
 
-    private void drawTogglePill(int x, int y, int w, int h, boolean enabled, int mouseX, int mouseY) {
-        boolean hover = mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
-        drawBeveledBox(x, y, w, h, hover ? C_CARD_HOVER : C_CARD, enabled ? C_ACCENT : C_BORDER);
-        int dotColor = enabled ? C_ACCENT : 0xFF383D46;
-        Gui.drawRect(x + 7, y + 6, x + 15, y + 14, dotColor);
-        String label = enabled ? "ON" : "OFF";
-        fontRendererObj.drawStringWithShadow(label, x + 22, y + 6, enabled ? C_ACCENT : C_TEXT_SEC);
+    private static void drawHandleSquare(int cx, int cy, boolean emphasized, boolean active) {
+        int left = cx - HANDLE_HALF;
+        int top = cy - HANDLE_HALF;
+        int right = cx + HANDLE_HALF + 1;
+        int bottom = cy + HANDLE_HALF + 1;
+        Gui.drawRect(left - 1, top - 1, right + 1, bottom + 1, 0x99000000);
+        int fill = active ? AetherTheme.current().accent : (emphasized ? C_WHITE : 0xDDFFFFFF);
+        Gui.drawRect(left, top, right, bottom, fill);
     }
 
-    private void drawPill(int x, int y, int w, int h, String label, boolean accent, int mouseX, int mouseY) {
-        boolean hover = mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
-        drawBeveledBox(x, y, w, h, hover ? C_CARD_HOVER : C_CARD, accent ? C_ACCENT : C_BORDER);
-        int tw = fontRendererObj.getStringWidth(label);
-        fontRendererObj.drawStringWithShadow(label, x + (w - tw) / 2, y + (h - 8) / 2,
-            accent ? C_ACCENT : C_TEXT_SEC);
+    private static boolean containsBox(int bx, int by, int bw, int bh, int mx, int my) {
+        return mx >= bx - 2 && mx <= bx + bw + 2 && my >= by - 2 && my <= by + bh + 2;
     }
 
-    private static void drawBeveledBox(int x, int y, int w, int h, int fill, int border) {
-        Gui.drawRect(x + 1, y + 1, x + w - 1, y + h - 1, fill);
-        Gui.drawRect(x + 1, y, x + w - 1, y + 1, border);
-        Gui.drawRect(x + 1, y + h - 1, x + w - 1, y + h, border);
-        Gui.drawRect(x, y + 1, x + 1, y + h - 1, border);
-        Gui.drawRect(x + w - 1, y + 1, x + w, y + h - 1, border);
+    private static ResizeCorner hitTestCorner(int bx, int by, int bw, int bh, int mx, int my) {
+        if (Math.abs(mx - bx) <= 4 && Math.abs(my - by) <= 4) return ResizeCorner.TOP_LEFT;
+        if (Math.abs(mx - (bx + bw)) <= 4 && Math.abs(my - by) <= 4) return ResizeCorner.TOP_RIGHT;
+        if (Math.abs(mx - bx) <= 4 && Math.abs(my - (by + bh)) <= 4) return ResizeCorner.BOTTOM_LEFT;
+        if (Math.abs(mx - (bx + bw)) <= 4 && Math.abs(my - (by + bh)) <= 4) return ResizeCorner.BOTTOM_RIGHT;
+        return ResizeCorner.NONE;
     }
 
     private static void drawBoxOutline(int x, int y, int w, int h, int color) {
@@ -184,39 +161,20 @@ public final class GuiAetherHudEditor extends GuiScreen {
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int button) {
-        // Bottom selection bar
-        if (primarySelected != null && button == 0) {
-            int selBx = (width - 392) / 2;
-            int selBy = height - 42;
-            if (mouseY >= selBy + 7 && mouseY <= selBy + 27) {
-                if (mouseX >= selBx + 154 && mouseX <= selBx + 228) {
-                    Map<String, ElementSnapshot> before = captureSnapshot();
-                    for (HudTextModule hud : selected) hud.toggle();
-                    history.record(before, captureSnapshot());
-                    FabricModuleConfig.changed();
-                    return;
-                }
-                if (mouseX >= selBx + 234 && mouseX <= selBx + 306) {
-                    mc.displayGuiScreen(new AetherModsScreen(this, primarySelected));
-                    return;
-                }
-                if (mouseX >= selBx + 312 && mouseX <= selBx + 380) {
-                    Map<String, ElementSnapshot> before = captureSnapshot();
-                    for (HudTextModule hud : selected) resetElement(hud);
-                    history.record(before, captureSnapshot());
-                    FabricModuleConfig.changed();
-                    return;
-                }
-            }
-        }
-
         // HUD elements hit-testing (top-most first)
         ScaledResolution res = new ScaledResolution(mc);
         for (int i = hudModules.size() - 1; i >= 0; i--) {
             HudTextModule hud = hudModules.get(i);
             if (!hud.isEnabled() && !showDisabled) continue;
             HudBounds b = AetherHud.measureAndDraw(mc, hud, res, fontRendererObj, true, false);
-            if (b != null && b.contains(mouseX, mouseY)) {
+            if (b == null) continue;
+            int bx = b.x - 1;
+            int by = b.y - 1;
+            int bw = b.width + 2;
+            int bh = b.height + 2;
+            ResizeCorner corner = hitTestCorner(bx, by, bw, bh, mouseX, mouseY);
+            boolean hitBody = containsBox(bx, by, bw, bh, mouseX, mouseY);
+            if (corner != ResizeCorner.NONE || hitBody) {
                 if (button == 1) {
                     Map<String, ElementSnapshot> before = captureSnapshot();
                     hud.toggle();
@@ -224,7 +182,36 @@ public final class GuiAetherHudEditor extends GuiScreen {
                     FabricModuleConfig.changed();
                     return;
                 }
+                if (button == 2) {
+                    mc.displayGuiScreen(new AetherModsScreen(this, hud));
+                    return;
+                }
                 if (button == 0) {
+                    if (corner != ResizeCorner.NONE) {
+                        lastClickTimeMs = 0L;
+                        lastClickedHud = null;
+                        selected.clear();
+                        selected.add(hud);
+                        primarySelected = hud;
+                        resizing = hud;
+                        resizeCorner = corner;
+                        resizeStartScale = HudLayoutEngine.clampScalePercent(hud.intValue("scalePercent", 100));
+                        resizeStartBox = new int[]{b.x, b.y, b.width, b.height};
+                        dragMouseStartX = mouseX;
+                        dragMouseStartY = mouseY;
+                        dragBefore = captureSnapshot();
+                        return;
+                    }
+                    long now = System.currentTimeMillis();
+                    if (!isShiftKeyDown() && hud == lastClickedHud && (now - lastClickTimeMs) < 320L) {
+                        lastClickTimeMs = 0L;
+                        lastClickedHud = null;
+                        dragging = null;
+                        mc.displayGuiScreen(new AetherModsScreen(this, hud));
+                        return;
+                    }
+                    lastClickTimeMs = now;
+                    lastClickedHud = hud;
                     if (isShiftKeyDown()) {
                         if (selected.contains(hud)) {
                             selected.remove(hud);
@@ -262,42 +249,51 @@ public final class GuiAetherHudEditor extends GuiScreen {
 
     @Override
     protected void mouseClickMove(int mouseX, int mouseY, int button, long elapsedTime) {
-        if (button != 0 || dragging == null || !dragStartScreen.containsKey(dragging)) return;
+        if (button != 0) return;
         ScaledResolution res = new ScaledResolution(mc);
         int sw = Math.max(1, res.getScaledWidth());
         int sh = Math.max(1, res.getScaledHeight());
 
+        if (resizing != null && resizeStartBox != null && resizeCorner != ResizeCorner.NONE) {
+            int deltaX = mouseX - dragMouseStartX;
+            int deltaY = mouseY - dragMouseStartY;
+            int origX = resizeStartBox[0];
+            int origY = resizeStartBox[1];
+            int origW = Math.max(4, resizeStartBox[2]);
+            int origH = Math.max(4, resizeStartBox[3]);
+
+            int signedDx = (resizeCorner == ResizeCorner.TOP_RIGHT || resizeCorner == ResizeCorner.BOTTOM_RIGHT) ? deltaX : -deltaX;
+            int signedDy = (resizeCorner == ResizeCorner.BOTTOM_LEFT || resizeCorner == ResizeCorner.BOTTOM_RIGHT) ? deltaY : -deltaY;
+
+            float ratioX = Math.max(4, origW + signedDx) / (float) origW;
+            float ratioY = Math.max(4, origH + signedDy) / (float) origH;
+            float ratio = (Math.abs(signedDx) >= Math.abs(signedDy)) ? ratioX : ratioY;
+            int nextScale = HudLayoutEngine.clampScalePercent(Math.round(resizeStartScale * ratio));
+            setIntSetting(resizing, "scalePercent", nextScale);
+
+            float actualRatio = nextScale / (float) Math.max(1, resizeStartScale);
+            int scaledW = Math.max(1, Math.round(origW * actualRatio));
+            int scaledH = Math.max(1, Math.round(origH * actualRatio));
+            int nx = (resizeCorner == ResizeCorner.TOP_LEFT || resizeCorner == ResizeCorner.BOTTOM_LEFT)
+                ? (origX + origW - scaledW) : origX;
+            int ny = (resizeCorner == ResizeCorner.TOP_LEFT || resizeCorner == ResizeCorner.TOP_RIGHT)
+                ? (origY + origH - scaledH) : origY;
+            nx = Math.max(0, Math.min(Math.max(0, sw - scaledW), nx));
+            ny = Math.max(0, Math.min(Math.max(0, sh - scaledH), ny));
+            setIntSetting(resizing, "xFine", Math.max(0, Math.min(10000, Math.round(nx * 10000.0F / sw))));
+            setIntSetting(resizing, "yFine", Math.max(0, Math.min(10000, Math.round(ny * 10000.0F / sh))));
+            setIntSetting(resizing, "xPercent", Math.max(0, Math.min(100, Math.round(nx * 100.0F / sw))));
+            setIntSetting(resizing, "yPercent", Math.max(0, Math.min(100, Math.round(ny * 100.0F / sh))));
+            return;
+        }
+
+        if (dragging == null || !dragStartScreen.containsKey(dragging)) return;
+
         int deltaX = mouseX - dragMouseStartX;
         int deltaY = mouseY - dragMouseStartY;
         int[] primaryOrigin = dragStartScreen.get(dragging);
-        float proposedX = primaryOrigin[0] + deltaX;
-        float proposedY = primaryOrigin[1] + deltaY;
-
-        guideXActive = false;
-        guideYActive = false;
-        boolean bypassSnap = isCtrlKeyDown() || Keyboard.isKeyDown(Keyboard.KEY_LMENU) || Keyboard.isKeyDown(Keyboard.KEY_RMENU);
-        if (snapEnabled && !bypassSnap) {
-            List<float[]> others = new ArrayList<float[]>();
-            for (HudTextModule hud : hudModules) {
-                if ((!hud.isEnabled() && !showDisabled) || selected.contains(hud)) continue;
-                HudBounds ob = AetherHud.measureAndDraw(mc, hud, res, fontRendererObj, true, false);
-                if (ob != null) {
-                    others.add(new float[]{ob.x, ob.y, ob.width, ob.height});
-                }
-            }
-            SnapResult snap = HudLayoutEngine.snap(
-                new float[]{proposedX, proposedY, primaryOrigin[2], primaryOrigin[3]},
-                others, sw, sh, HudLayoutEngine.DEFAULT_MARGIN, HudLayoutEngine.DEFAULT_SNAP_THRESHOLD);
-            proposedX += snap.dx;
-            proposedY += snap.dy;
-            guideXActive = snap.snappedX;
-            guideXPos = snap.guideX;
-            guideYActive = snap.snappedY;
-            guideYPos = snap.guideY;
-        }
-
-        int finalDx = Math.round(proposedX - primaryOrigin[0]);
-        int finalDy = Math.round(proposedY - primaryOrigin[1]);
+        int finalDx = deltaX;
+        int finalDy = deltaY;
         for (Map.Entry<HudTextModule, int[]> entry : dragStartScreen.entrySet()) {
             int[] orig = entry.getValue();
             int nx = Math.max(0, Math.min(sw - orig[2], orig[0] + finalDx));
@@ -311,7 +307,7 @@ public final class GuiAetherHudEditor extends GuiScreen {
 
     @Override
     protected void mouseReleased(int mouseX, int mouseY, int state) {
-        if (dragging != null) {
+        if (dragging != null || resizing != null) {
             if (dragBefore != null) {
                 history.record(dragBefore, captureSnapshot());
                 dragBefore = null;
@@ -319,6 +315,9 @@ public final class GuiAetherHudEditor extends GuiScreen {
             FabricModuleConfig.changed();
         }
         dragging = null;
+        resizing = null;
+        resizeCorner = ResizeCorner.NONE;
+        resizeStartBox = null;
         dragStartScreen.clear();
         guideXActive = false;
         guideYActive = false;
@@ -365,6 +364,11 @@ public final class GuiAetherHudEditor extends GuiScreen {
 
     @Override
     protected void keyTyped(char typedChar, int keyCode) {
+        if (keyCode == Keyboard.KEY_G) {
+            snapEnabled = !snapEnabled;
+            guideXActive = guideYActive = false;
+            return;
+        }
         if (keyCode == Keyboard.KEY_ESCAPE) {
             if (!selected.isEmpty()) {
                 selected.clear();

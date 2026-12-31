@@ -18,7 +18,7 @@ public final class NotificationService {
         public final long createdMs;
         public final long expiresMs;
 
-        Entry(Level level, String title, String message, long createdMs, long expiresMs) {
+        public Entry(Level level, String title, String message, long createdMs, long expiresMs) {
             this.level = level;
             this.title = title;
             this.message = message;
@@ -42,6 +42,12 @@ public final class NotificationService {
         return dnd;
     }
 
+    private static volatile long configuredMs;
+
+    public static void setDurationSeconds(int seconds) {
+        configuredMs = 1000L * Math.max(0, Math.min(10, seconds));
+    }
+
     public static synchronized void push(Level level, String title, String message, long durationMs) {
         if (dnd || title == null || message == null) return;
         long now = System.currentTimeMillis();
@@ -55,12 +61,12 @@ public final class NotificationService {
             ACTIVE.remove(0);
         }
         ACTIVE.add(new Entry(level == null ? Level.INFO : level, title, message, now,
-            now + Math.max(1000L, durationMs)));
+            now + (configuredMs > 0 ? configuredMs : Math.max(1000L, durationMs))));
     }
 
     public static synchronized List<Entry> active() {
         prune(System.currentTimeMillis());
-        return new ArrayList<Entry>(ACTIVE);
+        return ACTIVE.isEmpty() ? java.util.Collections.<Entry>emptyList() : new ArrayList<Entry>(ACTIVE);
     }
 
     public static synchronized void clear() {

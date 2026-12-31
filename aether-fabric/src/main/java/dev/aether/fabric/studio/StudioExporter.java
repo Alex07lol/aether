@@ -30,6 +30,7 @@ public final class StudioExporter {
 
     private final Object lock = new Object();
     private volatile boolean exporting;
+    private volatile RenderQueueManager.Job activeJob;
     private volatile boolean usingFfmpeg;
     private int targetWidth;
     private int targetHeight;
@@ -48,6 +49,10 @@ public final class StudioExporter {
 
     public static StudioExporter instance() {
         return INSTANCE;
+    }
+
+    boolean isLiveCapture() {
+        return exporting && encoderThread != null && encoderThread.isAlive();
     }
 
     public boolean isExporting() {
@@ -181,6 +186,11 @@ public final class StudioExporter {
     }
 
     public void stop() {
+        RenderQueueManager.Job job = activeJob;
+        if (job != null) {
+            RenderQueueManager.instance().cancel(job.id);
+            return;
+        }
         Thread joinTarget;
         synchronized (lock) {
             if (!exporting) return;
@@ -261,6 +271,7 @@ public final class StudioExporter {
         outputTarget = outMp4;
         lastStatus = "Exporting " + outMp4.getName() + "...";
         if (job != null) {
+            activeJob = job;
             job.status = RenderQueueManager.Status.RUNNING;
             job.startedAtMs = System.currentTimeMillis();
             job.progress = 0.01F;
@@ -286,7 +297,7 @@ public final class StudioExporter {
                     );
                     pb.redirectErrorStream(true);
                     proc = pb.start();
-                    if (job != null) job.activeProcess = proc;
+                    if (job != null && !job.attach(proc)) return;
                     drainProgress(proc, job, totalUs);
                 } else {
                     String vf = targetHeight > 0 ? ("scale=-2:" + targetHeight) : "null";
@@ -307,7 +318,7 @@ public final class StudioExporter {
                     );
                     pb.redirectErrorStream(true);
                     proc = pb.start();
-                    if (job != null) job.activeProcess = proc;
+                    if (job != null && !job.attach(proc)) return;
                     final Process pRef = proc;
                     new Thread(() -> drainProgress(pRef, job, totalUs), "Aether-Export-Progress").start();
                     try (java.io.DataInputStream in = new java.io.DataInputStream(
@@ -337,6 +348,7 @@ public final class StudioExporter {
                 } else if (code == 0 && outMp4.isFile() && outMp4.length() > 0L) {
                     if (job != null) {
                         job.progress = 1.0F;
+                        job.timeline = null;
                         job.status = RenderQueueManager.Status.COMPLETED;
                     }
                     lastStatus = "Exported " + outMp4.getName();
@@ -357,6 +369,7 @@ public final class StudioExporter {
                 lastStatus = "Export error: " + e.getMessage();
             } finally {
                 if (job != null) job.activeProcess = null;
+                activeJob = null;
                 if (proc != null && proc.isAlive()) proc.destroy();
                 exporting = false;
             }
@@ -394,6 +407,17 @@ public final class StudioExporter {
             }
         }
         if (videoClips.isEmpty()) {
+            TimelineProject.Clip only = snapshotClips.get(0);
+            if ((job != null && job.timeline != null && job.timeline.blend > 1) || snapshotClips.size() != 1 || only.inMs != 0 || only.speed != 1F
+                    || only.outMs < (job != null && job.timeline != null
+                            ? job.timeline.sourceDuration : ReplayPlayer.instance().durationMs())) {
+                lastStatus = "Edited timelines require an MP4 source";
+                if (job != null) {
+                    job.status = RenderQueueManager.Status.FAILED;
+                    job.errorMessage = lastStatus;
+                }
+                return;
+            }
             // Fallback to single clip export if source is legacy .aethervid
             exportClipAsync(gameDir, new File(snapshotClips.get(0).sourcePath), targetHeight, fps, job,
                 snapshotClips.get(0).durationMs());
@@ -407,6 +431,7 @@ public final class StudioExporter {
         outputTarget = outMp4;
         lastStatus = "Exporting timeline...";
         if (job != null) {
+            activeJob = job;
             job.status = RenderQueueManager.Status.RUNNING;
             job.startedAtMs = System.currentTimeMillis();
             job.progress = 0.01F;
@@ -424,17 +449,25 @@ public final class StudioExporter {
                 cmd.add("-nostats");
 
                 StringBuilder filter = new StringBuilder();
+                File source = ReplaySession.mp4FileFor(new File(videoClips.get(0).sourcePath));
+                int selected = job != null && job.timeline != null ? job.timeline.tracks : 1;
+                int tracks = 0;
+                for (int track = 0; track < 3; track++) {
+                    if (job != null && job.status == RenderQueueManager.Status.CANCELLED) return;
+                    if ((selected & (1 << track)) != 0 && TimelineMedia.hasAudio(ffmpeg, source, track))
+                        tracks |= 1 << track;
+                }
+                if (job != null && job.status == RenderQueueManager.Status.CANCELLED) return;
+                String mix = TimelineMedia.blend(job != null && job.timeline != null ? job.timeline.blend : 1);
                 StringBuilder concatIn = new StringBuilder();
                 int idx = 0;
                 for (TimelineProject.Clip c : videoClips) {
                     File mp4 = ReplaySession.mp4FileFor(new File(c.sourcePath));
-                    cmd.add("-i"); cmd.add(mp4.getAbsolutePath());
-                    double startSec = c.inMs / 1000.0D;
-                    double endSec = c.outMs / 1000.0D;
-                    double ptsFactor = 1.0D / Math.max(0.1D, c.speed);
+                    if (!source.equals(mp4)) throw new IOException("Mixed recording sources are unsupported");
+                    TimelineMedia.input(cmd, mp4, c.inMs, c.outMs);
                     filter.append(String.format(Locale.ROOT,
-                        "[%d:v]trim=start=%.3f:end=%.3f,setpts=(PTS-STARTPTS)*%.4f",
-                        idx, startSec, endSec, ptsFactor));
+                        "[%d:v]setpts=(PTS-STARTPTS)*%.4f", idx, 1.0D / c.speed));
+                    filter.append(mix);
                     if (targetHeight > 0) {
                         filter.append(",scale=-2:").append(targetHeight);
                     }
@@ -447,13 +480,23 @@ public final class StudioExporter {
                     }
                     filter.append("[v").append(idx).append("];");
                     concatIn.append("[v").append(idx).append("]");
+                    TimelineMedia.appendTracks(filter, concatIn, tracks, idx, c.speed, c.durationMs());
                     idx++;
                 }
-                filter.append(concatIn).append("concat=n=").append(idx).append(":v=1:a=0[outv]");
+                TimelineMedia.finish(filter, concatIn, idx, tracks);
 
                 EncoderRegistry.EncoderInfo enc = EncoderRegistry.preferredH264(ffmpeg);
                 cmd.add("-filter_complex"); cmd.add(filter.toString());
                 cmd.add("-map"); cmd.add("[outv]");
+                if (tracks != 0) {
+                    for (int track = 0; track < 3; track++) {
+                        if ((tracks & (1 << track)) != 0) {
+                            cmd.add("-map"); cmd.add("[outa" + track + "]");
+                        }
+                    }
+                    cmd.add("-c:a"); cmd.add("aac");
+                    cmd.add("-b:a"); cmd.add("192k");
+                }
                 cmd.add("-c:v"); cmd.add(enc.id);
                 if ("libx264".equals(enc.id)) {
                     cmd.add("-preset"); cmd.add("fast");
@@ -466,7 +509,7 @@ public final class StudioExporter {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.redirectErrorStream(true);
                 proc = pb.start();
-                if (job != null) job.activeProcess = proc;
+                if (job != null && !job.attach(proc)) return;
                 drainProgress(proc, job, totalUs);
 
                 int code = proc.waitFor();
@@ -475,6 +518,7 @@ public final class StudioExporter {
                 } else if (code == 0 && outMp4.isFile() && outMp4.length() > 0L) {
                     if (job != null) {
                         job.progress = 1.0F;
+                        job.timeline = null;
                         job.status = RenderQueueManager.Status.COMPLETED;
                     }
                     lastStatus = "Exported " + outMp4.getName();
@@ -495,6 +539,7 @@ public final class StudioExporter {
                 lastStatus = "Export error: " + e.getMessage();
             } finally {
                 if (job != null) job.activeProcess = null;
+                activeJob = null;
                 if (proc != null && proc.isAlive()) proc.destroy();
                 exporting = false;
             }

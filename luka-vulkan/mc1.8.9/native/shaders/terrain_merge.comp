@@ -1,0 +1,32 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "terrain_worker.glsl"
+
+// One invocation owns one independent 16x16 plane. A nonzero cell points
+// at its exact colour, winding, UV orientation and eight UV float bits.
+bool matches(uint cell,uint key) {
+    uint other=w[cell];
+    if (other==0) return false;
+    for (uint k=0;k<10;k++) if (w[other+k]!=w[key+k]) return false;
+    return true;
+}
+void main() {
+    uint plane=gl_GlobalInvocationID.x;
+    if (plane>=pc.count) return;
+    uint base=plane*256;
+    for (uint i=0;i<256;i++) {
+        uint cell=base+i, key=w[cell];
+        if (key==0) { w[pc.dst+cell]=0; continue; }
+        uint width=1,height=1;
+        while (width<15 && (i%16)+width<16 && matches(cell+width,key)) ++width;
+        while (height<15 && i/16+height<16) {
+            bool fits=true;
+            for (uint j=0;j<width;j++) if (!matches(cell+height*16+j,key)) { fits=false; break; }
+            if (!fits) break;
+            ++height;
+        }
+        for (uint y=0;y<height;y++)
+            for (uint x=0;x<width;x++) w[cell+y*16+x]=0;
+        w[pc.dst+cell]=width|(height<<8);
+    }
+}

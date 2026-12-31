@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager, State};
 use zip::ZipArchive;
 
 mod native;
-const CLIENT_VERSION: &str = "2.2.7";
+const CLIENT_VERSION: &str = "2.2.10";
 const CLIENT_ASSET_NAME: &str = "AetherClient-win64.zip";
 const CLIENT_SHA_FILE: &str = ".aether-client-sha256";
 const DEFAULT_CLIENT_URL: &str =
@@ -859,22 +859,22 @@ fn launch_game(
         .arg(format!("-Xms{}M", settings.heap_mb.min(1024).max(256)))
         .arg(format!("-Xmx{}M", settings.heap_mb))
         .args([
-            "-XX:+UseG1GC",
+            "-XX:+UseZGC",
+            "-XX:+UseCompactObjectHeaders",
+            "-XX:+UseStringDeduplication",
             "-XX:+UnlockExperimentalVMOptions",
-            "-XX:MaxGCPauseMillis=10",
             "-XX:+ParallelRefProcEnabled",
-            "-XX:G1NewSizePercent=20",
-            "-XX:G1ReservePercent=20",
-            "-XX:InitiatingHeapOccupancyPercent=15",
             "-XX:+DisableExplicitGC",
             "-XX:+PerfDisableSharedMem",
             "-XX:+AlwaysPreTouch",
+            "--enable-native-access=ALL-UNNAMED",
+            "--add-opens",
+            "java.base/java.nio=ALL-UNNAMED",
+            "--add-opens",
+            "java.base/java.lang=ALL-UNNAMED",
             "-Dfml.ignoreInvalidMinecraftCertificates=true",
             "-Dfml.ignorePatchDiscrepancies=true",
         ]);
-    if cfg!(windows) {
-        command.arg("--enable-native-access=ALL-UNNAMED");
-    }
     command
         .arg(format!(
             "-Djava.library.path={}",

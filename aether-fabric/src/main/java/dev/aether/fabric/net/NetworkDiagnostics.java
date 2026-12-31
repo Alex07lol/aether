@@ -38,11 +38,6 @@ public final class NetworkDiagnostics {
         logNet("Resolved endpoint: " + host + ":" + port + elapsedSuffix());
     }
 
-    public static void logTcpConnected(String host, int port) {
-        if (!enabled) return;
-        logNet("TCP connection established (" + host + ":" + port + ")" + elapsedSuffix());
-    }
-
     public static void logHandshake(int protocol, String wireHost, int port) {
         if (!enabled) return;
         logNet("Protocol version: " + protocol);
@@ -69,11 +64,6 @@ public final class NetworkDiagnostics {
     public static void logLoginSuccess() {
         if (!enabled) return;
         logNet("Login successful" + elapsedSuffix());
-    }
-
-    public static void logWorldInitialized() {
-        if (!enabled) return;
-        logNet("World initialized" + elapsedSuffix());
     }
 
     public static void logFailure(String category, String detail, Throwable error) {

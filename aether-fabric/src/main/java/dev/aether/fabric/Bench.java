@@ -28,7 +28,11 @@ public final class Bench {
     private static long[] intervals = new long[8192];
 
     public static void frame() {
-        if (!ENABLED || !FRAME_TIMING || state != MEASURING) return;
+        if (!ENABLED) {
+            dev.aether.fabric.performance.LiveBenchmark.frame(Minecraft.getMinecraft());
+            return;
+        }
+        if (state != MEASURING) return;
         long now = System.nanoTime();
         if (previousFrame != 0) {
             if (frames == intervals.length) intervals = java.util.Arrays.copyOf(intervals, frames * 2);
@@ -80,6 +84,7 @@ public final class Bench {
     /** Called once per client tick, before the module settings are published. */
     public static void tick() {
         if (!ENABLED) {
+            dev.aether.fabric.performance.LiveBenchmark.tick(Minecraft.getMinecraft());
             return;
         }
         ticks++;
@@ -88,6 +93,12 @@ public final class Bench {
             case WAIT_MENU:
                 if (ticks > MENU_TICKS && mc.theWorld == null && mc.currentScreen != null) {
                     applyProfile();
+                    String preset=System.getenv("AETHER_VIDEO_PRESET");
+                    if (preset!=null) {
+                        dev.aether.fabric.graphics.VideoProfile.Preset.valueOf(preset).apply(mc);
+                        if ("1".equals(System.getenv("AETHER_NATIVE_SCALE")))
+                            dev.aether.fabric.graphics.VideoProfile.Option.SCALE.set(100);
+                    }
                     try {
                         if (mc.isFullScreen()) mc.toggleFullscreen();
                         Display.setDisplayMode(new DisplayMode(TARGET_WIDTH, TARGET_HEIGHT));
@@ -107,6 +118,10 @@ public final class Bench {
             case LOADING:
                 if (mc.theWorld != null && mc.currentScreen == null) {
                     mc.theWorld.setWorldTime(6000L);
+                    if (Boolean.getBoolean("aether.verifyTerrain")) {
+                        mc.thePlayer.inventory.mainInventory[mc.thePlayer.inventory.currentItem]=
+                            new net.minecraft.item.ItemStack(net.minecraft.init.Blocks.torch);
+                    }
                     if (FRAME_TIMING) {
                         originX = mc.thePlayer.posX;
                         originZ = mc.thePlayer.posZ;
@@ -118,6 +133,10 @@ public final class Bench {
                 }
                 break;
             case WARMUP:
+                if (Boolean.getBoolean("aether.verifyMenu")) {
+                    checkMenu(mc, ticks - loadedTick);
+                    break;
+                }
                 holdCamera(mc);
                 if (CROWD && ticks - loadedTick == 150) spawnCrowd(mc);
                 spawnParticles(mc);
@@ -171,6 +190,59 @@ public final class Bench {
     }
 
     /** Client-only models keep the test independent of server and network speed. */
+    private static void checkMenu(Minecraft mc, int age) {
+        mc.gameSettings.thirdPersonView = 0;
+        mc.gameSettings.hideGUI = false;
+        mc.thePlayer.rotationPitch = 78;
+        AbstractModule overlay = AbstractModule.getModule("block_overlay");
+        if (age == 1) {
+            if (!overlay.isEnabled()) overlay.enable();
+            overlay.setBoolValue("outline", true);
+            overlay.setBoolValue("fill", false);
+            overlay.setNumberValue("thickness", 5);
+            overlay.setNumberValue("color", 0xFF00FFFF);
+            overlay.setNumberValue("fillColor", 0x8800FFFF);
+        }
+        if (age == 85) {
+            System.out.println("[Aether] overlay target " + mc.objectMouseOver);
+            shot(mc, "outline");
+        }
+        if (age == 94) overlay.setBoolValue("fill", true);
+        if (age == 105) {
+            if (mc.objectMouseOver == null || mc.objectMouseOver.typeOfHit != net.minecraft.util.MovingObjectPosition.MovingObjectType.BLOCK)
+                throw new IllegalStateException("No overlay target");
+            shot(mc, "overlay");
+        }
+        if (age == 112) {
+            mc.displayGuiScreen(new dev.aether.fabric.ui.AetherModsScreen(null));
+        }
+        if (age == 126) shot(mc, "mods");
+        if (age == 134) {
+            dev.aether.fabric.ui.AetherModsScreen menu = (dev.aether.fabric.ui.AetherModsScreen) mc.currentScreen;
+            menu.probeClick(385, 158);
+            menu.probeClick(96, 145);
+        }
+        if (age == 148 || age == 166) {
+            if (!((dev.aether.fabric.ui.AetherModsScreen) mc.currentScreen).probeFavorite(age == 166))
+                throw new IllegalStateException("Favorites or settings click failed at tick " + age);
+            shot(mc, age == 148 ? "favorites" : "details");
+        }
+        if (age == 154) {
+            ((dev.aether.fabric.ui.AetherModsScreen) mc.currentScreen).probeClick(381, 309);
+        }
+        if (age == 179) {
+            if (!new java.io.File(mc.mcDataDir, "screenshots/details.png").isFile())
+                throw new IllegalStateException("Missing menu screenshot");
+            System.out.println("[Aether] menu checks passed");
+            mc.shutdown();
+        }
+    }
+
+    private static void shot(Minecraft mc, String name) {
+        net.minecraft.util.ScreenShotHelper.saveScreenshot(mc.mcDataDir, name + ".png",
+            mc.displayWidth, mc.displayHeight, mc.getFramebuffer());
+    }
+
     private static void spawnCrowd(Minecraft mc) {
         for (int i = 0; i < 96; ++i) {
             double ahead = 7 + i / 12 * 2;
@@ -278,7 +350,7 @@ public final class Bench {
         for (AbstractModule module : AbstractModule.modules()) {
             if (module.isEnabled()) enabledCount++;
         }
-        if (FRAME_TIMING) {
+        if (frames > 0 || FRAME_TIMING) {
             if (CROWD) {
                 for (int i = 0; i < 96; i++) {
                     if (mc.theWorld.getEntityByID(-30000 - i) == null)
@@ -298,8 +370,9 @@ public final class Bench {
                     System.err.println("[Aether][bench] failed writing CSV: " + ioErr.getMessage());
                 }
             }
+            System.out.println("[Aether][timing] " + new dev.aether.fabric.performance.FrameReport(intervals, frames).summary());
             java.util.Arrays.sort(intervals, 0, frames);
-            System.out.printf(java.util.Locale.ROOT,
+            if (FRAME_TIMING) System.out.printf(java.util.Locale.ROOT,
                 "[Aether][flight] fps=%.2f frames=%d p50=%.3f p95=%.3f p99=%.3f ms end=%.1f,%.1f,%.1f%n",
                 frames * 1e9 / measuredNs, frames, intervals[frames / 2] / 1e6,
                 intervals[frames * 95 / 100] / 1e6, intervals[frames * 99 / 100] / 1e6,
@@ -312,6 +385,11 @@ public final class Bench {
             + " max=" + fpsMax
             + " samples=" + fpsSamples
             + " enabled=" + enabledCount
+            + " preset="+System.getenv("AETHER_VIDEO_PRESET")
+            + " scale="+dev.aether.fabric.graphics.VideoProfile.Option.SCALE.get()
+            + " vkScale="+System.getProperty("luka.renderScale")
+            + " glTarget="+dev.aether.fabric.graphics.WorldScaleRenderer.worldWidth()
+            + " clouds="+mc.gameSettings.clouds+" fancy="+mc.gameSettings.fancyGraphics
             + " resolution=" + mc.displayWidth + "x" + mc.displayHeight
             + " chunks=" + mc.theWorld.getChunkProvider().getLoadedChunkCount());
         System.out.flush();

@@ -10,13 +10,11 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.LinkedHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -26,14 +24,15 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class StudioThumbs {
 
-    private static final Map<String, BufferedImage> CACHE = new ConcurrentHashMap<String, BufferedImage>();
-    private static final Set<String> IN_FLIGHT = Collections.synchronizedSet(new HashSet<String>());
+    // Bounded even on virtual-thread runtimes. A null entry caches a failed decode.
+    private static final Map<String, BufferedImage> CACHE = new LinkedHashMap<String, BufferedImage>(64, .75F, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, BufferedImage> entry) {
+            return size() > 48;
+        }
+    };
+    private static final Set<String> IN_FLIGHT = new HashSet<>();
     private static final AtomicInteger VERSION = new AtomicInteger();
-    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "Aether-Studio-Thumbs");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService WORKER = dev.aether.fabric.util.AetherExecutors.io();
 
     private StudioThumbs() {}
 
@@ -41,35 +40,43 @@ public final class StudioThumbs {
         return VERSION.get();
     }
 
-    public static BufferedImage get(File gameDir, File replayFile) {
+    public static synchronized BufferedImage get(File gameDir, File replayFile) {
         if (replayFile == null) return null;
         String key = replayFile.getAbsolutePath();
-        BufferedImage cached = CACHE.get(key);
-        if (cached != null) return cached;
-        if (!IN_FLIGHT.add(key)) return null;
-
-        WORKER.submit(() -> {
+        if (CACHE.containsKey(key)) return CACHE.get(key);
+        if (IN_FLIGHT.size() >= 2 || !IN_FLIGHT.add(key)) return null;
+        WORKER.execute(() -> {
+            BufferedImage result = null;
             try {
                 File thumb = BoundedPreviewCache.thumbnailFile(gameDir, replayFile);
-                if (thumb.isFile() && thumb.length() > 0L) {
-                    BufferedImage img = ImageIO.read(thumb);
-                    if (img != null) {
-                        CACHE.put(key, img);
-                        VERSION.incrementAndGet();
-                        return;
-                    }
-                }
-                BufferedImage generated = extractThumbnail(gameDir, replayFile, thumb);
-                if (generated != null) {
-                    CACHE.put(key, generated);
+                BufferedImage image = thumb.isFile() ? ImageIO.read(thumb) : null;
+                if (image == null) image = extractThumbnail(gameDir, replayFile, thumb);
+                if (image != null) result = reduced(image);
+            } catch (java.io.IOException | RuntimeException ignored) {
+                // Treat missing codecs or corrupt images as unavailable.
+            } finally {
+                synchronized (StudioThumbs.class) {
+                    CACHE.put(key, result);
+                    IN_FLIGHT.remove(key);
                     VERSION.incrementAndGet();
                 }
-            } catch (Throwable ignored) {
-            } finally {
-                IN_FLIGHT.remove(key);
             }
         });
         return null;
+    }
+
+    private static BufferedImage reduced(BufferedImage image) {
+        double scale = Math.min(320d / image.getWidth(), 180d / image.getHeight());
+        if (scale >= 1) return image;
+        BufferedImage out = new BufferedImage(Math.max(1, (int)(image.getWidth()*scale)),
+                Math.max(1, (int)(image.getHeight()*scale)), BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = out.createGraphics();
+        try {
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
+                    java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(image, 0, 0, out.getWidth(), out.getHeight(), null);
+        } finally { g.dispose(); }
+        return out;
     }
 
     private static BufferedImage extractThumbnail(File gameDir, File replayFile, File thumbOut) {
@@ -77,8 +84,9 @@ public final class StudioThumbs {
         if (mp4 != null && mp4.isFile() && mp4.length() > 1024L) {
             String ffmpeg = StudioExporter.findFfmpeg(gameDir);
             if (ffmpeg != null) {
+                Process p = null;
                 try {
-                    Process p = new ProcessBuilder(
+                    p = new ProcessBuilder(
                         ffmpeg, "-y", "-v", "error",
                         "-ss", "0.5",
                         "-i", mp4.getAbsolutePath(),
@@ -90,7 +98,12 @@ public final class StudioThumbs {
                     if (p.waitFor(4, TimeUnit.SECONDS) && thumbOut.isFile() && thumbOut.length() > 0L) {
                         return ImageIO.read(thumbOut);
                     }
-                } catch (Throwable ignored) {
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                } catch (java.io.IOException ignored) {
+                } finally {
+                    if (p != null && p.isAlive()) p.destroyForcibly();
                 }
             }
         }
@@ -106,6 +119,7 @@ public final class StudioThumbs {
                         in.readFully(jpg);
                         BufferedImage img = ImageIO.read(new ByteArrayInputStream(jpg));
                         if (img != null) {
+                            img = reduced(img);
                             ImageIO.write(img, "jpg", thumbOut);
                             return img;
                         }

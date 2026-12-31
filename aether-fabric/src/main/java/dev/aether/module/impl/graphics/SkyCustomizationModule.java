@@ -23,6 +23,8 @@ public class SkyCustomizationModule extends AbstractModule {
             .category(ModuleCategory.GRAPHICS)
             .description("Show or hide the stars, sun and moon")
             .build());
+        addBool("packSky", "Resource Pack Skies (GL)", true)
+            .description("Show compatible OptiFine and MCPatcher Overworld sky layers before the sun and moon.");
         addBool("stars", "Show Stars", true)
             .description("Toggle star rendering")
             .onChange(this::refreshSky);

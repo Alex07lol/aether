@@ -20,7 +20,7 @@ public final class EdgeSmoothingRenderer {
     private static final String FRAGMENT =
         "#version 120\n" +
         "uniform sampler2D scene;\n" +
-        "uniform vec2 pixel;\n" +
+        "uniform vec2 pixel; uniform int fxaa;\n" +
         "varying vec2 uv;\n" +
         "float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n" +
         "void main() {\n" +
@@ -33,6 +33,20 @@ public final class EdgeSmoothingRenderer {
         "  float lo = min(lc, min(min(ln, ls), min(le, lw)));\n" +
         "  float hi = max(lc, max(max(ln, ls), max(le, lw)));\n" +
         "  if (hi - lo < 0.065) { gl_FragColor = c; return; }\n" +
+        "  if (fxaa != 0) {\n" +
+        "    float nw=luma(texture2D(scene, uv+pixel*vec2(-1.0,-1.0)).rgb);\n" +
+        "    float ne=luma(texture2D(scene, uv+pixel*vec2(1.0,-1.0)).rgb);\n" +
+        "    float sw=luma(texture2D(scene, uv+pixel*vec2(-1.0,1.0)).rgb);\n" +
+        "    float se=luma(texture2D(scene, uv+pixel*vec2(1.0,1.0)).rgb);\n" +
+        "    vec2 dir=vec2(sw+se-nw-ne, nw+sw-ne-se);\n" +
+        "    float reduce=max((nw+ne+sw+se)*0.03125,0.0078125);\n" +
+        "    dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+reduce),-8.0,8.0)*pixel;\n" +
+        "    vec3 a=0.5*(texture2D(scene,uv-dir/6.0).rgb+texture2D(scene,uv+dir/6.0).rgb);\n" +
+        "    vec3 b=0.5*a+0.25*(texture2D(scene,uv-dir*0.5).rgb+texture2D(scene,uv+dir*0.5).rgb);\n" +
+        "    float y=luma(b);\n" +
+        "    gl_FragColor=vec4(y<lo || y>hi ? a : b,c.a);\n" +
+        "    return;\n" +
+        "  }\n" +
         "  float gx = abs(le - lw), gy = abs(ln - ls);\n" +
         "  vec3 smoothColor = gx > gy ? (w + c.rgb * 2.0 + e) * 0.25\n" +
         "                             : (s + c.rgb * 2.0 + n) * 0.25;\n" +
@@ -48,7 +62,7 @@ public final class EdgeSmoothingRenderer {
     private static final boolean PROGRAMS_ENABLED = !"false".equals(System.getProperty("luka.glslPrograms"))
         && !"0".equals(System.getenv("ASTATINE_GLSL_PROGRAMS"));
     private static int sceneUniform;
-    private static int pixelUniform;
+    private static int pixelUniform, fxaaUniform;
 
     private EdgeSmoothingRenderer() {}
 
@@ -105,6 +119,7 @@ public final class EdgeSmoothingRenderer {
                 GL11.glColor4f(1f, 1f, 1f, 1f);
                 GL20.glUseProgram(program);
                 GL20.glUniform1i(sceneUniform, 0);
+                GL20.glUniform1i(fxaaUniform, VideoProfile.Option.AA.get());
                 GL20.glUniform2f(pixelUniform,
                     1.0f / targetWidth, 1.0f / targetHeight);
                 GL11.glBegin(GL11.GL_QUADS);
@@ -155,6 +170,7 @@ public final class EdgeSmoothingRenderer {
             if (GL20.glGetProgrami(linked, GL20.GL_LINK_STATUS) == 0) {
                 throw new IllegalStateException(GL20.glGetProgramInfoLog(linked, 4096));
             }
+            fxaaUniform=GL20.glGetUniformLocation(linked,"fxaa");
             return linked;
         } catch (RuntimeException error) {
             GL20.glDeleteProgram(linked);

@@ -34,6 +34,9 @@ public final class LeafCulling {
 
     /** Current mode constant, or {@link #OFF} when the module is off. */
     public static int mode() {
+        int trees = dev.aether.fabric.graphics.VideoProfile.Option.TREES.get();
+        if (trees == 2) return HOLLOW;
+        if (trees == 3) return OFF;
         AbstractModule module = AbstractModule.getModule(LeafCullingModule.ID);
         if (module == null || !module.isEnabled()) {
             return OFF;

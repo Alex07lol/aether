@@ -1,0 +1,205 @@
+package yt.ren.astatine.terrain
+
+import java.util.function.BiPredicate
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.block.Block
+import net.minecraft.block.Blocks
+import net.minecraft.block.LiquidBlock
+import net.minecraft.block.entity.BlockEntity
+import net.minecraft.client.render.block.entity.BlockEntityRenderDispatcher
+import net.minecraft.util.math.BlockPos
+import net.minecraft.util.math.Direction
+import net.minecraft.world.gen.WorldGeneratorType
+import yt.ren.astatine.Native
+import yt.ren.astatine.memory.Memory
+
+class SectionBuild(
+    val x: Int,
+    val y: Int,
+    val z: Int,
+    val version: Int,
+    val generation: Int,
+    private val slice: WorldSlice,
+) {
+    val blockEntities = ArrayList<BlockEntity>()
+
+    /** luka: when the snapshot was taken (it is filled on the main thread just before this is made); see PistonGhosts. */
+    val created = System.nanoTime()
+    val globalBlockEntities = ArrayList<BlockEntity>()
+
+    /** luka: block entity blocks with no block entity yet. The game makes these on demand; only the main thread may do that here. */
+    var missing: ArrayList<BlockPos>? = null
+
+    fun run() {
+        val snapshot = slice.snapshot
+        try {
+            Native.terrainSnapshotCopyClones(snapshot)
+            resolve(snapshot)
+        } catch (throwable: Throwable) {
+            Native.terrainRelease(snapshot)
+            throw throwable
+        }
+        Native.terrainBuild(snapshot)
+    }
+
+    private fun resolve(snapshot: Long) {
+        val flags = TerrainTables.javaFlags
+        val models = TerrainTables.stateModels
+        val tableModels = TerrainTables.tableModels
+        val pos = BlockPos.Mutable()
+        val neighbor = BlockPos.Mutable()
+        val directions = DIRECTIONS
+        val debug = slice.getGeneratorType() == WorldGeneratorType.DEBUG_ALL_BLOCK_STATES
+        val originX = x shl 4
+        val originY = y shl 4
+        val originZ = z shl 4
+        val states = snapshot + Snapshots.STATES + 13 * 8192L
+        val present = Memory.getInt(snapshot + Snapshots.PRESENT_MASK) and (1 shl 13) != 0
+        if (!present) return
+        @Suppress("UNCHECKED_CAST")
+        val enclosed = FabricLoader.getInstance().objectShare.get("aether:enclosed_leaf")
+            as? BiPredicate<WorldSlice, BlockPos>
+        val shared = FabricLoader.getInstance().objectShare
+        @Suppress("UNCHECKED_CAST")
+        val grass = shared.get("aether:grass_mask") as? java.util.function.ToIntBiFunction<WorldSlice, BlockPos>
+        val variants = TerrainTables.grassVariants
+        applyMovingLights(snapshot, shared.get("aether:lights") as? java.util.function.Supplier<*>)
+        val baked = BakedBlockEntities.Result()
+        val text = TEXT.get().also { it.clear() }
+        for (index in 0 until 4096) {
+            val raw = Memory.getChar(states + index * 2L).code
+            val java = flags[raw].toInt()
+            if (java == 0) continue
+            val state = Block.STATE_REGISTRY.get(raw) ?: continue
+            val block = state.block
+            pos.set(originX + (index and 15), originY + (index shr 8), originZ + ((index shr 4) and 15))
+            if (enclosed != null && (block === Blocks.LEAVES || block === Blocks.LEAVES2)
+                && enclosed.test(slice, pos)) {
+                Memory.putByte(snapshot + Snapshots.OVERRIDES + index, Snapshots.SKIP.toByte())
+                continue
+            }
+            var overrides = 0
+            var resolved = state
+
+            if (java and TerrainTables.ENTITY != 0) {
+                val blockEntity = slice.getBlockEntity(pos)
+                if (blockEntity != null) {
+                    BakedBlockEntities.resolve(slice, pos, state, blockEntity, baked)
+                    if (baked.model >= 0) {
+                        Memory.putInt(snapshot + Snapshots.MODELS + index * 4L, baked.model)
+                        overrides = overrides or Snapshots.OVERRIDE_MODEL
+                        if (blockEntity is net.minecraft.block.entity.SignBlockEntity) BakedBlockEntities.signText(blockEntity, state, index, text)
+                    }
+                    val renderer = if (baked.dynamic) BlockEntityRenderDispatcher.INSTANCE.getRenderer<BlockEntity>(blockEntity) else null
+                    if (renderer != null) {
+                        blockEntities += blockEntity
+                        if (renderer.shouldRenderOffScreen()) globalBlockEntities += blockEntity
+                    }
+                } else {
+                    val list = missing ?: ArrayList<BlockPos>().also { missing = it }
+                    list += BlockPos(pos.x, pos.y, pos.z)
+                }
+            }
+
+            if (java and TerrainTables.LIQUID != 0) {
+                val liquid = block as LiquidBlock
+                liquid.updateShape(slice, pos)
+                var faces = 0
+                for (direction in directions) {
+                    neighbor.set(pos.x + direction.offsetX, pos.y + direction.offsetY, pos.z + direction.offsetZ)
+                    if (liquid.shouldRenderFace(slice, neighbor, direction)) faces = faces or (1 shl direction.id)
+                }
+                neighbor.set(pos.x, pos.y + 1, pos.z)
+                if (faces and (1 shl 1) != 0 && liquid.isNeighboringGap(slice, neighbor)) faces = faces or (1 shl 6)
+                Memory.putByte(snapshot + Snapshots.FACES + index, faces.toByte())
+                Memory.putFloat(snapshot + Snapshots.FLOWS + index * 4L, LiquidBlock.getFlowAngle(slice, pos, block.material).toFloat())
+                Memory.putInt(snapshot + Snapshots.TINTS + index * 4L, liquid.getColorTint(slice, pos))
+                overrides = Snapshots.OVERRIDE_FACES or Snapshots.OVERRIDE_FLOW or Snapshots.OVERRIDE_TINT
+            } else {
+                if (java and TerrainTables.VIRTUAL != 0) {
+                    var actual = state
+                    if (!debug) {
+                        try {
+                            actual = block.resolveVirtualProperties(state, slice, pos)
+                        } catch (_: Exception) {
+                        }
+                    }
+                    resolved = actual
+                    Memory.putInt(snapshot + Snapshots.MODELS + index * 4L, models[actual] ?: tableModels[raw])
+                    overrides = 0 or Snapshots.OVERRIDE_MODEL
+                }
+                if (java and TerrainTables.FACES != 0) {
+                    block.updateShape(slice, pos)
+                    var faces = 0
+                    for (direction in directions) {
+                        neighbor.set(pos.x + direction.offsetX, pos.y + direction.offsetY, pos.z + direction.offsetZ)
+                        if (block.shouldRenderFace(slice, neighbor, direction)) faces = faces or (1 shl direction.id)
+                    }
+                    Memory.putByte(snapshot + Snapshots.FACES + index, faces.toByte())
+                    overrides = overrides or Snapshots.OVERRIDE_FACES
+                }
+                if (java and TerrainTables.TINT != 0) {
+                    Memory.putInt(snapshot + Snapshots.TINTS + index * 4L, block.getColorTint(slice, pos, 0))
+                    overrides = overrides or Snapshots.OVERRIDE_TINT
+                }
+                if (java and TerrainTables.CTM != 0) {
+                    val entry = TerrainTables.ctmActual[resolved] ?: TerrainTables.ctmStates[raw]
+                    if (entry != null) {
+                        Ctm.fill(slice, entry, raw, pos.x, pos.y, pos.z, snapshot + Snapshots.CTM + index * 12L)
+                        overrides = overrides or Snapshots.OVERRIDE_CTM
+                    }
+                }
+            }
+            if (block === Blocks.GRASS && grass != null && variants.size == 16) {
+                val mask = grass.applyAsInt(slice, pos)
+                if (mask in 1..15) {
+                    Memory.putInt(snapshot + Snapshots.MODELS + index * 4L, variants[mask])
+                    overrides = overrides or Snapshots.OVERRIDE_MODEL
+                }
+            }
+            if (overrides != 0) Memory.putByte(snapshot + Snapshots.OVERRIDES + index, overrides.toByte())
+        }
+        if (text.count > 0) Native.terrainSnapshotExtras(snapshot, text.data, text.count)
+    }
+
+    // Only the worker's private snapshot is changed, after cached sections have been copied.
+    private fun applyMovingLights(snapshot: Long, supplier: java.util.function.Supplier<*>?) {
+        val lights = supplier?.get() as? IntArray ?: return
+        if (lights.isEmpty()) return
+        val present = Memory.getInt(snapshot + Snapshots.PRESENT_MASK)
+        for (i in 0 until lights.size - 3 step 4) {
+            val sx = lights[i] - (x shl 4)
+            val sy = lights[i + 1] - (y shl 4)
+            val sz = lights[i + 2] - (z shl 4)
+            val level = lights[i + 3].coerceIn(0, 15)
+            if (sx !in -level..15+level || sy !in -level..15+level || sz !in -level..15+level) continue
+            for (dy in maxOf(-1, sy-level)..minOf(16, sy+level)) {
+                for (dz in maxOf(-1, sz-level)..minOf(16, sz+level)) {
+                    val remain = level - kotlin.math.abs(dy-sy) - kotlin.math.abs(dz-sz)
+                    if (remain <= 0) continue
+                    for (dx in maxOf(-1, sx-remain+1)..minOf(16, sx+remain-1)) {
+                        val section = 13 + (dy shr 4)*9 + (dz shr 4)*3 + (dx shr 4)
+                        if (present and (1 shl section) == 0) continue
+                        val index = (dy and 15)*256 + (dz and 15)*16 + (dx and 15)
+                        val address = snapshot + Snapshots.BLOCK_LIGHT + section*2048L + (index shr 1)
+                        val packed = Memory.getByte(address).toInt() and 255
+                        val shift = (index and 1)*4
+                        val light = remain - kotlin.math.abs(dx-sx)
+                        if (((packed shr shift) and 15) < light) {
+                            Memory.putByte(address, ((packed and (15 shl shift).inv()) or (light shl shift)).toByte())
+                            if (verify && reported.compareAndSet(false, true)) println("[Aether] Vulkan light sampled $light")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private companion object {
+        val verify = java.lang.Boolean.getBoolean("aether.verifyTerrain")
+        val reported = java.util.concurrent.atomic.AtomicBoolean()
+        /** luka (2026-12-02): sign text quads of the section being resolved, one buffer per builder thread. */
+        val TEXT: ThreadLocal<TextQuads> = ThreadLocal.withInitial { TextQuads() }
+        val DIRECTIONS: Array<Direction> = Direction.entries.toTypedArray()
+    }
+}

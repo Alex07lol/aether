@@ -2,7 +2,7 @@ use super::*;
 use crate::aether_art::{label, sprite};
 use crate::cosmetics::CapeChoice as Cape;
 
-const CATEGORIES: [&str; 9] = [
+pub(super) const CATEGORIES: [&str; 9] = [
     "All modules",
     "Graphics",
     "Render",
@@ -39,9 +39,9 @@ pub(super) fn category(id: &str) -> usize {
     }
 }
 fn caption(ui: &mut Ui, r: Rect, text: &str, size: f32, color: u32) {
-    let t = fit(ui, text, size, Weight::Regular, r.w);
-    let y = r.y + r.h / 2. - ui.cap_middle(0., size, Weight::Regular);
-    ui.text(r.x, y, &t, size, Weight::Regular, rgb(color));
+    let t = fit(ui, text, size, Weight::SemiBold, r.w);
+    let y = r.y + r.h / 2. - ui.cap_middle(0., size, Weight::SemiBold);
+    ui.text(r.x, y, &t, size, Weight::SemiBold, rgb(color));
 }
 fn box_at(ui: &mut Ui, r: Rect, color: u32, rad: f32) {
     ui.rect(r.x, r.y, r.w, r.h, rgb(color), rad);
@@ -193,25 +193,23 @@ impl ModMenu {
         let fg = 0xf0f2f5;
         let muted = 0x929cac;
         let sub = 0xb0bac8;
-        let blue = 0x6495ed;
-        ui.rect(p.x, p.y, p.w, p.h, rgba(0x101216, 0.96), 12. * k);
-        box_at(ui, rect(0., 48., 192., 518.), 0x15171c, 0.);
-        for r in [
-            rect(0., 48., 1040., 1.),
-            rect(192., 48., 1., 518.),
-            rect(0., 566., 1040., 1.),
-        ] {
-            box_at(ui, r, 0x2c3039, 0.);
-        }
-        box_at(ui, rect(20., 17., 4., 14.), blue, k);
-        caption(ui, rect(32., 10., 180., 28.), "A E T H E R", 16. * k, fg);
-        let close = rect(954., 11., 68., 26.);
-        box_at(ui, close, 0x1c1f26, 4. * k);
-        label(ui, close, "Close", 13. * k, sub);
-        self.push(close, Hit::Close);
-        caption(ui, rect(22., 56., 145., 20.), "WORKSPACE", 11. * k, muted);
+        let blue = 0x56d5ff;
+        ui.rect(p.x, p.y, p.w, p.h, rgba(0x101c2b, 0.94), 18. * k);
+        ui.stroke(p.x, p.y, p.w, p.h, rgba(0xbad6ee, 0.28), 18. * k, k);
+        let side = rect(16., 84., 184., 472.);
+        ui.rect(
+            side.x,
+            side.y,
+            side.w,
+            side.h,
+            rgba(0xcddfff, 0.06),
+            12. * k,
+        );
+        let line = rect(0., 64., 1040., 1.);
+        ui.rect(line.x, line.y, line.w, line.h, rgba(0xffffff, 0.15), 0.);
+        sprite(ui, rect(85., 10., 46., 44.), [744, 260, 264, 251], false);
         for (i, (name, hit)) in [
-            ("Modules", Hit::CategoryTab(0)),
+            ("Mods", Hit::CategoryTab(0)),
             ("HUD Editor", Hit::EditHud),
             ("Cosmetics", Hit::TabLocker),
             ("Video Settings", Hit::Video),
@@ -222,18 +220,32 @@ impl ModMenu {
             if self.only.is_some() && i >= 2 {
                 continue;
             }
-            let y = 82. + i as f32 * 32.;
-            let row = rect(14., y, 164., 28.);
-            if (i == 0 && self.aether_category == 0) || self.is_hovered(hit) {
-                box_at(ui, row, 0x252932, 4. * k);
-            }
-            caption(ui, rect(26., y, 148., 28.), name, 14. * k, sub);
+            let row = rect(216. + i as f32 * 144., 15., 136., 34.);
+            ui.rect(
+                row.x,
+                row.y,
+                row.w,
+                row.h,
+                rgba(
+                    0xcddfff,
+                    if i == 0 || self.is_hovered(hit) {
+                        0.16
+                    } else {
+                        0.04
+                    },
+                ),
+                7. * k,
+            );
+            label(ui, row, name, 15. * k, if i == 0 { fg } else { sub });
             self.push(row, hit);
         }
+        let close = rect(980., 14., 36., 36.);
+        label(ui, close, "\u{d7}", 26. * k, fg);
+        self.push(close, Hit::Close);
         if let Some(files) = &self.studio {
             caption(
                 ui,
-                rect(216., 58., 700., 40.),
+                rect(216., 71., 700., 40.),
                 "Studio  /  Library",
                 23. * k,
                 fg,
@@ -262,7 +274,8 @@ impl ModMenu {
             return None;
         }
         let cat = self.aether_category;
-        let mut counts = [0; CATEGORIES.len()];
+        let favorites = CATEGORIES.len();
+        let mut counts = [0; CATEGORIES.len() + 1];
         self.visible.clear();
         for (i, info) in BUILTIN.iter().enumerate() {
             if !self.offers(info.id) || matches!(info.id, "health_indicator" | "cosmetics") {
@@ -271,7 +284,9 @@ impl ModMenu {
             let group = category(info.id);
             counts[0] += 1;
             counts[group] += 1;
-            if (cat == 0 || cat == group)
+            let favorite = mods.config.favorite(info.id);
+            counts[favorites] += usize::from(favorite);
+            if (cat == 0 || cat == group || (cat == favorites && favorite))
                 && matches(info, Filter::All, &self.query, mods)
                 && (self.aether_filter == 0
                     || mods.config.enabled(info.id) == (self.aether_filter == 1))
@@ -279,54 +294,45 @@ impl ModMenu {
                 self.visible.push(i);
             }
         }
-        caption(ui, rect(22., 228., 148., 20.), "CATEGORIES", 11. * k, muted);
-        for (i, name) in CATEGORIES.iter().enumerate() {
-            let y = 254. + i as f32 * 32.;
+        for (pos, i) in [0, favorites].into_iter().chain(1..favorites).enumerate() {
+            let name = CATEGORIES.get(i).copied().unwrap_or("Favorites");
+            let y = 94. + pos as f32 * 44.;
             let hit = Hit::CategoryTab(i);
-            let row = rect(14., y, 164., 28.);
+            let row = rect(24., y, 168., 36.);
             if i == cat || self.is_hovered(hit) {
-                box_at(ui, row, 0x252932, 4. * k);
+                ui.rect(row.x, row.y, row.w, row.h, rgba(0xffffff, 0.1), 8. * k);
             }
             if i == cat {
-                box_at(ui, rect(14., y + 6., 3., 16.), blue, k);
+                box_at(ui, rect(24., y + 8., 4., 20.), blue, k);
             }
             caption(
                 ui,
-                rect(26., y, 115., 28.),
+                rect(38., y, 115., 36.),
                 name,
                 14. * k,
                 if i == cat { fg } else { sub },
             );
             label(
                 ui,
-                rect(140., y, 34., 28.),
+                rect(152., y, 34., 36.),
                 &counts[i].to_string(),
                 12. * k,
                 sub,
             );
             self.push(row, hit);
         }
-        let heading = if cat == 0 { "Modules" } else { CATEGORIES[cat] };
-        caption(ui, rect(216., 56., 510., 34.), heading, 23. * k, fg);
-        caption(
-            ui,
-            rect(216., 87., 510., 20.),
-            "Customize your experience",
-            13. * k,
-            sub,
+        let search = rect(216., 84., 548., 38.);
+        ui.rect(
+            search.x,
+            search.y,
+            search.w,
+            search.h,
+            rgba(0x000510, 0.48),
+            8. * k,
         );
         caption(
             ui,
-            rect(216., 109., 480., 20.),
-            &format!("{} · {}", CATEGORIES[cat], self.visible.len()),
-            13. * k,
-            sub,
-        );
-        let search = rect(786., 64., 230., 30.);
-        box_at(ui, search, 0x1c1f26, 4. * k);
-        caption(
-            ui,
-            rect(798., 64., 188., 30.),
+            rect(232., 84., 492., 38.),
             if self.search_text.is_empty() {
                 "Search modules..."
             } else {
@@ -337,24 +343,30 @@ impl ModMenu {
         );
         self.push(search, Hit::Search);
         if !self.search_text.is_empty() {
-            let x = rect(985., 64., 30., 30.);
+            let x = rect(726., 84., 38., 38.);
             label(ui, x, "×", 14. * k, fg);
             self.push(x, Hit::SearchClear);
         }
         let sort = self.aether_sort;
         for (r, name, hit) in [
             (
-                rect(804., 106., 92., 22.),
+                rect(776., 84., 114., 38.),
                 ["Filter: All", "Filter: Enabled", "Filter: Disabled"][self.aether_filter],
                 Hit::AetherFilter,
             ),
             (
-                rect(904., 106., 112., 22.),
-                ["Sort: A-Z", "Sort: Z-A", "Sort: Enabled", "Sort: Disabled"][sort],
+                rect(902., 84., 114., 38.),
+                [
+                    "Sort: A-Z",
+                    "Sort: Z-A",
+                    "Sort: Enabled",
+                    "Sort: Disabled",
+                    "Sort: Featured",
+                ][sort],
                 Hit::AetherSort,
             ),
         ] {
-            box_at(ui, r, 0x1c1f26, 3. * k);
+            ui.rect(r.x, r.y, r.w, r.h, rgba(0xffffff, 0.08), 8. * k);
             label(ui, r, name, 12. * k, sub);
             self.push(r, hit);
         }
@@ -362,7 +374,24 @@ impl ModMenu {
         if sort == 1 {
             self.visible.reverse();
         }
-        if sort >= 2 {
+        if sort == 4 {
+            let featured = [
+                "keystrokes",
+                "cps",
+                "fps",
+                "armor_status",
+                "potion_status",
+                "coordinates",
+                "toggle_sprint",
+                "freelook",
+            ];
+            self.visible.sort_by_key(|&i| {
+                featured
+                    .iter()
+                    .position(|&id| id == BUILTIN[i].id)
+                    .unwrap_or(featured.len())
+            });
+        } else if sort >= 2 {
             self.visible
                 .sort_by_key(|&i| mods.config.enabled(BUILTIN[i].id) == (sort == 3));
         }
@@ -377,105 +406,139 @@ impl ModMenu {
         let grid = rect(216., 134., width, 422.);
         self.grid_view = grid.h;
         self.grid_scroll
-            .set_max((self.visible.len().div_ceil(self.columns) as f32 * 120. - 12.) * k - grid.h);
+            .set_max((self.visible.len().div_ceil(self.columns) as f32 * 217. - 12.) * k - grid.h);
         self.set_clip(ui, Some(grid));
         for n in 0..self.visible.len() {
             let i = self.visible[n];
             let info = &BUILTIN[i];
             let x = 216. + (n % self.columns) as f32 * (cw + 12.);
-            let y = 134. + (n / self.columns) as f32 * 120. - self.grid_scroll.offset() / k;
-            if !(26.0..556.).contains(&y) {
+            let y = 134. + (n / self.columns) as f32 * 217. - self.grid_scroll.offset() / k;
+            if !(-71.0..556.).contains(&y) {
                 continue;
             }
             let on = mods.active(info.id);
-            let card = rect(x, y, cw, 108.);
-            let hit = if info.settings.is_empty() {
-                Hit::Toggle(i)
-            } else {
-                Hit::Card(i)
-            };
-            box_at(
-                ui,
-                card,
-                if self.is_hovered(hit) {
-                    0x252932
-                } else {
-                    0x1c1f26
-                },
-                8. * k,
+            let card = rect(x, y, cw, 205.);
+            let hot = matches!(self.hovered,Some(Hit::Card(j)|Hit::Gear(j)|Hit::Favorite(j)|Hit::Toggle(j)) if j==i);
+            ui.rect(
+                card.x,
+                card.y,
+                card.w,
+                card.h,
+                rgba(0xe3efff, if hot { 0.12 } else { 0.035 }),
+                13. * k,
             );
-            let edge = if selected == Some(i) {
-                rgb(blue)
-            } else if on {
-                rgba(blue, 0.41)
-            } else {
-                rgb(0x2c3039)
-            };
-            ui.stroke(card.x, card.y, card.w, card.h, edge, 6. * k, k);
-            self.push(card, hit);
-            let color = if on { blue } else { muted };
+            ui.stroke(
+                card.x,
+                card.y,
+                card.w,
+                card.h,
+                if selected == Some(i) {
+                    rgb(blue)
+                } else {
+                    rgba(0xffffff, 0.14)
+                },
+                13. * k,
+                k,
+            );
+            let settings = !info.settings.is_empty();
+            self.push(
+                card,
+                if settings {
+                    Hit::Card(i)
+                } else {
+                    Hit::Toggle(i)
+                },
+            );
+            caption(
+                ui,
+                rect(x + 14., y + 8., cw - 54., 32.),
+                info.name,
+                15. * k,
+                fg,
+            );
             mod_icon(
                 ui,
                 info.id,
-                (card.x + 22. * k, card.y + 23. * k),
-                10. * k,
-                rgb(color),
+                (card.x + card.w / 2., card.y + 96. * k),
+                33. * k,
+                rgb(fg),
             );
-            caption(
+            let heart = rect(x + cw - 40., y + 5., 36., 36.);
+            let favorite = mods.config.favorite(info.id);
+            heart_icon(
                 ui,
-                rect(x + cw - 72., y + 10., 28., 23.),
-                if on { "ON" } else { "OFF" },
-                11. * k,
-                color,
+                (heart.x + 18. * k, heart.y + 18. * k),
+                9. * k,
+                rgb(if favorite { 0xff7496 } else { fg }),
+                favorite,
             );
-            let toggle = rect(x + cw - 44., y + 14., 32., 16.);
-            box_at(ui, toggle, if on { blue } else { 0x383d46 }, 8. * k);
-            box_at(
-                ui,
-                rect(x + cw - if on { 30. } else { 42. }, y + 16., 12., 12.),
-                fg,
-                6. * k,
+            let state = rect(
+                x + 13.,
+                y + 159.,
+                cw - if settings { 63. } else { 26. },
+                33.,
             );
-            self.push(rect(x + cw - 74., y + 4., 72., 36.), Hit::Toggle(i));
-            caption(
-                ui,
-                rect(x + 12., y + 40., cw - 24., 22.),
-                info.name,
-                16. * k,
-                fg,
+            ui.rect(
+                state.x,
+                state.y,
+                state.w,
+                state.h,
+                if on {
+                    rgba(0x38c4ff, 0.23)
+                } else {
+                    rgba(0x030911, 0.52)
+                },
+                7. * k,
             );
-            caption(
+            label(
                 ui,
-                rect(x + 12., y + 63., cw - 36., 18.),
-                mods.reason(info.id).unwrap_or(info.description),
+                state,
+                if mods.reason(info.id).is_some() {
+                    "LOCKED"
+                } else if on {
+                    "ENABLED"
+                } else {
+                    "DISABLED"
+                },
                 12. * k,
-                sub,
+                if on { blue } else { sub },
             );
-            caption(
-                ui,
-                rect(x + 12., y + 84., cw - 38., 16.),
-                CATEGORIES[category(info.id)],
-                11. * k,
-                muted,
-            );
-            if !info.settings.is_empty() {
+            self.push(state, Hit::Toggle(i));
+            self.push(heart, Hit::Favorite(i));
+            if settings {
                 glyph_icon(
                     ui,
                     Glyph::Gear,
-                    (card.x + card.w - 20. * k, card.y + 90. * k),
-                    7. * k,
-                    rgb(sub),
+                    (card.x + card.w - 26. * k, card.y + 175. * k),
+                    10. * k,
+                    rgb(fg),
                 );
+                self.push(rect(x + cw - 46., y + 155., 40., 40.), Hit::Gear(i));
             }
         }
         self.set_clip(ui, None);
-        caption(
-            ui,
-            rect(20., 566., 900., 34.),
-            "Aether Client",
-            12. * k,
-            muted,
-        );
+        let max = self.grid_scroll.max();
+        if max > 0. {
+            let thumb = grid.h * grid.h / (grid.h + max);
+            ui.rect(
+                grid.x + grid.w + 7. * k,
+                grid.y + (grid.h - thumb) * self.grid_scroll.offset() / max,
+                4. * k,
+                thumb,
+                rgb(blue),
+                2. * k,
+            );
+        }
+        let help = match self.hovered {
+            Some(Hit::Card(i) | Hit::Gear(i) | Hit::Favorite(i) | Hit::Toggle(i))
+                if i < BUILTIN.len() =>
+            {
+                mods.reason(BUILTIN[i].id).unwrap_or(BUILTIN[i].description)
+            }
+            _ if self.visible.is_empty() => "No matching mods",
+            _ => "Select a mod to configure it or use the heart to save it to Favorites.",
+        };
+        caption(ui, rect(216., 566., 800., 34.), help, 13. * k, muted);
 
         if let Some(i) = selected {
             let body = rect(704., 134., 312., 422.);

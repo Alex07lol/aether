@@ -63,6 +63,19 @@ public final class TimelineProject {
         this.name = name == null ? "Untitled Project" : name;
     }
 
+    /** A recording opened from disk is the baseline for undo. */
+    public void clearHistory() {
+        undoStack.clear();
+        redoStack.clear();
+    }
+
+    Clip appendSavedClip(String source, long start, long from, long to, float speed) {
+        Clip c = new Clip("clip-" + (++idSeq), TrackType.VIDEO, source, start, from, to);
+        c.speed = speed;
+        clips.add(c);
+        return c;
+    }
+
     public Clip addClip(TrackType track, String sourcePath, long startMs, long inMs, long outMs) {
         pushUndo();
         Clip c = new Clip("clip-" + (++idSeq), track, sourcePath, startMs, inMs, outMs);
@@ -71,14 +84,72 @@ public final class TimelineProject {
         return c;
     }
 
+    /** The preview uses the source clock. Export uses contiguous edited time. */
+    public Clip atSource(long ms) {
+        for (Clip c : clips) {
+            if (c.track == TrackType.VIDEO && ms >= c.inMs && ms < c.outMs) return c;
+        }
+        return null;
+    }
+
+    public boolean splitSource(long ms) {
+        Clip c = atSource(ms);
+        if (c == null || ms - c.inMs < 100 || c.outMs - ms < 100) return false;
+        return splitAt(c.id, c.startMs + Math.round((ms - c.inMs) / (double) c.speed));
+    }
+
+    public boolean editAt(long ms, char operation) {
+        Clip c = atSource(ms);
+        if (c == null) return false;
+        if (operation == 'D') return clips.size() > 1 && rippleDelete(c.id);
+        if (operation == 'I' && (ms == c.inMs || c.outMs - ms < 100)) return false;
+        if (operation == 'O' && ms - c.inMs < 100) return false;
+        if ("IOV".indexOf(operation) < 0) return false;
+        pushUndo();
+        long end = c.endMs();
+        if (operation == 'I') c.inMs = ms;
+        if (operation == 'O') c.outMs = ms;
+        if (operation == 'V') c.speed = c.speed >= 2F ? 0.5F : c.speed * 2F;
+        long shift = c.endMs() - end;
+        for (Clip next : clips) {
+            if (next != c && next.track == c.track && next.startMs >= end) next.startMs += shift;
+        }
+        return true;
+    }
+
+    public long snapSource(long candidate, long threshold) {
+        if (!snapEnabled) return candidate;
+        long best = candidate, distance = threshold + 1;
+        for (long marker : markers) {
+            if (Math.abs(marker - candidate) < distance) {
+                best = marker;
+                distance = Math.abs(marker - candidate);
+            }
+        }
+        for (Clip c : clips) {
+            if (Math.abs(c.inMs - candidate) < distance) {
+                best = c.inMs;
+                distance = Math.abs(c.inMs - candidate);
+            }
+            if (Math.abs(c.outMs - candidate) < distance) {
+                best = c.outMs;
+                distance = Math.abs(c.outMs - candidate);
+            }
+        }
+        return best;
+    }
+
+    public List<Clip> frozenClips() { return snapshot(); }
+
     public boolean splitAt(String clipId, long playheadMs) {
         Clip target = find(clipId);
         if (target == null || playheadMs <= target.startMs + 50L || playheadMs >= target.endMs() - 50L) {
             return false;
         }
-        pushUndo();
         long splitSourceOffset = Math.round((playheadMs - target.startMs) * target.speed);
         long splitSourceMs = target.inMs + splitSourceOffset;
+        if (splitSourceMs - target.inMs < 100 || target.outMs - splitSourceMs < 100) return false;
+        pushUndo();
         long origOut = target.outMs;
         target.outMs = splitSourceMs;
         Clip right = new Clip("clip-" + (++idSeq), target.track, target.sourcePath, playheadMs, splitSourceMs, origOut);
@@ -100,6 +171,26 @@ public final class TimelineProject {
             if (c.track == tr && c.startMs >= removedEnd) {
                 c.startMs = Math.max(0L, c.startMs - delta);
             }
+        }
+        return true;
+    }
+
+    public void beginEditTransaction() {
+        pushUndo();
+    }
+
+    public boolean trimClip(String clipId, boolean leftEdge, long newSourceMs, long sourceDurationMs) {
+        Clip target = find(clipId);
+        if (target == null) return false;
+        if (leftEdge) {
+            long clamped = Math.max(0L, Math.min(target.outMs - 100L, newSourceMs));
+            if (clamped == target.inMs) return false;
+            target.inMs = clamped;
+        } else {
+            long maxOut = Math.max(target.inMs + 100L, sourceDurationMs);
+            long clamped = Math.max(target.inMs + 100L, Math.min(maxOut, newSourceMs));
+            if (clamped == target.outMs) return false;
+            target.outMs = clamped;
         }
         return true;
     }
@@ -163,7 +254,8 @@ public final class TimelineProject {
         return max;
     }
 
-    public List<Clip> clips() { return Collections.unmodifiableList(clips); }
+    private final List<Clip> readOnlyClips = Collections.unmodifiableList(clips);
+    public List<Clip> clips() { return readOnlyClips; }
     public List<Long> markers() { return Collections.unmodifiableList(markers); }
     public String name() { return name; }
     public boolean isSnapEnabled() { return snapEnabled; }

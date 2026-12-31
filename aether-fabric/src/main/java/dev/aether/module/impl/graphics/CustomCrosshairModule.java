@@ -23,7 +23,7 @@ public class CustomCrosshairModule extends AbstractModule {
             .description("Custom crosshair design")
             .build());
 
-        addChoice("shape", "Shape", "Cross", "Cross", "Dot", "Circle")
+        addChoice("shape", "Shape", "Cross", "Cross", "Dot", "Circle", "Square", "T")
             .description("Crosshair shape");
         addNumber("size", "Arm Length", 8, 1, 24, 1)
             .description("Length of each crosshair arm");
@@ -33,6 +33,9 @@ public class CustomCrosshairModule extends AbstractModule {
             .description("Crosshair line thickness");
         addColor("color", "Color", 0xFFFFFFFF)
             .description("Crosshair color");
+        addNumber("dotSize", "Dot Size (0 = Match)", 0, 0, 8, 1);
+        addNumber("offsetX", "Horizontal Offset", 0, -20, 20, 1);
+        addNumber("offsetY", "Vertical Offset", 0, -20, 20, 1);
         addBool("showDot", "Show Dot", false)
             .description("Draw a dot in the centre of the crosshair");
         addBool("outline", "Outline", false)
