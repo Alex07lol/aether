@@ -10,12 +10,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: client-feed-${{ github.ref_name == 'beta' && 'beta' || github.ref_name == 'nightly' && 'nightly' || 'stable' }}
+  group: updater-validation
   cancel-in-progress: false
 
 jobs:
   windows-release:
     if: github.ref == 'refs/heads/ci/updater-check' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/nightly' || startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 60
     runs-on: windows-latest
     env:
       CHANNEL: ${{ github.ref_name == 'beta' && 'beta' || github.ref_name == 'nightly' && 'nightly' || 'stable' }}
